@@ -389,7 +389,7 @@ public:
         for (int i = 0; i < 8; ++i) tabs[i].setBounds(tb.removeFromLeft(tw).reduced(2, 0));
 
         keys.setBounds(r.removeFromBottom(40));
-        if (strip.isVisible()) strip.setBounds(r.removeFromBottom(124).reduced(4, 2));
+        if (strip.isVisible()) strip.setBounds(r.removeFromBottom(200).reduced(4, 2));
         for (auto* p : pages) p->setBounds(r);
         intro.setBounds(getLocalBounds());
     }

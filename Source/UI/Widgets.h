@@ -414,7 +414,7 @@ struct TransientPreview : Component, Timer
     }
     MouseCursor getMouseCursor() override { return MouseCursor::DraggingHandCursor; }
     float prm(const char* n) const { return *apvts.getRawParameterValue(n); }
-    float hashParams() const { float k = 0.f, m = 1.f; for (auto* n : { "t_type", "t_level", "t_freq", "t_dec", "t_drive", "t_lp", "t_att", "t_on" }) { k += prm(n) * m; m += 1.31f; } return k; }
+    float hashParams() const { float k = 0.f, m = 1.f; for (auto* n : { "t_type", "t_level", "t_freq", "t_dec", "t_drive", "t_lc", "t_att", "t_on" }) { k += prm(n) * m; m += 1.31f; } return k; }
     void timerCallback() override { const float k = hashParams(); if (std::abs(k - key) > 1.0e-5f) { key = k; repaint(); } }
     void paint(Graphics& g) override
     {
@@ -423,7 +423,7 @@ struct TransientPreview : Component, Timer
         g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth());
         const bool on = prm("t_on") > 0.5f;
         const int type = (int) std::lround(prm("t_type"));
-        const float freq = prm("t_freq"), decS = std::max(0.0003f, prm("t_dec") * 0.001f), drop = 0.f, drive = prm("t_drive"), lpHz = prm("t_lp"), attS = prm("t_att") * 0.001f, dly = 0.f, lvl = prm("t_level");
+        const float freq = prm("t_freq"), decS = std::max(0.0003f, prm("t_dec") * 0.001f), drop = 0.f, drive = prm("t_drive"), hpHz = prm("t_lc"), attS = prm("t_att") * 0.001f, dly = 0.f, lvl = prm("t_level");
         const double sr = 48000.0; const float dur = jlimit(0.004f, 0.25f, dly + attS + decS * 5.f);
         const int N = (int) (dur * (float) sr), W = jmax(2, (int) r.getWidth());
         float ph = 0.f, lp = 0.f, hps = 0.f; bool imp = true; juce::Random rng(5); hk::TransientGen tgen;
@@ -448,7 +448,7 @@ struct TransientPreview : Component, Timer
                 default: if (sd != nullptr) { const int j = (int) ((double) i * sd->sr / sr); if (j < sd->buf.getNumSamples()) y = sd->buf.getSample(0, j); } break;
             }
             if (drive > 0.001f) { const float k = 1.f + drive * 8.f; y = std::tanh(y * k) / std::tanh(k * 0.7f); }
-            hps += (1.f - std::exp(-6.2831853f * jmin(lpHz, 0.45f * (float) sr) / (float) sr)) * (y - hps); y = hps;
+            hps += (1.f - std::exp(-6.2831853f * hpHz / (float) sr)) * (y - hps); y -= hps;
             y *= lvl * 2.f;
             const int x = jmin(W - 1, (int) ((double) i / (double) N * W));
             mx[(size_t) x] = jmax(mx[(size_t) x], y); mn[(size_t) x] = jmin(mn[(size_t) x], y); en[(size_t) x] = jmax(en[(size_t) x], env * lvl * 2.f);

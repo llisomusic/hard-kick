@@ -222,7 +222,7 @@ struct TransientPanel : Panel
         prev = &add<Expandable>([&a, sh = &p.shared] { return std::make_unique<TransientPreview>(a, sh); });
         knobs = { &add<Knob>(a, "t_level", "Level"), &add<Knob>(a, "t_freq", "Freq", " Hz"), &add<Knob>(a, "t_dec", "Decay", " ms"),
                   &add<Knob>(a, "t_pan", "Pan"), &add<Knob>(a, "t_sstart", "Smp Start"),
-                  &add<Knob>(a, "t_drive", "Drive"), &add<Knob>(a, "t_lp", "Low Pass", " Hz"), &add<Knob>(a, "t_att", "Attack", " ms"), &add<Toggle>(a, "t_mono", "MONO") };
+                  &add<Knob>(a, "t_drive", "Drive"), &add<Knob>(a, "t_lc", "Low Cut", " Hz"), &add<Knob>(a, "t_att", "Attack", " ms"), &add<Toggle>(a, "t_mono", "MONO") };
         load = &add<TextButton>("Sample..."); clear = &add<TextButton>("X");
         sname = &add<Label>(); sname->setColour(Label::textColourId, col::accent2); sname->setFont(Font(FontOptions(11.f)));
         load->onClick = [this]
@@ -387,7 +387,8 @@ struct GlobalPanel : Panel
 struct EnvSet : Panel
 {
     std::unique_ptr<EnvEditor> editor; std::vector<Component*> knobs; std::unique_ptr<DragHandle> handle;
-    EnvSet(HardKickProcessor& p, const String& title, const StringArray& ids, int src, Colour c) : Panel(title)
+    bool compact = false;
+    EnvSet(HardKickProcessor& p, const String& title, const StringArray& ids, int src, Colour c, bool compactMode = false) : Panel(title), compact(compactMode)
     {
         editor = std::make_unique<EnvEditor>(p.apvts, ids); editor->colour = c; addAndMakeVisible(*editor);
         const char* names[] = { "Attack", "Hold", "Decay", "Sustain", "Release", "Curve" }; const char* suf[] = { " ms", " ms", " ms", "", " ms", "" };
@@ -396,8 +397,8 @@ struct EnvSet : Panel
     }
     void resized() override
     {
-        handle->setBounds(getWidth() - 24, 2, 16, 16);
-        auto r = body(); auto kn = r.removeFromBottom(jlimit(90, 120, r.getHeight() / 4));
+        handle->setBounds(getWidth() - 24, 2, 16, 16); handle->setVisible(!compact);
+        auto r = body(); auto kn = r.removeFromBottom(compact ? 64 : jlimit(90, 120, r.getHeight() / 4));
         editor->setBounds(r.reduced(2)); grid(kn, 6, knobs, 1);
     }
 };
@@ -534,6 +535,15 @@ struct LfoCtl : Component, Timer
     void resized() override
     {
         auto r = getLocalBounds();
+        if (r.getHeight() < 200)   // modo tira inferior de MAIN
+        {
+            auto left = r.removeFromLeft(150); r.removeFromLeft(4);
+            shape->setBounds(left.removeFromTop(24).reduced(1)); mode->setBounds(left.removeFromTop(24).reduced(1)); rmode->setBounds(left.removeFromTop(24).reduced(1));
+            auto rk = left.removeFromLeft(left.getWidth() / 2); rate->setBounds(rk); msK->setBounds(rk); div->setBounds(left.withSizeKeepingCentre(left.getWidth(), 26));
+            auto mid = r.removeFromLeft(60); grid(mid, 1, { phase, fade, smooth }, 2);
+            prev->setBounds(r.reduced(2)); curve->setBounds(r.reduced(2));
+            return;
+        }
         if (r.getWidth() > 650)   // modo alargado: controles a la izquierda, visual grande a la derecha
         {
             auto left = r.removeFromLeft(380); r.removeFromLeft(6);
@@ -848,32 +858,45 @@ struct ModBar : Component, Timer
 struct MiniStrip : Component, Timer
 {
     HardKickProcessor& proc;
-    std::unique_ptr<CurveEditor> pitch; std::unique_ptr<EnvPreview> amp, e1, e2, e3; std::vector<std::unique_ptr<LfoPreview>> lfo;
-    std::vector<std::unique_ptr<DragHandle>> handles;       // 0 pitch, 1 amp, 2-4 env, 5.. lfo (por indice)
-    std::unique_ptr<DragHandle> hPitch, hAmp, hE[3], hVel, hKey, hRnd;
-    std::vector<std::unique_ptr<DragHandle>> hLfo;
+    TextButton envTab[5]; int envCur = 0;
+    std::unique_ptr<EnvSet> envSet[4];
+    std::unique_ptr<CurveEditor> pitch; std::unique_ptr<Knob> pAmt, pTime; std::unique_ptr<Toggle> pOn;
+    std::unique_ptr<DragHandle> hEnv[5];
+    std::vector<std::unique_ptr<LfoCtl>> lfoCtl; std::vector<std::unique_ptr<TextButton>> lfoTab; std::vector<std::unique_ptr<DragHandle>> hLfo;
+    TextButton lfoAdd { "+" }; int lfoCur = -1, lastMask = -1;
+    std::unique_ptr<DragHandle> hVel, hKey, hRnd;
     struct Macro { std::unique_ptr<Knob> k; std::unique_ptr<DragHandle> h; Label name; };
     Macro mac[4];
-    struct Tile { String name; Component* c; Colour col; DragHandle* h; };
-    std::vector<Tile> tiles; int lastMask = -1;
     static constexpr int kMacW = 176, kSrcW = 76;
 
     explicit MiniStrip(HardKickProcessor& p) : proc(p)
     {
-        pitch = std::make_unique<CurveEditor>(&p.shared.pitchCurve); pitch->colour = col::accent2; addAndMakeVisible(*pitch);
-        amp = std::make_unique<EnvPreview>(p.apvts, StringArray { "a_att", "a_hold", "a_dec", "a_sus", "a_rel", "a_curve" });
-        e1 = std::make_unique<EnvPreview>(p.apvts, StringArray { "e1_a", "e1_h", "e1_d", "e1_s", "e1_r", "e1_curve" });
-        e2 = std::make_unique<EnvPreview>(p.apvts, StringArray { "e2_a", "e2_h", "e2_d", "e2_s", "e2_r", "e2_curve" });
-        e3 = std::make_unique<EnvPreview>(p.apvts, StringArray { "e3_a", "e3_h", "e3_d", "e3_s", "e3_r", "e3_curve" });
-        for (auto* c : { (Component*) amp.get(), (Component*) e1.get(), (Component*) e2.get(), (Component*) e3.get() }) addAndMakeVisible(*c);
-        hPitch = std::make_unique<DragHandle>(p, hk::S_PitchEnv); hAmp = std::make_unique<DragHandle>(p, hk::S_AmpEnv);
-        for (int i = 0; i < 3; ++i) { hE[i] = std::make_unique<DragHandle>(p, hk::S_Env1 + i); addAndMakeVisible(*hE[i]); }
-        addAndMakeVisible(*hPitch); addAndMakeVisible(*hAmp);
+        const char* ti[] = { "AMP", "ENV 1", "ENV 2", "ENV 3", "PITCH" };
+        const StringArray ids[] = { { "a_att", "a_hold", "a_dec", "a_sus", "a_rel", "a_curve" }, { "e1_a", "e1_h", "e1_d", "e1_s", "e1_r", "e1_curve" },
+                                    { "e2_a", "e2_h", "e2_d", "e2_s", "e2_r", "e2_curve" }, { "e3_a", "e3_h", "e3_d", "e3_s", "e3_r", "e3_curve" } };
+        const int srcs[] = { hk::S_AmpEnv, hk::S_Env1, hk::S_Env1 + 1, hk::S_Env1 + 2, hk::S_PitchEnv };
+        for (int i = 0; i < 5; ++i)
+        {
+            if (i < 4) { envSet[i] = std::make_unique<EnvSet>(p, "", ids[i], srcs[i], srcColour(srcs[i]), true); addChildComponent(*envSet[i]); }
+            envTab[i].setButtonText(ti[i]); envTab[i].setClickingTogglesState(true); envTab[i].setRadioGroupId(6161);
+            envTab[i].onClick = [this, i] { envCur = i; updateVis(); resized(); };
+            addAndMakeVisible(envTab[i]);
+            hEnv[i] = std::make_unique<DragHandle>(p, srcs[i]); addChildComponent(*hEnv[i]);
+        }
+        envTab[0].setToggleState(true, dontSendNotification);
+        pitch = std::make_unique<CurveEditor>(&p.shared.pitchCurve); pitch->colour = col::accent2; addChildComponent(*pitch);
+        pAmt = std::make_unique<Knob>(p.apvts, "pe_amt", "Amount"); pTime = std::make_unique<Knob>(p.apvts, "pe_time", "Time", " ms"); pOn = std::make_unique<Toggle>(p.apvts, "pe_on", "ON");
+        for (auto* c : { (Component*) pAmt.get(), (Component*) pTime.get(), (Component*) pOn.get() }) addChildComponent(*c);
         for (int i = 0; i < hk::kNumLfo; ++i)
         {
-            lfo.push_back(std::make_unique<LfoPreview>(p.apvts, i, p.shared)); addChildComponent(*lfo.back());
+            lfoCtl.push_back(nullptr);
+            auto b = std::make_unique<TextButton>(String(i + 1)); b->setClickingTogglesState(true); b->setRadioGroupId(6262);
+            b->onClick = [this, i] { selectLfo(i); }; addChildComponent(*b); lfoTab.push_back(std::move(b));
             hLfo.push_back(std::make_unique<DragHandle>(p, hk::lfoSrc(i))); addChildComponent(*hLfo.back());
         }
+        lfoAdd.setTooltip("Add an LFO");
+        lfoAdd.onClick = [this] { for (int i = 0; i < hk::kNumLfo; ++i) if (!proc.lfoVisible(i)) { proc.setLfoVisible(i, true); selectLfo(i); break; } rebuild(); };
+        addAndMakeVisible(lfoAdd);
         hVel = std::make_unique<DragHandle>(p, hk::S_Vel, "VEL"); hKey = std::make_unique<DragHandle>(p, hk::S_Key, "KEY"); hRnd = std::make_unique<DragHandle>(p, hk::S_Rand, "RND");
         for (auto* h : { hVel.get(), hKey.get(), hRnd.get() }) addAndMakeVisible(*h);
         for (int i = 0; i < 4; ++i)
@@ -890,17 +913,28 @@ struct MiniStrip : Component, Timer
         rebuild(); startTimerHz(5);
     }
     int mask() const { int64 m = 0; for (int i = 0; i < hk::kNumLfo; ++i) if (proc.lfoVisible(i)) m |= (int64) 1 << i; return (int) (m ^ (m >> 32)); }
-    void rebuild()
+    void selectLfo(int i)
     {
-        lastMask = mask(); tiles.clear();
-        tiles.push_back({ "PITCH", pitch.get(), col::accent2, hPitch.get() }); tiles.push_back({ "AMP", amp.get(), srcColour(hk::S_AmpEnv), hAmp.get() });
-        tiles.push_back({ "ENV 1", e1.get(), srcColour(hk::S_Env1), hE[0].get() }); tiles.push_back({ "ENV 2", e2.get(), srcColour(hk::S_Env1 + 1), hE[1].get() }); tiles.push_back({ "ENV 3", e3.get(), srcColour(hk::S_Env1 + 2), hE[2].get() });
+        lfoCur = i;
+        if (lfoCtl[(size_t) i] == nullptr) { lfoCtl[(size_t) i] = std::make_unique<LfoCtl>(proc, i); addChildComponent(*lfoCtl[(size_t) i]); }
+        lfoTab[(size_t) i]->setToggleState(true, dontSendNotification); updateVis(); resized();
+    }
+    void updateVis()
+    {
+        for (int i = 0; i < 4; ++i) envSet[i]->setVisible(envCur == i);
+        pitch->setVisible(envCur == 4); pAmt->setVisible(envCur == 4); pTime->setVisible(envCur == 4); pOn->setVisible(envCur == 4);
+        for (int i = 0; i < 5; ++i) hEnv[i]->setVisible(envCur == i);
         for (int i = 0; i < hk::kNumLfo; ++i)
         {
-            const bool v = proc.lfoVisible(i); lfo[(size_t) i]->setVisible(v); hLfo[(size_t) i]->setVisible(v);
-            if (v) tiles.push_back({ "LFO " + String(i + 1), lfo[(size_t) i].get(), srcColour(hk::lfoSrc(i)), hLfo[(size_t) i].get() });
+            const bool v = proc.lfoVisible(i); lfoTab[(size_t) i]->setVisible(v); hLfo[(size_t) i]->setVisible(v && i == lfoCur);
+            if (lfoCtl[(size_t) i] != nullptr) lfoCtl[(size_t) i]->setVisible(v && i == lfoCur);
         }
-        resized(); repaint();
+    }
+    void rebuild()
+    {
+        lastMask = mask();
+        if (lfoCur < 0 || !proc.lfoVisible(lfoCur)) { lfoCur = -1; for (int i = 0; i < hk::kNumLfo; ++i) if (proc.lfoVisible(i)) { selectLfo(i); break; } }
+        lfoAdd.setVisible(true); updateVis(); resized(); repaint();
     }
     void timerCallback() override
     {
@@ -908,14 +942,25 @@ struct MiniStrip : Component, Timer
         if (mask() != lastMask) rebuild();
         for (int i = 0; i < 4; ++i) if (!mac[i].name.isBeingEdited() && mac[i].name.getText() != proc.macroNames[i]) mac[i].name.setText(proc.macroNames[i], dontSendNotification);
     }
-    Rectangle<int> tilesArea() const { return getLocalBounds().withTrimmedLeft(kMacW).withTrimmedRight(kSrcW); }
-    Rectangle<int> tileRect(int i) const { auto a = tilesArea(); const int w = a.getWidth() / jmax(1, (int) tiles.size()); return Rectangle<int>(a.getX() + i * w, 0, w, getHeight()).reduced(3); }
+    Rectangle<int> envArea() const { auto a = getLocalBounds().withTrimmedLeft(kMacW).withTrimmedRight(kSrcW); return a.removeFromLeft((int) (a.getWidth() * 0.5f)).reduced(3); }
+    Rectangle<int> lfoArea() const { auto a = getLocalBounds().withTrimmedLeft(kMacW).withTrimmedRight(kSrcW); a.removeFromLeft((int) (a.getWidth() * 0.5f)); return a.reduced(3); }
     void resized() override
     {
-        for (int i = 0; i < (int) tiles.size(); ++i)
-        {
-            auto r = tileRect(i); tiles[(size_t) i].c->setBounds(r.withTrimmedTop(20).reduced(2));
-            tiles[(size_t) i].h->setBounds(r.getRight() - 20, r.getY() + 3, 16, 16);
+        {   auto a = envArea(); auto tr = a.removeFromTop(22);
+            hEnv[envCur]->setBounds(tr.removeFromRight(22).reduced(2));
+            const int tw = jmin(62, tr.getWidth() / 5); for (int i = 0; i < 5; ++i) envTab[i].setBounds(tr.removeFromLeft(tw).reduced(1, 1));
+            a.removeFromTop(2);
+            for (int i = 0; i < 4; ++i) envSet[i]->setBounds(a);
+            auto kn = a.removeFromBottom(64); pitch->setBounds(a.reduced(4)); pOn->setBounds(kn.removeFromLeft(30).reduced(2, 18)); auto k2 = kn; pAmt->setBounds(k2.removeFromLeft(80)); pTime->setBounds(k2.removeFromLeft(80));
+        }
+        {   auto a = lfoArea(); auto tr = a.removeFromTop(22);
+            int n = 0; for (int i = 0; i < hk::kNumLfo; ++i) if (proc.lfoVisible(i)) ++n;
+            if (lfoCur >= 0) hLfo[(size_t) lfoCur]->setBounds(tr.removeFromRight(22).reduced(2));
+            const int tw = jlimit(22, 34, (tr.getWidth() - 34) / jmax(1, n));
+            for (int i = 0; i < hk::kNumLfo; ++i) if (proc.lfoVisible(i)) lfoTab[(size_t) i]->setBounds(tr.removeFromLeft(tw).reduced(1, 1));
+            lfoAdd.setBounds(tr.removeFromLeft(30).reduced(1, 1));
+            a.removeFromTop(2);
+            if (lfoCur >= 0 && lfoCtl[(size_t) lfoCur] != nullptr) lfoCtl[(size_t) lfoCur]->setBounds(a);
         }
         auto m = getLocalBounds().removeFromLeft(kMacW).reduced(3); const int cw = m.getWidth() / 4;
         for (int i = 0; i < 4; ++i)
@@ -929,14 +974,11 @@ struct MiniStrip : Component, Timer
     }
     void paint(Graphics& g) override
     {
-        g.setColour(col::panel); g.fillRoundedRectangle(getLocalBounds().removeFromLeft(kMacW).reduced(3).toFloat(), 3.f);
-        g.setColour(col::panel); g.fillRoundedRectangle(getLocalBounds().removeFromRight(kSrcW).reduced(3).toFloat(), 3.f);
-        for (int i = 0; i < (int) tiles.size(); ++i)
-        {
-            auto r = tileRect(i).toFloat(); g.setColour(col::panel); g.fillRoundedRectangle(r, 3.f);
-            g.setColour(tiles[(size_t) i].col); g.fillRect(r.getX() + 6.f, r.getY() + 6.f, 3.f, 9.f);
-            g.setColour(col::text); g.setFont(Font(FontOptions(11.f, Font::bold))); g.drawText(tiles[(size_t) i].name, r.withTrimmedLeft(14.f).withHeight(20.f).toNearestInt(), Justification::centredLeft);
-        }
+        g.setColour(col::panel);
+        g.fillRoundedRectangle(getLocalBounds().removeFromLeft(kMacW).reduced(3).toFloat(), 3.f);
+        g.fillRoundedRectangle(getLocalBounds().removeFromRight(kSrcW).reduced(3).toFloat(), 3.f);
+        g.fillRoundedRectangle(envArea().toFloat(), 3.f); g.fillRoundedRectangle(lfoArea().toFloat(), 3.f);
+        if (lfoCur < 0) { g.setColour(col::dim); g.setFont(Font(FontOptions(12.f))); g.drawText("No LFOs yet: press + to add one", lfoArea().withTrimmedTop(30), Justification::centred); }
     }
 };
 

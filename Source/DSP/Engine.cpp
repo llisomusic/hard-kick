@@ -30,7 +30,7 @@ void EngineParams::bind(juce::AudioProcessorValueTreeState& a)
     nDec = getP(a, "n_dec"); nHp = getP(a, "n_hp"); nLp = getP(a, "n_lp"); nWidth = getP(a, "n_width"); nDelay = getP(a, "n_delay"); sDelay = getP(a, "s_delay");
     tOn = getP(a, "t_on"); tType = getP(a, "t_type"); tLevel = getP(a, "t_level"); tFreq = getP(a, "t_freq");
     tDec = getP(a, "t_dec"); tPan = getP(a, "t_pan"); tSstart = getP(a, "t_sstart");
-    tDrop = getP(a, "t_drop"); tDrive = getP(a, "t_drive"); tLpf = getP(a, "t_lp"); tMono = getP(a, "t_mono"); tAtt = getP(a, "t_att"); tDelay = getP(a, "t_delay");
+    tDrop = getP(a, "t_drop"); tDrive = getP(a, "t_drive"); tLpf = getP(a, "t_lc"); tMono = getP(a, "t_mono"); tAtt = getP(a, "t_att"); tDelay = getP(a, "t_delay");
     sOn = getP(a, "s_on"); sWave = getP(a, "s_wave"); sOct = getP(a, "s_oct"); sLevel = getP(a, "s_level");
     sPhase = getP(a, "s_phase"); sDec = getP(a, "s_dec"); sPe = getP(a, "s_pe");
 
@@ -615,7 +615,7 @@ private:
                 }
             }
             { const float dr = P->tDrive(); if (dr > 0.001f) { const float k = 1.f + dr * 8.f; y = std::tanh(y * k) / std::tanh(k * 0.7f); } }
-            { const float lpA = 1.f - std::exp(-kTwoPi * std::min(P->tLpf(), 0.45f * (float) sr) * invSr); tHpS += lpA * (y - tHpS); y = tHpS; }
+            { const float hpA = 1.f - std::exp(-kTwoPi * P->tLpf() * invSr); tHpS += hpA * (y - tHpS); y -= tHpS; }
             const float ang = ((P->tMono.b() ? 0.f : tPan) + 1.f) * 0.7853982f;
             src[4][0] = y * tLevel * std::cos(ang) * 1.41421356f; src[4][1] = y * tLevel * std::sin(ang) * 1.41421356f;
             tT += invSr;

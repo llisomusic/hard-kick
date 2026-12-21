@@ -185,7 +185,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     F("t_sstart", "Transient Sample Start", 0.f, 1.f, 0.f);
     F("t_drop", "Transient Pitch Drop", 0.f, 48.f, 0.f);
     F("t_drive", "Transient Drive", 0.f, 1.f, 0.f);
-    F("t_lp", "Transient LP", 500.f, 20000.f, 20000.f, 6000.f);
+    F("t_lc", "Transient Low Cut", 20.f, 8000.f, 20.f, 500.f);
     B("t_mono", "Transient Mono", false);
     F("t_att", "Transient Attack", 0.f, 5.f, 0.f);
     F("t_delay", "Transient Delay", 0.f, 100.f, 0.f);
