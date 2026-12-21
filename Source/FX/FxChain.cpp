@@ -1,0 +1,1191 @@
+#include "FxChain.h"
+#include <juce_dsp/juce_dsp.h>
+
+namespace hk
+{
+// ====================================================================== tablas de parámetros
+namespace
+{
+FxParamInfo F(const char* n, float mn, float mx, float d, float c = -1.0e9f, const char* unit = "")
+{ FxParamInfo i; i.name = n; i.mn = mn; i.mx = mx; i.def = d; i.centre = c; i.unit = unit; return i; }
+FxParamInfo C(const char* n, const juce::StringArray& ch, int d)
+{ FxParamInfo i; i.name = n; i.mn = 0; i.mx = (float) (ch.size() - 1); i.def = (float) d; i.kind = 1; i.choices = ch; return i; }
+FxParamInfo T(const char* n, bool d)
+{ FxParamInfo i; i.name = n; i.mn = 0; i.mx = 1; i.def = d ? 1.f : 0.f; i.kind = 2; return i; }
+
+const juce::StringArray osNames { "Off", "2x", "4x", "8x" };
+const juce::StringArray eqTypes { "Bell", "Low Shelf", "High Shelf", "High Pass", "Low Pass", "Notch", "Band" };
+
+std::vector<FxParamInfo> buildInfo(int type)
+{
+    std::vector<FxParamInfo> v;
+    switch (type)
+    {
+        case FX_Dist:
+            v = { C("Mode", { "Soft (tanh)", "Hard Clip", "Wavefold", "Tube", "Sine", "Bitcrush", "Asym Tanh", "Diode", "Half-Wave Rect", "Full-Wave Rect", "Chebyshev 3", "Chebyshev 5", "Sine Fold", "Parabolic", "Tape (2nd)", "Asym Clip", "Foldback", "Arctan", "Algebraic", "Hyperbolic", "Triangle Fold", "Exp Soft" }, 0), F("Drive", 0, 48, 12, -1e9f, "dB"),
+                  F("Bias", -1, 1, 0), F("Tone", 500, 20000, 20000, 3000, "Hz"), F("Output", -24, 12, 0, -1e9f, "dB"),
+                  F("Mix", 0, 1, 1), C("Oversample", osNames, 1), F("Asymmetry", -1, 1, 0) }; break;
+        case FX_Clip:
+            v = { F("Drive", 0, 36, 6, -1e9f, "dB"), F("Ceiling", -24, 0, -0.5f, -1e9f, "dB"), F("Softness", 0, 1, 0.3f),
+                  C("Oversample", osNames, 2), F("Mix", 0, 1, 1), T("Hard Ceiling", true) }; break;
+        case FX_Comp:
+            v = { F("Threshold", -60, 0, -18, -1e9f, "dB"), F("Ratio", 1, 20, 4, 4), F("Attack", 0.05f, 200, 10, 10, "ms"),
+                  F("Release", 5, 1000, 120, 100, "ms"), F("Knee", 0, 24, 6, -1e9f, "dB"), F("Makeup", 0, 24, 0, -1e9f, "dB"),
+                  F("Mix", 0, 1, 1), C("Detect", { "Peak", "RMS" }, 0),
+                  C("Type", { "Clean", "FET (punchy)", "Opto (smooth)", "Vari-Mu (vintage)" }, 0), F("SC High-pass", 20, 500, 20, 100, "Hz") }; break;
+        case FX_OTT:
+            v = { F("Depth", 0, 1, 1), F("Time", 0, 1, 0.5f), F("In", -12, 12, 0, -1e9f, "dB"), F("Out", -12, 12, 0, -1e9f, "dB"),
+                  F("Low", -12, 12, 0, -1e9f, "dB"), F("Mid", -12, 12, 0, -1e9f, "dB"), F("High", -12, 12, 0, -1e9f, "dB"),
+                  F("Xover Lo", 40, 400, 120, 120, "Hz"), F("Xover Hi", 1000, 8000, 2500, 2500, "Hz"), F("Mix", 0, 1, 1),
+                  C("Mode", { "Classic", "Soft", "Hard", "Upward only", "Downward only" }, 0), F("Upward", 0, 2, 1), F("Downward", 0, 2, 1) }; break;
+        case FX_Reverb:
+            v = { F("Size", 0, 1, 0.5f), F("Damp", 0, 1, 0.5f), F("Width", 0, 1, 1), F("Mix", 0, 1, 0.25f),
+                  F("Pre-delay", 0, 200, 0, 50, "ms"), F("Low Cut", 20, 2000, 100, 300, "Hz"), F("High Cut", 1000, 20000, 12000, 6000, "Hz"),
+                  C("Type", { "Hall", "Room", "Plate", "Cathedral", "Bright", "Freeze" }, 0) }; break;
+        case FX_Punch:
+            v = { F("Size", 0, 1, 0.35f), F("Damp", 0, 1, 0.5f), F("Gate Len", 20, 1000, 180, 150, "ms"), F("Gate Rel", 2, 500, 40, 50, "ms"),
+                  F("Pre-delay", 0, 50, 0, -1e9f, "ms"), F("Low Cut", 20, 1000, 150, 200, "Hz"), F("High Cut", 1000, 20000, 9000, 5000, "Hz"),
+                  F("Mix", 0, 1, 0.35f), F("Duck", 0, 1, 0.3f), F("Width", 0, 1, 1), F("Trigger", -60, 0, -30, -1e9f, "dB") }; break;
+        case FX_Delay:
+            v = { F("Time", 1, 2000, 250, 300, "ms"), T("Sync", false), C("Division", divNames(), 6), F("Feedback", 0, 0.95f, 0.35f),
+                  F("Mix", 0, 1, 0.25f), T("Ping-Pong", true), F("Low Cut", 20, 2000, 100, 300, "Hz"), F("High Cut", 500, 20000, 8000, 4000, "Hz"),
+                  C("Type", { "Digital", "Tape", "Dark", "Dual (L/R offset)", "Multi-tap" }, 0), F("Wobble", 0, 1, 0.3f) }; break;
+        case FX_Chorus:
+            v = { F("Rate", 0.05f, 10, 0.6f, 1), F("Depth", 0, 1, 0.5f), F("Delay", 5, 30, 12, -1e9f, "ms"), F("Feedback", -0.95f, 0.95f, 0),
+                  F("Mix", 0, 1, 0.5f), F("Stereo", 0, 1, 0.5f) }; break;
+        case FX_Flanger:
+            v = { F("Rate", 0.05f, 10, 0.25f, 1), F("Depth", 0, 1, 0.6f), F("Delay", 0.3f, 8, 2, -1e9f, "ms"), F("Feedback", -0.95f, 0.95f, 0.5f),
+                  F("Mix", 0, 1, 0.5f), F("Stereo", 0, 1, 0.5f) }; break;
+        case FX_Phaser:
+            v = { F("Rate", 0.05f, 10, 0.4f, 1), F("Depth", 0, 1, 0.6f), F("Centre", 100, 8000, 1000, 800, "Hz"), F("Feedback", -0.95f, 0.95f, 0.4f), F("Mix", 0, 1, 0.5f) }; break;
+        case FX_Filter:
+            v = { C("Type", filterNames(), FT_LP24), F("Cutoff", 20, 20000, 1000, 1000, "Hz"), F("Res", 0, 1, 0.15f), F("Drive", 0, 1, 0), F("Mix", 0, 1, 1) }; break;
+        case FX_EQ:
+            {
+                static const float fr[8] = { 40, 100, 250, 600, 1500, 4000, 9000, 16000 };
+                static const int ty[8] = { 1, 0, 0, 0, 0, 0, 0, 2 };
+                for (int b = 0; b < kEqBands; ++b)
+                {
+                    const juce::String n = "B" + juce::String(b + 1) + " ";
+                    v.push_back(T((n + "On").toRawUTF8(), true));
+                    v.push_back(C((n + "Type").toRawUTF8(), eqTypes, ty[b]));
+                    v.push_back(F((n + "Freq").toRawUTF8(), 20, 20000, fr[b], 1000, "Hz"));
+                    v.push_back(F((n + "Gain").toRawUTF8(), -24, 24, 0, -1e9f, "dB"));
+                    v.push_back(F((n + "Q").toRawUTF8(), 0.1f, 18, ty[b] == 0 ? 1.f : 0.71f, 1));
+                    v.push_back(C((n + "Mode").toRawUTF8(), { "Stereo", "Mid", "Side" }, 0));
+                }
+                v.push_back(F("Output", -24, 24, 0, -1e9f, "dB"));
+                v.push_back(T("Analyzer", true));
+            }
+            break;
+        case FX_Util:
+            v = { F("Gain", -60, 24, 0, -12, "dB"), F("Pan", -1, 1, 0), F("Width", 0, 2, 1), F("Mid", -24, 24, 0, -1e9f, "dB"), F("Side", -24, 24, 0, -1e9f, "dB"),
+                  F("Mono Below", 0, 500, 0, 120, "Hz"), T("Invert L", false), T("Invert R", false), T("Swap L/R", false), T("Mono", false) }; break;
+        case FX_Conv:
+            v = { F("Mix", 0, 1, 0.3f), F("Pre-delay", 0, 200, 0, 50, "ms"),
+                  C("IR", { "Hall", "Dark Hall", "Bright Plate", "Cathedral", "Custom file" }, 0),
+                  F("Length", 0.3f, 10.f, 3.f, 3.f, "s"), F("Damp", 0, 1, 0.5f), F("Low Cut", 20, 2000, 100, 300, "Hz"),
+                  F("High Cut", 1000, 20000, 14000, 6000, "Hz"), F("Width", 0, 1, 1) }; break;
+        case FX_Shaper:
+            v = { F("Attack", -12, 12, 0, -1e9f, "dB"), F("Sustain", -12, 12, 0, -1e9f, "dB"), F("Speed", 0, 1, 0.5f),
+                  F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1) }; break;
+        case FX_Gate:
+            v = { F("Threshold", -80, 0, -40, -1e9f, "dB"), F("Attack", 0.05f, 50, 1, 5, "ms"), F("Hold", 0, 500, 50, 80, "ms"),
+                  F("Release", 5, 2000, 150, 200, "ms"), F("Range", -80, 0, -80, -1e9f, "dB"), F("Mix", 0, 1, 1) }; break;
+        case FX_Limiter:
+            v = { F("Gain", 0, 24, 0, -1e9f, "dB"), F("Ceiling", -12, 0, -0.3f, -1e9f, "dB"), F("Release", 5, 1000, 80, 100, "ms"), F("Mix", 0, 1, 1) }; break;
+        case FX_Trem:
+            v = { F("Rate", 0.1f, 30, 4, 4, "Hz"), T("Sync", false), C("Division", divNames(), 6), F("Depth", 0, 1, 0.5f),
+                  C("Shape", { "Sine", "Triangle", "Square", "Saw" }, 0), C("Mode", { "Tremolo", "Auto-Pan" }, 0), F("Mix", 0, 1, 1) }; break;
+        case FX_MS:
+            v = { F("Mid Gain", -24, 12, 0, -1e9f, "dB"), F("Side Gain", -24, 12, 0, -1e9f, "dB"), F("Width", 0, 2, 1),
+                  F("Mid Low Cut", 20, 500, 20, 100, "Hz"), F("Side Low Cut", 20, 1000, 20, 150, "Hz"), F("Side High Cut", 1000, 20000, 20000, 8000, "Hz"),
+                  C("Solo", { "Off", "Mid only", "Side only" }, 0), F("Mix", 0, 1, 1) }; break;
+        case FX_Ring:
+            v = { F("Freq", 20, 8000, 200, 400, "Hz"), C("Shape", { "Sine", "Square", "Saw" }, 0), F("Mix", 0, 1, 0.5f), F("Drive", 0, 1, 0) }; break;
+        case FX_Decim:
+            v = { F("Rate", 500, 48000, 12000, 8000, "Hz"), F("Bits", 1, 16, 16), F("Jitter", 0, 1, 0), F("Mix", 0, 1, 1) }; break;
+        default: break;
+    }
+    return v;
+}
+} // namespace
+
+const juce::String& fxName(int type)
+{
+    static const juce::String n[] = { "Distortion", "Clipper", "Compressor", "OTT Multiband", "Reverb", "Reverb Punch", "Delay", "Chorus", "Flanger", "Phaser", "Filter", "EQ Visual", "Utility", "Convolver", "Transient Shaper", "Decimator", "Gate", "Limiter", "Tremolo / Auto-Pan", "Ring Mod", "Mid/Side" };
+    return n[juce::jlimit(0, (int) FX_Count - 1, type)];
+}
+
+const std::vector<FxParamInfo>& fxParams(int type)
+{
+    static std::vector<FxParamInfo> all[FX_Count];
+    static bool init = false;
+    if (!init) { for (int i = 0; i < FX_Count; ++i) all[i] = buildInfo(i); init = true; }
+    return all[juce::jlimit(0, (int) FX_Count - 1, type)];
+}
+
+void FxUnit::setDefaults()
+{
+    const auto& info = fxParams(type);
+    for (size_t i = 0; i < info.size() && i < (size_t) kFxParams; ++i) set((int) i, info[i].def);
+}
+
+// ====================================================================== Utility
+void UtilityCore::prepare(double s) { sr = (float) s; reset(); }
+void UtilityCore::reset() { gSm = dbToGain(gainDb); lp1[0] = lp1[1] = lp2[0] = lp2[1] = 0.f; }
+
+void UtilityCore::process(float* L, float* R, int n)
+{
+    const float gT = gainDb <= -59.9f ? 0.f : dbToGain(gainDb);
+    const float pa = (juce::jlimit(-1.f, 1.f, pan) + 1.f) * 0.7853982f;
+    const float pl = std::cos(pa) * 1.41421356f, pr = std::sin(pa) * 1.41421356f;
+    const float mg = dbToGain(midDb), sg = dbToGain(sideDb);
+    const float lpA = monoBelow > 1.f ? 1.f - std::exp(-6.2831853f * monoBelow / sr) : 0.f;
+    const float sm = 1.f - std::exp(-1.f / (0.004f * sr));
+    for (int i = 0; i < n; ++i)
+    {
+        gSm += (gT - gSm) * sm;
+        float l = L[i], r = R[i];
+        if (swap) std::swap(l, r);
+        if (invL) l = -l;
+        if (invR) r = -r;
+        float m = 0.5f * (l + r), s = 0.5f * (l - r);
+        if (mono) s = 0.f;
+        if (lpA > 0.f) { lp1[0] += lpA * (s - lp1[0]); lp2[0] += lpA * (lp1[0] - lp2[0]); s -= lp2[0]; }
+        m *= mg; s *= sg * width;
+        l = (m + s) * gSm * pl; r = (m - s) * gSm * pr;
+        L[i] = l; R[i] = r;
+    }
+}
+
+// ====================================================================== unidades
+namespace
+{
+inline float lerpf(float a, float b, float t) noexcept { return a + (b - a) * t; }
+
+// ---------------------------------------------------------------- distorsión y clipper
+class DistUnit : public FxUnit
+{
+public:
+    explicit DistUnit(int t) : FxUnit(t) {}
+
+    void prepare(double sampleRate, int maxBlock) override
+    {
+        sr = (float) sampleRate;
+        for (int i = 0; i < 3; ++i)
+        {
+            os[i] = std::make_unique<juce::dsp::Oversampling<float>>(2, (size_t) (i + 1), juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false);
+            os[i]->initProcessing((size_t) maxBlock);
+        }
+        dry[0].assign((size_t) maxBlock, 0.f); dry[1].assign((size_t) maxBlock, 0.f);
+        reset();
+    }
+    void reset() override { for (auto& o : os) if (o) o->reset(); lp[0] = lp[1] = 0.f; dcX[0] = dcX[1] = dcY[0] = dcY[1] = 0.f; }
+
+    static inline float shape(int mode, float x) noexcept
+    {
+        switch (mode)
+        {
+            case 1: return std::max(-1.f, std::min(1.f, x));
+            case 2: return std::asin(std::sin(x)) * 0.63661977f;
+            case 3: return x >= 0.f ? 1.f - std::exp(-x) : -(1.f - std::exp(x * 0.8f)) * 1.25f;
+            case 4: return std::sin(std::max(-1.5707963f, std::min(1.5707963f, x)));
+            case 6: return x >= 0.f ? fastTanh(x) : 0.6f * fastTanh(x * 0.6f);
+            case 7: return x >= 0.f ? 1.f - std::exp(-x) : -(1.f - std::exp(x * 4.f)) * 0.15f;
+            case 8: return fastTanh(x > 0.f ? x : 0.f) * 1.3f;
+            case 9: return fastTanh(std::abs(x));
+            case 10: { const float y = std::max(-1.f, std::min(1.f, x)); return 4.f * y * y * y - 3.f * y; }
+            case 11: { const float y = std::max(-1.f, std::min(1.f, x)), y2 = y * y; return y * (16.f * y2 * y2 - 20.f * y2 + 5.f); }
+            case 12: return std::sin(x);
+            case 13: { const float y = std::max(-1.f, std::min(1.f, x)); return 1.5f * y - 0.5f * y * y * y; }
+            case 14: { const float t = fastTanh(x); return t + 0.25f * t * t - 0.125f; }
+            case 15: return std::max(-0.5f, std::min(1.f, x));
+            case 16: { float y = x; for (int k = 0; k < 6 && std::abs(y) > 1.f; ++k) y = (y > 1.f ? 2.f - y : -2.f - y); return y; }
+            case 17: return 0.63661977f * std::atan(x * 1.5707963f);
+            case 18: return x / std::sqrt(1.f + x * x);
+            case 19: return x / (1.f + std::abs(x));
+            case 20: { const float u = x * 0.25f + 0.25f; const float fr = u - std::floor(u); return 1.f - 2.f * std::abs(2.f * fr - 1.f); }
+            case 21: return x >= 0.f ? 1.f - std::exp(-x * 0.7f) : -(1.f - std::exp(x * 1.6f)) * 0.8f;
+            default: return fastTanh(x);
+        }
+    }
+
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        const bool clip = type == FX_Clip;
+        const int osIdx = juce::jlimit(0, 3, (int) std::lround(get(clip ? 3 : 6)));
+        const float mix = get(clip ? 4 : 5);
+        std::copy(L, L + n, dry[0].begin()); std::copy(R, R + n, dry[1].begin());
+
+        float* ch[2] = { L, R };
+        juce::dsp::AudioBlock<float> blk(ch, 2, (size_t) n);
+
+        const int mode = clip ? 0 : (int) std::lround(get(0));
+        const float drive = dbToGain(get(clip ? 0 : 1));
+        const float bias = clip ? 0.f : get(2);
+        const float ceil = clip ? dbToGain(get(1)) : 1.f;
+        const float soft = clip ? get(2) : 0.f;
+        const float outG = clip ? 1.f : dbToGain(get(4));
+        const float crushLv = std::exp2(std::max(1.f, 12.f - get(1) * 0.2f));
+        const float bOff = (mode != 5 && !clip) ? shape(mode, bias) : 0.f;
+        const float asym = clip ? 0.f : juce::jlimit(-0.95f, 0.95f, get(7));
+        const bool needDc = !clip && (asym != 0.f || bias != 0.f || mode == 6 || mode == 7 || mode == 8 || mode == 9 || mode == 14 || mode == 15);
+
+        auto run = [&](float* d, int cnt)
+        {
+            for (int i = 0; i < cnt; ++i)
+            {
+                const float x = d[i];
+                float y;
+                if (clip) { const float xs = x * drive / ceil; y = ceil * lerpf(std::max(-1.f, std::min(1.f, xs)), fastTanh(xs), soft); }
+                else if (mode == 5) y = std::round(x * crushLv) / crushLv;
+                else { float xd = x * drive + bias; if (asym != 0.f) xd *= (xd >= 0.f ? 1.f + asym : 1.f - asym); y = shape(mode, xd) - bOff; }
+                d[i] = y;
+            }
+        };
+
+        if (osIdx == 0 || os[osIdx - 1] == nullptr)
+        {
+            run(L, n); run(R, n);
+        }
+        else
+        {
+            auto up = os[osIdx - 1]->processSamplesUp(blk);
+            for (size_t c = 0; c < up.getNumChannels(); ++c) run(up.getChannelPointer(c), (int) up.getNumSamples());
+            os[osIdx - 1]->processSamplesDown(blk);
+        }
+
+        if (clip && get(5) > 0.5f) // techo real: recorta el sobrepico del filtro de bajada del oversampling
+            for (int i = 0; i < n; ++i) { L[i] = std::max(-ceil, std::min(ceil, L[i])); R[i] = std::max(-ceil, std::min(ceil, R[i])); }
+
+        if (!clip)
+        {
+            const float tone = get(3);
+            const float a = tone >= 19900.f ? 1.f : 1.f - std::exp(-6.2831853f * tone / sr);
+            for (int i = 0; i < n; ++i)
+            {
+                lp[0] += a * (L[i] - lp[0]); lp[1] += a * (R[i] - lp[1]);
+                float a0 = lp[0], a1 = lp[1];
+                if (needDc) { const float y0 = a0 - dcX[0] + 0.9985f * dcY[0], y1 = a1 - dcX[1] + 0.9985f * dcY[1]; dcX[0] = a0; dcX[1] = a1; dcY[0] = y0; dcY[1] = y1; a0 = y0; a1 = y1; }
+                L[i] = a0 * outG; R[i] = a1 * outG;
+            }
+        }
+        if (mix < 0.999f)
+            for (int i = 0; i < n; ++i) { L[i] = lerpf(dry[0][(size_t) i], L[i], mix); R[i] = lerpf(dry[1][(size_t) i], R[i], mix); }
+    }
+
+private:
+    float sr = 44100.f, lp[2] {}, dcX[2] {}, dcY[2] {};
+    std::unique_ptr<juce::dsp::Oversampling<float>> os[3];
+    std::vector<float> dry[2];
+};
+
+// ---------------------------------------------------------------- compresor
+class CompUnit : public FxUnit
+{
+public:
+    explicit CompUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { sr = (float) s; reset(); }
+    void reset() override { envDb = -90.f; grDb = 0.f; rms = 0.f; scLp[0] = scLp[1] = 0.f; }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        const int ctype = (int) std::lround(get(8));
+        const float thr = get(0), makeup = dbToGain(get(5)), mix = get(6);
+        float ratio = std::max(1.f, get(1)), knee = get(4), atkMs = std::max(0.05f, get(2)), relMs = std::max(1.f, get(3));
+        if (ctype == 1) { ratio *= 1.5f; knee = 0.f; atkMs *= 0.5f; }
+        else if (ctype == 2) { knee = std::max(knee, 12.f); }
+        else if (ctype == 3) { knee = std::max(knee, 18.f); atkMs *= 2.f; ratio = 1.f + (ratio - 1.f) * 0.7f; }
+        const bool useRms = get(7) > 0.5f || ctype >= 2;
+        const float scA = 1.f - std::exp(-6.2831853f * get(9) / sr);
+        const float aA = std::exp(-1.f / (atkMs * 0.001f * sr));
+        const float rmsA = std::exp(-1.f / (0.01f * sr));
+        for (int i = 0; i < n; ++i)
+        {
+            const float inL = L[i], inR = R[i];
+            float dl = inL, dr = inR;
+            if (scA < 0.99f) { scLp[0] += scA * (inL - scLp[0]); scLp[1] += scA * (inR - scLp[1]); dl = inL - scLp[0]; dr = inR - scLp[1]; }
+            float lvl;
+            if (useRms) { rms = rmsA * rms + (1.f - rmsA) * 0.5f * (dl * dl + dr * dr); lvl = std::sqrt(rms); }
+            else lvl = std::max(std::abs(dl), std::abs(dr));
+            const float ldb = 20.f * std::log10(lvl + 1.0e-6f);
+            const float over = ldb - thr;
+            float target;
+            if (2.f * over < -knee) target = 0.f;
+            else if (2.f * std::abs(over) <= knee) { const float x = over + knee * 0.5f; target = (1.f - 1.f / ratio) * x * x / (2.f * std::max(knee, 0.001f)); }
+            else target = (1.f - 1.f / ratio) * over;
+            const float relEff = ctype == 2 ? relMs * (1.f + grDb * 0.15f) : relMs;
+            const float aR = std::exp(-1.f / (relEff * 0.001f * sr));
+            const float a = target > grDb ? aA : aR;
+            grDb = a * grDb + (1.f - a) * target;
+            const float g = dbToGain(-grDb) * makeup;
+            L[i] = lerpf(inL, inL * g, mix); R[i] = lerpf(inR, inR * g, mix);
+        }
+    }
+private:
+    float sr = 44100.f, envDb = -90.f, grDb = 0.f, rms = 0.f, scLp[2] {};
+};
+
+// ---------------------------------------------------------------- OTT multibanda (3 bandas LR4)
+class OttUnit : public FxUnit
+{
+public:
+    explicit OttUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { sr = (float) s; reset(); }
+    void reset() override { for (auto& a : st) for (auto& b : a) for (auto& c : b) c.reset(); for (auto& e : env) e = 0.f; }
+
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        const float depth = get(0), time = get(1), inG = dbToGain(get(2)), outG = dbToGain(get(3)), mix = get(9);
+        const float bandG[3] = { dbToGain(get(4)), dbToGain(get(5)), dbToGain(get(6)) };
+        const float k = 1.41421356f;
+        auto coef = [&](float f, float& a1, float& a2, float& a3)
+        { const float g = std::tan(3.14159265f * std::min(f, 0.45f * sr) / sr); a1 = 1.f / (1.f + g * (g + k)); a2 = g * a1; a3 = g * a2; };
+        float la1, la2, la3, ha1, ha2, ha3;
+        coef(get(7), la1, la2, la3); coef(get(8), ha1, ha2, ha3);
+        const float attMs = 0.5f + time * 15.f, relMs = 20.f + time * 220.f;
+        const float aA = std::exp(-1.f / (attMs * 0.001f * sr)), aR = std::exp(-1.f / (relMs * 0.001f * sr));
+        const int omode = (int) std::lround(get(10));
+        const float modeK = omode == 1 ? 0.6f : (omode == 2 ? 1.4f : 1.f);
+        const float downSlope = (1.f - 1.f / (1.f + depth * 7.f)) * modeK * get(12) * (omode == 3 ? 0.f : 1.f);
+        const float upSlope = (1.f - 1.f / (1.f + depth * 3.f)) * modeK * get(11) * (omode == 4 ? 0.f : 1.f);
+        float* io[2] = { L, R };
+        for (int i = 0; i < n; ++i)
+        {
+            float bands[3][2];
+            for (int c = 0; c < 2; ++c)
+            {
+                const float x = io[c][i] * inG;
+                float bp, lp, lo1, lo2;
+                // split en f1: low = LP4 (2 SVF en cascada), rest = HP4
+                st[c][0][0].tick(x, la1, la2, la3, bp, lp); const float hp = x - k * bp - lp;
+                st[c][0][1].tick(lp, la1, la2, la3, bp, lo1);
+                st[c][1][0].tick(hp, la1, la2, la3, bp, lp); const float hp2 = hp - k * bp - lp;
+                st[c][1][1].tick(hp2, la1, la2, la3, bp, lp); const float rest = hp2 - k * bp - lp;
+                // split en f2 del resto: mid = LP4, high = HP4
+                st[c][2][0].tick(rest, ha1, ha2, ha3, bp, lp); const float hq = rest - k * bp - lp;
+                st[c][2][1].tick(lp, ha1, ha2, ha3, bp, lo2);
+                st[c][3][0].tick(hq, ha1, ha2, ha3, bp, lp); const float hq2 = hq - k * bp - lp;
+                st[c][3][1].tick(hq2, ha1, ha2, ha3, bp, lp); const float hi2 = hq2 - k * bp - lp;
+                bands[0][c] = lo1; bands[1][c] = lo2; bands[2][c] = hi2;
+            }
+            float outs[2] = { 0.f, 0.f };
+            for (int b = 0; b < 3; ++b)
+            {
+                const float lvl = std::max(std::abs(bands[b][0]), std::abs(bands[b][1]));
+                const float a = lvl > env[b] ? aA : aR;
+                env[b] = a * env[b] + (1.f - a) * lvl;
+                const float ldb = 20.f * std::log10(env[b] + 1.0e-6f);
+                float gdb = 0.f;
+                if (ldb > -20.f) gdb = -(ldb + 20.f) * downSlope;
+                else if (ldb < -45.f) gdb = std::min(18.f * depth, (-45.f - ldb) * upSlope);
+                const float g = dbToGain(gdb) * bandG[b];
+                outs[0] += bands[b][0] * g; outs[1] += bands[b][1] * g;
+            }
+            for (int c = 0; c < 2; ++c) io[c][i] = lerpf(io[c][i], outs[c] * outG, mix);
+        }
+    }
+private:
+    float sr = 44100.f, env[3] {};
+    Svf st[2][4][2];
+};
+
+// ---------------------------------------------------------------- reverb
+class ReverbUnit : public FxUnit
+{
+public:
+    explicit ReverbUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int maxBlock) override
+    {
+        sr = (float) s; reverb.setSampleRate(s);
+        for (int c = 0; c < 2; ++c) { wet[c].assign((size_t) maxBlock, 0.f); pd[c].assign((size_t) (s * 0.25) + 8, 0.f); }
+        reset();
+    }
+    void reset() override { reverb.reset(); for (int c = 0; c < 2; ++c) { hp[c] = lp[c] = 0.f; std::fill(pd[c].begin(), pd[c].end(), 0.f); } pdPos = 0; }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        juce::Reverb::Parameters pr;
+        float size = get(0), damp = get(1);
+        float freeze = 0.f;
+        switch ((int) std::lround(get(7)))
+        {
+            case 1: size *= 0.55f; damp = std::min(1.f, damp + 0.2f); break;
+            case 2: size *= 0.8f; damp *= 0.3f; break;
+            case 3: size = 0.6f + 0.4f * size; damp *= 0.6f; break;
+            case 4: damp *= 0.2f; break;
+            case 5: freeze = 1.f; break;
+            default: break;
+        }
+        pr.roomSize = size; pr.damping = damp; pr.width = get(2); pr.wetLevel = 1.f; pr.dryLevel = 0.f; pr.freezeMode = freeze;
+        reverb.setParameters(pr);
+        const int pds = (int) (get(4) * 0.001f * sr);
+        const int len = (int) pd[0].size();
+        for (int i = 0; i < n; ++i)
+        {
+            const int rp = (pdPos - pds + len) % len;
+            pd[0][(size_t) pdPos] = L[i]; pd[1][(size_t) pdPos] = R[i];
+            wet[0][(size_t) i] = pd[0][(size_t) rp]; wet[1][(size_t) i] = pd[1][(size_t) rp];
+            pdPos = (pdPos + 1) % len;
+        }
+        reverb.processStereo(wet[0].data(), wet[1].data(), n);
+        const float hpA = 1.f - std::exp(-6.2831853f * get(5) / sr);
+        const float lpA = 1.f - std::exp(-6.2831853f * get(6) / sr);
+        const float mix = get(3);
+        for (int i = 0; i < n; ++i)
+        {
+            float w[2] = { wet[0][(size_t) i], wet[1][(size_t) i] };
+            for (int c = 0; c < 2; ++c) { hp[c] += hpA * (w[c] - hp[c]); w[c] -= hp[c]; lp[c] += lpA * (w[c] - lp[c]); w[c] = lp[c]; }
+            L[i] += w[0] * mix * 1.0f; R[i] += w[1] * mix * 1.0f;
+        }
+    }
+private:
+    float sr = 44100.f, hp[2] {}, lp[2] {};
+    juce::Reverb reverb;
+    std::vector<float> wet[2], pd[2];
+    int pdPos = 0;
+};
+
+
+// ---------------------------------------------------------------- convolver (IR sintéticos largos o WAV propio)
+class ConvUnit : public FxUnit, private juce::Thread
+{
+public:
+    explicit ConvUnit(int t) : FxUnit(t), juce::Thread("HK IR builder") {}
+    ~ConvUnit() override { stopThread(2000); }
+    void prepare(double s, int maxBlock) override
+    {
+        sr = (float) s;
+        juce::dsp::ProcessSpec spec { s, (juce::uint32) maxBlock, 2 };
+        conv.prepare(spec);
+        for (int c = 0; c < 2; ++c) { wet[c].assign((size_t) maxBlock, 0.f); pd[c].assign((size_t) (s * 0.25) + 8, 0.f); }
+        reset(); lastKey.store(-1); ready = true;
+        if (!isThreadRunning()) startThread();
+        notify();
+    }
+    void reset() override { conv.reset(); for (int c = 0; c < 2; ++c) { hp[c] = lp[c] = 0.f; std::fill(pd[c].begin(), pd[c].end(), 0.f); } pdPos = 0; }
+    void restoreExtra() override { customFile = juce::File(extra); lastKey.store(-1); }
+    bool loadFile(const juce::File& f) override
+    {
+        if (!f.existsAsFile()) return false;
+        extra = f.getFullPathName(); customFile = f; set(2, 4.f); lastKey.store(-1); notify(); return true;
+    }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        if (!ready) return;
+        const int ir = (int) std::lround(get(2));
+        const int key = ir * 1000000 + (int) std::lround(get(3) * 20.f) * 1000 + (int) std::lround(get(4) * 100.f) + (ir == 4 ? 7 : 0) + (int) (customRev.load());
+        if (key != lastKey.load()) { lastKey.store(key); pending.store(key); notify(); }
+        const int pds = (int) (get(1) * 0.001f * sr), len = (int) pd[0].size();
+        for (int i = 0; i < n; ++i)
+        {
+            const int rp = (pdPos - pds + len) % len;
+            pd[0][(size_t) pdPos] = L[i]; pd[1][(size_t) pdPos] = R[i];
+            wet[0][(size_t) i] = pd[0][(size_t) rp]; wet[1][(size_t) i] = pd[1][(size_t) rp];
+            pdPos = (pdPos + 1) % len;
+        }
+        float* ch[2] = { wet[0].data(), wet[1].data() };
+        juce::dsp::AudioBlock<float> blk(ch, 2, (size_t) n);
+        conv.process(juce::dsp::ProcessContextReplacing<float>(blk));
+        const float hpA = 1.f - std::exp(-6.2831853f * get(5) / sr), lpA = 1.f - std::exp(-6.2831853f * get(6) / sr);
+        const float mix = get(0), wd = get(7);
+        for (int i = 0; i < n; ++i)
+        {
+            float w[2] = { wet[0][(size_t) i], wet[1][(size_t) i] };
+            for (int c = 0; c < 2; ++c) { hp[c] += hpA * (w[c] - hp[c]); w[c] -= hp[c]; lp[c] += lpA * (w[c] - lp[c]); w[c] = lp[c]; }
+            const float m = 0.5f * (w[0] + w[1]), sd = 0.5f * (w[0] - w[1]) * wd;
+            L[i] += (m + sd) * mix; R[i] += (m - sd) * mix;
+        }
+    }
+private:
+    void run() override
+    {
+        while (!threadShouldExit())
+        {
+            wait(500);
+            const int k = pending.exchange(-1);
+            if (k < 0 || threadShouldExit()) continue;
+            const int ir = (int) std::lround(get(2));
+            if (ir == 4)
+            {
+                if (customFile.existsAsFile())
+                    conv.loadImpulseResponse(customFile, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::yes, 0, juce::dsp::Convolution::Normalise::yes);
+                continue;
+            }
+            const float length = get(3), damp = get(4);
+            const int N = (int) (length * sr) + 16;
+            juce::AudioBuffer<float> buf(2, N);
+            static const float rt[4] = { 1.f, 1.35f, 0.7f, 1.7f };   // factor de decaimiento por tipo
+            static const float bright[4] = { 0.5f, 0.25f, 0.85f, 0.4f };
+            juce::Random rnd(1234 + ir);
+            for (int c = 0; c < 2; ++c)
+            {
+                float* d = buf.getWritePointer(c); float lpS = 0.f;
+                const float tau = length * 0.1447f / rt[ir > 3 ? 0 : ir] * 1.0f; // exp(-t/tau) cae 60 dB en t=length/…
+                (void) tau;
+                for (int i = 0; i < N; ++i)
+                {
+                    const float t = (float) i / sr;
+                    const float env = std::pow(10.f, -3.f * t / length);           // -60 dB en 'length'
+                    const float cutoff = juce::jmap(damp, 0.f, 1.f, 16000.f, 900.f) * bright[ir] * 2.f * std::exp(-t * (0.4f + damp * 1.6f) / std::max(0.3f, length * 0.35f));
+                    const float a = 1.f - std::exp(-6.2831853f * juce::jlimit(200.f, 18000.f, cutoff) / sr);
+                    const float nz = rnd.nextFloat() * 2.f - 1.f;
+                    lpS += a * (nz - lpS);
+                    const float fadeIn = juce::jmin(1.f, (float) i / (0.004f * sr));
+                    d[i] = lpS * env * fadeIn;
+                }
+                // reflexiones tempranas
+                const float taps[6] = { 0.011f, 0.019f, 0.027f, 0.041f, 0.057f, 0.073f };
+                for (int k2 = 0; k2 < 6; ++k2)
+                { const int pos = (int) ((taps[k2] + (c ? 0.0017f : 0.f)) * sr); if (pos < N) d[pos] += (k2 & 1 ? -1.f : 1.f) * 0.8f / (1.f + k2 * 0.5f); }
+            }
+            conv.loadImpulseResponse(std::move(buf), (double) sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::yes);
+        }
+    }
+    float sr = 44100.f, hp[2] {}, lp[2] {};
+    juce::dsp::Convolution conv;
+    std::vector<float> wet[2], pd[2];
+    int pdPos = 0; std::atomic<int> lastKey { -1 }; bool ready = false;
+    std::atomic<int> pending { -1 }; std::atomic<int> customRev { 0 };
+    juce::File customFile;
+};
+
+// ---------------------------------------------------------------- transient shaper
+class ShaperUnit : public FxUnit
+{
+public:
+    explicit ShaperUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { sr = (float) s; reset(); }
+    void reset() override { fast = slow = 0.f; g = 1.f; }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        const float sp = 0.5f + (1.f - get(2)) * 2.f;       // speed: mayor = ventana mas corta
+        auto k = [&](float ms) { return std::exp(-1.f / (ms * 0.001f * sr)); };
+        const float fa = k(0.5f * sp), fr = k(8.f * sp), sa = k(15.f * sp), sr_ = k(120.f * sp), gs = k(2.f);
+        const float att = get(0), sus = get(1), outG = dbToGain(get(3)), mix = get(4);
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = std::max(std::abs(L[i]), std::abs(R[i]));
+            fast = x > fast ? fa * fast + (1.f - fa) * x : fr * fast + (1.f - fr) * x;
+            slow = x > slow ? sa * slow + (1.f - sa) * x : sr_ * slow + (1.f - sr_) * x;
+            const float d = (fast - slow) / (std::max(fast, slow) + 1.0e-5f);   // >0 ataque, <0 sostenido
+            const float gdb = d > 0.f ? d * att : -d * sus;
+            const float tg = dbToGain(gdb);
+            g = gs * g + (1.f - gs) * tg;
+            L[i] = lerpf(L[i], L[i] * g * outG, mix); R[i] = lerpf(R[i], R[i] * g * outG, mix);
+        }
+    }
+private:
+    float sr = 44100.f, fast = 0.f, slow = 0.f, g = 1.f;
+};
+
+// ---------------------------------------------------------------- decimator (sample rate + bits)
+class DecimUnit : public FxUnit
+{
+public:
+    explicit DecimUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { sr = (float) s; reset(); }
+    void reset() override { ph = 0.f; held[0] = held[1] = 0.f; }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        const float step = std::min(1.f, get(0) / sr), bits = get(1), jit = get(2), mix = get(3);
+        const float lv = std::exp2(std::max(1.f, bits) - 1.f);
+        float* io[2] = { L, R };
+        for (int i = 0; i < n; ++i)
+        {
+            ph += step * (1.f + jit * (rnd.nextFloat() - 0.5f));
+            if (ph >= 1.f) { ph -= 1.f; for (int c = 0; c < 2; ++c) held[c] = bits >= 15.9f ? io[c][i] : std::round(io[c][i] * lv) / lv; }
+            for (int c = 0; c < 2; ++c) io[c][i] = lerpf(io[c][i], held[c], mix);
+        }
+    }
+private:
+    float sr = 44100.f, ph = 0.f, held[2] {};
+    juce::Random rnd { 99 };
+};
+
+// ---------------------------------------------------------------- gate
+class GateUnit : public FxUnit
+{
+public:
+    explicit GateUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { sr = (float) s; reset(); }
+    void reset() override { g = 1.f; hold = 0; env = 0.f; }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        const float thr = dbToGain(get(0)), range = dbToGain(get(4)), mix = get(5);
+        const float aA = std::exp(-1.f / (std::max(0.05f, get(1)) * 0.001f * sr)), aR = std::exp(-1.f / (std::max(2.f, get(3)) * 0.001f * sr));
+        const int holdN = (int) (get(2) * 0.001f * sr);
+        for (int i = 0; i < n; ++i)
+        {
+            const float x = std::max(std::abs(L[i]), std::abs(R[i]));
+            env = x > env ? x : env * 0.9995f;
+            float target;
+            if (env > thr) { hold = holdN; target = 1.f; } else if (hold > 0) { --hold; target = 1.f; } else target = range;
+            const float a = target > g ? aA : aR;
+            g = a * g + (1.f - a) * target;
+            L[i] = lerpf(L[i], L[i] * g, mix); R[i] = lerpf(R[i], R[i] * g, mix);
+        }
+    }
+private:
+    float sr = 44100.f, g = 1.f, env = 0.f; int hold = 0;
+};
+
+// ---------------------------------------------------------------- limiter (lookahead corto, sin latencia reportada: 1 ms)
+class LimUnit : public FxUnit
+{
+public:
+    explicit LimUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { sr = (float) s; la = std::max(1, (int) (0.001 * s)); for (auto& b : buf) b.assign((size_t) la + 1, 0.f); reset(); }
+    void reset() override { for (auto& b : buf) std::fill(b.begin(), b.end(), 0.f); w = 0; g = 1.f; }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        const float in = dbToGain(get(0)), ceil = dbToGain(get(1)), mix = get(3);
+        const float rel = std::exp(-1.f / (std::max(5.f, get(2)) * 0.001f * sr));
+        float* io[2] = { L, R };
+        const int len = la + 1;
+        for (int i = 0; i < n; ++i)
+        {
+            const float dry[2] = { io[0][i], io[1][i] };
+            buf[0][(size_t) w] = dry[0] * in; buf[1][(size_t) w] = dry[1] * in;
+            const float pk = std::max(std::abs(dry[0]), std::abs(dry[1])) * in;
+            const float need = pk > ceil ? ceil / pk : 1.f;
+            g = need < g ? need : rel * g + (1.f - rel) * need;      // ataque inmediato, release suave
+            const int rp = (w + 1) % len;                            // muestra retrasada la
+            for (int c = 0; c < 2; ++c) { const float o = buf[c][(size_t) rp] * g; io[c][i] = lerpf(dry[c], std::max(-ceil, std::min(ceil, o)), mix); }
+            w = (w + 1) % len;
+        }
+    }
+private:
+    float sr = 44100.f, g = 1.f; int la = 44, w = 0; std::vector<float> buf[2];
+};
+
+// ---------------------------------------------------------------- tremolo / auto-pan
+class TremUnit : public FxUnit
+{
+public:
+    explicit TremUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { sr = (float) s; ph = 0.f; }
+    void reset() override { ph = 0.f; }
+    static float shapeF(int sh, float p)
+    {
+        switch (sh) { case 1: return 1.f - 4.f * std::abs(p - 0.5f) ; case 2: return p < 0.5f ? 1.f : -1.f; case 3: return 1.f - 2.f * p; default: return std::sin(6.2831853f * p); }
+    }
+    void process(float* L, float* R, int n, const FxContext& cx) override
+    {
+        float hz = get(0);
+        if (get(1) > 0.5f) hz = (float) (cx.bpm / 60.0 / divBeats((int) std::lround(get(2))));
+        const float depth = get(3), mix = get(6); const int sh = (int) std::lround(get(4)); const bool pan = get(5) > 0.5f;
+        for (int i = 0; i < n; ++i)
+        {
+            ph += hz / sr; if (ph >= 1.f) ph -= 1.f;
+            const float m = shapeF(sh, ph);
+            float gl, gr;
+            if (pan) { gl = 1.f - depth * 0.5f * (1.f + m); gr = 1.f - depth * 0.5f * (1.f - m); }
+            else { gl = gr = 1.f - depth * 0.5f * (1.f - m); }
+            L[i] = lerpf(L[i], L[i] * gl, mix); R[i] = lerpf(R[i], R[i] * gr, mix);
+        }
+    }
+private:
+    float sr = 44100.f, ph = 0.f;
+};
+
+// ---------------------------------------------------------------- ring modulator
+class RingUnit : public FxUnit
+{
+public:
+    explicit RingUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { sr = (float) s; ph = 0.f; }
+    void reset() override { ph = 0.f; }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        const float hz = get(0), mix = get(2), drive = 1.f + get(3) * 4.f; const int sh = (int) std::lround(get(1));
+        for (int i = 0; i < n; ++i)
+        {
+            ph += hz / sr; if (ph >= 1.f) ph -= 1.f;
+            const float m = sh == 1 ? (ph < 0.5f ? 1.f : -1.f) : (sh == 2 ? 2.f * ph - 1.f : std::sin(6.2831853f * ph));
+            const float wl = fastTanh(L[i] * drive) * m, wr = fastTanh(R[i] * drive) * m;
+            L[i] = lerpf(L[i], wl, mix); R[i] = lerpf(R[i], wr, mix);
+        }
+    }
+private:
+    float sr = 44100.f, ph = 0.f;
+};
+
+// ---------------------------------------------------------------- mid/side control
+class MsUnit : public FxUnit
+{
+public:
+    explicit MsUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { sr = (float) s; reset(); }
+    void reset() override { for (auto& v : st) v = 0.f; }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        const float mg = dbToGain(get(0)), sg = dbToGain(get(1)), wd = get(2), mix = get(7);
+        const float mhA = 1.f - std::exp(-6.2831853f * get(3) / sr), shA = 1.f - std::exp(-6.2831853f * get(4) / sr), slA = 1.f - std::exp(-6.2831853f * get(5) / sr);
+        const int solo = (int) std::lround(get(6));
+        const bool mhOn = get(3) > 21.f, shOn = get(4) > 21.f, slOn = get(5) < 19900.f;
+        for (int i = 0; i < n; ++i)
+        {
+            float m = 0.5f * (L[i] + R[i]), sd = 0.5f * (L[i] - R[i]);
+            if (mhOn) { st[0] += mhA * (m - st[0]); m -= st[0]; }
+            if (shOn) { st[1] += shA * (sd - st[1]); sd -= st[1]; }
+            if (slOn) { st[2] += slA * (sd - st[2]); sd = st[2]; }
+            m *= mg; sd *= sg * wd;
+            float oL, oR;
+            if (solo == 1) { oL = oR = m; } else if (solo == 2) { oL = oR = sd; } else { oL = m + sd; oR = m - sd; }
+            L[i] = lerpf(L[i], oL, mix); R[i] = lerpf(R[i], oR, mix);
+        }
+    }
+private:
+    float sr = 44100.f, st[3] {};
+};
+
+// ---------------------------------------------------------------- reverb punch (reverb corta con gate + ducking)
+class PunchUnit : public FxUnit
+{
+public:
+    explicit PunchUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int maxBlock) override
+    {
+        sr = (float) s; reverb.setSampleRate(s);
+        for (int c = 0; c < 2; ++c) { wet[c].assign((size_t) maxBlock, 0.f); pd[c].assign((size_t) (s * 0.06) + 8, 0.f); }
+        reset();
+    }
+    void reset() override
+    {
+        reverb.reset(); gate = 0.f; timer = 0; armed = true; duckEnv = 0.f; pdPos = 0;
+        for (int c = 0; c < 2; ++c) { hp[c] = lp[c] = 0.f; std::fill(pd[c].begin(), pd[c].end(), 0.f); }
+    }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        juce::Reverb::Parameters pr;
+        pr.roomSize = 0.2f + 0.75f * get(0); pr.damping = get(1); pr.width = get(9); pr.wetLevel = 1.f; pr.dryLevel = 0.f; pr.freezeMode = 0.f;
+        reverb.setParameters(pr);
+        const int pds = (int) (get(4) * 0.001f * sr);
+        const int len = (int) pd[0].size();
+        for (int i = 0; i < n; ++i)
+        {
+            const int rp = (pdPos - pds + len) % len;
+            pd[0][(size_t) pdPos] = L[i]; pd[1][(size_t) pdPos] = R[i];
+            wet[0][(size_t) i] = pd[0][(size_t) rp]; wet[1][(size_t) i] = pd[1][(size_t) rp];
+            pdPos = (pdPos + 1) % len;
+        }
+        reverb.processStereo(wet[0].data(), wet[1].data(), n);
+
+        const int gateLen = (int) (get(2) * 0.001f * sr);
+        const float relA = std::exp(-1.f / (std::max(0.002f, get(3) * 0.001f) * sr));
+        const float openA = std::exp(-1.f / (0.0005f * sr));
+        const float thr = dbToGain(get(10)), duck = get(8), mix = get(7);
+        const float duckDecay = std::exp(-1.f / (0.02f * sr));
+        const float hpA = 1.f - std::exp(-6.2831853f * get(5) / sr), lpA = 1.f - std::exp(-6.2831853f * get(6) / sr);
+        for (int i = 0; i < n; ++i)
+        {
+            const float det = std::max(std::abs(L[i]), std::abs(R[i]));
+            if (armed && det > thr) { timer = gateLen; armed = false; }
+            else if (!armed && det < thr * 0.5f) armed = true;
+            duckEnv = std::max(det, duckEnv * duckDecay);
+            const float target = timer > 0 ? 1.f : 0.f;
+            if (timer > 0) --timer;
+            gate = target > gate ? openA * gate + (1.f - openA) * target : relA * gate;
+            const float dg = 1.f - duck * std::min(1.f, duckEnv * 2.f);
+            const float g = gate * dg * mix;
+            float w[2] = { wet[0][(size_t) i], wet[1][(size_t) i] };
+            for (int c = 0; c < 2; ++c) { hp[c] += hpA * (w[c] - hp[c]); w[c] -= hp[c]; lp[c] += lpA * (w[c] - lp[c]); w[c] = lp[c]; }
+            L[i] += w[0] * g; R[i] += w[1] * g;
+        }
+    }
+private:
+    float sr = 44100.f, gate = 0.f, duckEnv = 0.f, hp[2] {}, lp[2] {};
+    int timer = 0, pdPos = 0;
+    bool armed = true;
+    juce::Reverb reverb;
+    std::vector<float> wet[2], pd[2];
+};
+
+// ---------------------------------------------------------------- delay
+class DelayUnit : public FxUnit
+{
+public:
+    explicit DelayUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { sr = (float) s; len = (int) (s * 2.2) + 4; for (auto& b : buf) b.assign((size_t) len, 0.f); reset(); }
+    void reset() override { for (auto& b : buf) std::fill(b.begin(), b.end(), 0.f); w = 0; sm = smR = -1.f; lfo = 0.f; for (int c = 0; c < 2; ++c) hp[c] = lp[c] = lp2[c] = 0.f; }
+    void process(float* L, float* R, int n, const FxContext& cx) override
+    {
+        float ms = get(0);
+        if (get(1) > 0.5f) ms = (float) (60000.0 / cx.bpm * divBeats((int) std::lround(get(2))));
+        const int type = (int) std::lround(get(8));
+        const float wob = get(9);
+        const float target = std::min(ms * 0.001f * sr, (float) (len - 4));
+        const float targetR = type == 3 ? target * 0.75f : target;
+        if (sm < 0.f) { sm = target; smR = targetR; }
+        const float fb = get(3), mix = get(4);
+        const bool pp = get(5) > 0.5f;
+        const float hpA = 1.f - std::exp(-6.2831853f * get(6) / sr), lpA = 1.f - std::exp(-6.2831853f * get(7) / sr);
+        const float extraLpHz = type == 1 ? 4500.f : (type == 2 ? 2200.f : 0.f);
+        const float xA = extraLpHz > 0.f ? 1.f - std::exp(-6.2831853f * extraLpHz / sr) : 1.f;
+        const float slew = 1.f - std::exp(-1.f / (0.05f * sr));
+        const float lfoInc = 6.2831853f * 0.7f / sr;
+        float* io[2] = { L, R };
+        auto rd = [&](int c, float dly)
+        {
+            float rp = (float) w - dly; while (rp < 0.f) rp += (float) len;
+            const int i0 = (int) rp; const int i1 = (i0 + 1) % len; const float fr = rp - (float) i0;
+            return buf[c][(size_t) i0] + (buf[c][(size_t) i1] - buf[c][(size_t) i0]) * fr;
+        };
+        for (int i = 0; i < n; ++i)
+        {
+            sm += (target - sm) * slew; smR += (targetR - smR) * slew;
+            lfo += lfoInc; if (lfo > 6.2831853f) lfo -= 6.2831853f;
+            const float mod = type == 1 ? wob * 0.0025f * sr * (std::sin(lfo) + 0.3f * std::sin(lfo * 3.1f)) : 0.f;
+            float d[2] = { rd(0, std::max(1.f, sm + mod)), rd(1, std::max(1.f, smR + (type == 1 ? -mod : 0.f))) };
+            float taps[2] = { 0.f, 0.f };
+            if (type == 4) for (int c = 0; c < 2; ++c) taps[c] = 0.6f * rd(c, sm * 0.5f) + 0.4f * rd(c, sm * 0.25f);
+            const float in[2] = { io[0][i], io[1][i] };
+            for (int c = 0; c < 2; ++c)
+            {
+                float f = pp ? d[1 - c] : d[c];
+                hp[c] += hpA * (f - hp[c]); f -= hp[c]; lp[c] += lpA * (f - lp[c]); f = lp[c];
+                if (extraLpHz > 0.f) { lp2[c] += xA * (f - lp2[c]); f = lp2[c]; }
+                if (type == 1) f = fastTanh(f * 1.4f) * 0.8f;
+                const float src = pp ? (c == 0 ? 0.5f * (in[0] + in[1]) : 0.f) : in[c];
+                buf[c][(size_t) w] = src + f * fb;
+            }
+            for (int c = 0; c < 2; ++c) io[c][i] = in[c] + (d[c] + taps[c]) * mix;
+            w = (w + 1) % len;
+        }
+    }
+private:
+    float sr = 44100.f, sm = -1.f, smR = -1.f, lfo = 0.f, hp[2] {}, lp[2] {}, lp2[2] {};
+    int len = 1, w = 0;
+    std::vector<float> buf[2];
+};
+
+// ---------------------------------------------------------------- chorus / flanger
+class ModDelayUnit : public FxUnit
+{
+public:
+    explicit ModDelayUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { sr = (float) s; len = (int) (s * 0.05) + 8; for (auto& b : buf) b.assign((size_t) len, 0.f); reset(); }
+    void reset() override { for (auto& b : buf) std::fill(b.begin(), b.end(), 0.f); w = 0; ph = 0.f; fbS[0] = fbS[1] = 0.f; }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        const float rate = get(0), depth = get(1), base = get(2) * 0.001f * sr, fb = get(3), mix = get(4), st = get(5) * 0.5f;
+        float* io[2] = { L, R };
+        for (int i = 0; i < n; ++i)
+        {
+            ph += rate / sr; if (ph >= 1.f) ph -= 1.f;
+            float out[2];
+            for (int c = 0; c < 2; ++c)
+            {
+                const float lfo = std::sin(6.2831853f * (ph + (c == 1 ? st : 0.f)));
+                const float dly = std::max(1.f, base * (1.f + depth * 0.8f * lfo));
+                float rp = (float) w - dly; if (rp < 0.f) rp += (float) len;
+                const int i0 = (int) rp; const int i1 = (i0 + 1) % len; const float fr = rp - (float) i0;
+                out[c] = buf[c][(size_t) i0] + (buf[c][(size_t) i1] - buf[c][(size_t) i0]) * fr;
+            }
+            for (int c = 0; c < 2; ++c)
+            {
+                buf[c][(size_t) w] = io[c][i] + fastTanh(out[c] * fb);
+                io[c][i] = lerpf(io[c][i], out[c], mix) + (type == FX_Flanger ? 0.f : 0.f);
+            }
+            w = (w + 1) % len;
+        }
+    }
+private:
+    float sr = 44100.f, ph = 0.f, fbS[2] {};
+    int len = 1, w = 0;
+    std::vector<float> buf[2];
+};
+
+// ---------------------------------------------------------------- phaser
+class PhaserUnit : public FxUnit
+{
+public:
+    explicit PhaserUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int maxBlock) override { juce::dsp::ProcessSpec sp { s, (juce::uint32) maxBlock, 2 }; ph.prepare(sp); reset(); }
+    void reset() override { ph.reset(); }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        ph.setRate(get(0)); ph.setDepth(get(1)); ph.setCentreFrequency(get(2)); ph.setFeedback(get(3)); ph.setMix(get(4));
+        float* ch[2] = { L, R };
+        juce::dsp::AudioBlock<float> blk(ch, 2, (size_t) n);
+        juce::dsp::ProcessContextReplacing<float> ctx(blk);
+        ph.process(ctx);
+    }
+private:
+    juce::dsp::Phaser<float> ph;
+};
+
+// ---------------------------------------------------------------- filtro
+class FilterUnit : public FxUnit
+{
+public:
+    explicit FilterUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { f.prepare(s); }
+    void reset() override { f.reset(); }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        const float mix = get(4);
+        int done = 0;
+        while (done < n)
+        {
+            const int c = std::min(32, n - done);
+            f.setParams((int) std::lround(get(0)), get(1), get(2), get(3));
+            for (int i = 0; i < c; ++i)
+            {
+                float l = L[done + i], r = R[done + i];
+                float fl = l, fr = r; f.process(fl, fr);
+                L[done + i] = lerpf(l, fl, mix); R[done + i] = lerpf(r, fr, mix);
+            }
+            done += c;
+        }
+    }
+private:
+    StereoFilter f;
+};
+
+// ---------------------------------------------------------------- EQ visual
+class EqUnit : public FxUnit
+{
+public:
+    explicit EqUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { sr = s; reset(); }
+    void reset() override { for (auto& b : bq) for (auto& x : b) x.reset(); }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        int mid[kEqBands];
+        for (int b = 0; b < kEqBands; ++b)
+        {
+            const int o = b * 6;
+            const int ty = (int) std::lround(get(o + 1));
+            const bool on = get(o) > 0.5f && !((ty == 0 || ty == 1 || ty == 2) && std::abs(get(o + 3)) < 0.005f);
+            active[b] = on;
+            mid[b] = (int) std::lround(get(o + 5));
+            if (!on) continue;
+            const auto c = BiquadCoef::make(ty, sr, get(o + 2), get(o + 3), get(o + 4));
+            bq[b][0].c = c; bq[b][1].c = c;
+        }
+        const float og = dbToGain(get(kEqOutIdx));
+        for (int i = 0; i < n; ++i)
+        {
+            float l = L[i], r = R[i];
+            for (int b = 0; b < kEqBands; ++b)
+            {
+                if (!active[b]) continue;
+                if (mid[b] == 0) { l = bq[b][0].process(l); r = bq[b][1].process(r); }
+                else
+                {
+                    float m = 0.5f * (l + r), s = 0.5f * (l - r);
+                    if (mid[b] == 1) m = bq[b][0].process(m); else s = bq[b][1].process(s);
+                    l = m + s; r = m - s;
+                }
+            }
+            L[i] = l * og; R[i] = r * og;
+        }
+    }
+private:
+    double sr = 44100.0;
+    bool active[kEqBands] {};
+    Biquad bq[kEqBands][2];
+};
+
+class UtilUnit : public FxUnit
+{
+public:
+    explicit UtilUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { core.prepare(s); }
+    void reset() override { core.reset(); }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        core.gainDb = get(0); core.pan = get(1); core.width = get(2); core.midDb = get(3); core.sideDb = get(4); core.monoBelow = get(5);
+        core.invL = get(6) > 0.5f; core.invR = get(7) > 0.5f; core.swap = get(8) > 0.5f; core.mono = get(9) > 0.5f;
+        core.process(L, R, n);
+    }
+private:
+    UtilityCore core;
+};
+} // namespace
+
+std::shared_ptr<FxUnit> FxUnit::create(int type)
+{
+    std::shared_ptr<FxUnit> u;
+    switch (type)
+    {
+        case FX_Dist: case FX_Clip: u = std::make_shared<DistUnit>(type); break;
+        case FX_Comp: u = std::make_shared<CompUnit>(type); break;
+        case FX_OTT: u = std::make_shared<OttUnit>(type); break;
+        case FX_Reverb: u = std::make_shared<ReverbUnit>(type); break;
+        case FX_Punch: u = std::make_shared<PunchUnit>(type); break;
+        case FX_Delay: u = std::make_shared<DelayUnit>(type); break;
+        case FX_Chorus: case FX_Flanger: u = std::make_shared<ModDelayUnit>(type); break;
+        case FX_Phaser: u = std::make_shared<PhaserUnit>(type); break;
+        case FX_Filter: u = std::make_shared<FilterUnit>(type); break;
+        case FX_EQ: u = std::make_shared<EqUnit>(type); break;
+        case FX_Conv: u = std::make_shared<ConvUnit>(type); break;
+        case FX_Shaper: u = std::make_shared<ShaperUnit>(type); break;
+        case FX_Gate: u = std::make_shared<GateUnit>(type); break;
+        case FX_Limiter: u = std::make_shared<LimUnit>(type); break;
+        case FX_Trem: u = std::make_shared<TremUnit>(type); break;
+        case FX_Ring: u = std::make_shared<RingUnit>(type); break;
+        case FX_MS: u = std::make_shared<MsUnit>(type); break;
+        case FX_Decim: u = std::make_shared<DecimUnit>(type); break;
+        default: u = std::make_shared<UtilUnit>(FX_Util); break;
+    }
+    u->setDefaults();
+    return u;
+}
+
+// ====================================================================== cadena
+FxChain::FxChain() { publish(std::make_shared<Vec>()); }
+
+void FxChain::publish(std::shared_ptr<Vec> v)
+{
+    std::shared_ptr<const Vec> nv = v;
+    {
+        const juce::SpinLock::ScopedLockType l(lock);
+        graveyard.push_back(current);
+        current = nv;
+    }
+    ++revision;
+}
+
+void FxChain::prepare(double s, int mb)
+{
+    sr = s; maxBlock = mb;
+    for (auto& u : snapshot()) u->prepare(s, mb);
+    const juce::SpinLock::ScopedLockType l(lock);
+    cached = current;
+}
+
+void FxChain::reset() { for (auto& u : snapshot()) u->reset(); }
+
+void FxChain::process(float* L, float* R, int n, const FxContext& cx)
+{
+    {
+        const juce::SpinLock::ScopedTryLockType l(lock);
+        if (l.isLocked()) cached = current;
+    }
+    if (cached == nullptr) return;
+    int done = 0;
+    while (done < n)
+    {
+        const int c = std::min(maxBlock, n - done);
+        for (auto& u : *cached)
+        {
+            if (u->bypass.load(std::memory_order_relaxed)) continue;
+            const auto& info = fxParams(u->type);
+            for (size_t i = 0; i < info.size(); ++i)
+            {
+                const int a = u->assign[i].load(std::memory_order_relaxed);
+                if (a < 1 || a > 8 || autoSrc[a - 1] == nullptr) continue;
+                const float v = juce::jlimit(0.f, 1.f, autoSrc[a - 1]->load(std::memory_order_relaxed));
+                const auto& pi = info[i];
+                float out;
+                if (pi.kind == 1) out = std::round(v * (float) std::max(1, pi.choices.size() - 1));
+                else if (pi.kind == 2) out = v > 0.5f ? 1.f : 0.f;
+                else
+                {
+                    float x = v;
+                    if (pi.centre > pi.mn && pi.centre < pi.mx)
+                    { const float sk = std::log(0.5f) / std::log((pi.centre - pi.mn) / (pi.mx - pi.mn)); x = std::pow(v, 1.f / sk); }
+                    out = pi.mn + (pi.mx - pi.mn) * x;
+                }
+                u->set((int) i, out);
+            }
+            u->process(L + done, R + done, c, cx);
+        }
+        done += c;
+    }
+}
+
+FxChain::Vec FxChain::snapshot() const
+{
+    const juce::SpinLock::ScopedLockType l(lock);
+    return current != nullptr ? Vec(*current) : Vec();
+}
+
+std::shared_ptr<FxUnit> FxChain::add(int type, int index)
+{
+    auto u = FxUnit::create(type);
+    u->prepare(sr, maxBlock);
+    auto v = std::make_shared<Vec>(snapshot());
+    if (index < 0 || index > (int) v->size()) index = (int) v->size();
+    v->insert(v->begin() + index, u);
+    publish(v);
+    return u;
+}
+
+void FxChain::remove(int index)
+{
+    auto v = std::make_shared<Vec>(snapshot());
+    if (index < 0 || index >= (int) v->size()) return;
+    v->erase(v->begin() + index);
+    publish(v);
+}
+
+void FxChain::move(int from, int to)
+{
+    auto v = std::make_shared<Vec>(snapshot());
+    const int n = (int) v->size();
+    if (from < 0 || from >= n || to < 0 || to >= n || from == to) return;
+    auto u = (*v)[(size_t) from];
+    v->erase(v->begin() + from);
+    v->insert(v->begin() + to, u);
+    publish(v);
+}
+
+void FxChain::clear() { publish(std::make_shared<Vec>()); }
+
+juce::ValueTree FxChain::toValueTree() const
+{
+    juce::ValueTree t("FXCHAIN");
+    for (auto& u : snapshot())
+    {
+        juce::ValueTree n("FX");
+        n.setProperty("type", u->type, nullptr);
+        n.setProperty("bypass", u->bypass.load(), nullptr);
+        juce::String s;
+        const int cnt = (int) fxParams(u->type).size();
+        for (int i = 0; i < cnt; ++i) s << juce::String(u->get(i), 5) << " ";
+        n.setProperty("params", s, nullptr);
+        { juce::String as; bool any = false; for (int i = 0; i < cnt; ++i) { const int a = u->assign[i].load(); as << a << " "; any |= a != 0; } if (any) n.setProperty("assign", as, nullptr); }
+        if (u->extra.isNotEmpty()) n.setProperty("extra", u->extra, nullptr);
+        t.appendChild(n, nullptr);
+    }
+    return t;
+}
+
+void FxChain::fromValueTree(const juce::ValueTree& t)
+{
+    auto v = std::make_shared<Vec>();
+    for (auto n : t)
+    {
+        if (!n.hasType("FX")) continue;
+        const int type = juce::jlimit(0, (int) FX_Count - 1, (int) n.getProperty("type"));
+        auto u = FxUnit::create(type);
+        u->prepare(sr, maxBlock);
+        u->bypass.store((bool) n.getProperty("bypass"));
+        const auto toks = juce::StringArray::fromTokens(n.getProperty("params").toString(), " ", "");
+        for (int i = 0; i < toks.size() && i < kFxParams; ++i) u->set(i, toks[i].getFloatValue());
+        { const auto at = juce::StringArray::fromTokens(n.getProperty("assign").toString(), " ", ""); for (int i = 0; i < at.size() && i < kFxParams; ++i) u->assign[i].store(at[i].getIntValue()); }
+        u->extra = n.getProperty("extra").toString(); u->restoreExtra();
+        v->push_back(u);
+    }
+    publish(v);
+}
+
+// ====================================================================== respuesta EQ (UI)
+double eqBandResponseDb(const FxUnit& eq, int b, double f, double sr)
+{
+    const int o = b * 6;
+    if (eq.get(o) < 0.5f) return 0.0;
+    const auto c = BiquadCoef::make((int) std::lround(eq.get(o + 1)), sr, eq.get(o + 2), eq.get(o + 3), eq.get(o + 4));
+    return 20.0 * std::log10(std::max(1.0e-9, c.magnitude(f, sr)));
+}
+
+double eqResponseDb(const FxUnit& eq, double f, double sr)
+{
+    double db = eq.get(kEqOutIdx);
+    for (int b = 0; b < kEqBands; ++b) db += eqBandResponseDb(eq, b, f, sr);
+    return db;
+}
+} // namespace hk

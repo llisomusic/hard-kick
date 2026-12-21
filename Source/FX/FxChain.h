@@ -1,0 +1,98 @@
+#pragma once
+#include "../Params.h"
+#include "../DSP/Filters.h"
+#include <memory>
+#include <atomic>
+
+namespace hk
+{
+constexpr int kFxParams = 64;
+constexpr int kEqBands = 8;
+constexpr int kEqOutIdx = 48;
+
+enum FxType { FX_Dist, FX_Clip, FX_Comp, FX_OTT, FX_Reverb, FX_Punch, FX_Delay, FX_Chorus, FX_Flanger, FX_Phaser, FX_Filter, FX_EQ, FX_Util, FX_Conv, FX_Shaper, FX_Decim, FX_Gate, FX_Limiter, FX_Trem, FX_Ring, FX_MS, FX_Count };
+
+struct FxParamInfo
+{
+    juce::String name;
+    float mn = 0.f, mx = 1.f, def = 0.f, centre = -1.0e9f;
+    int kind = 0; // 0 float, 1 choice, 2 toggle
+    juce::StringArray choices;
+    juce::String unit;
+};
+
+const juce::String& fxName(int type);
+const std::vector<FxParamInfo>& fxParams(int type);
+inline float dbToGain(float db) noexcept { return std::pow(10.f, db * 0.05f); }
+
+struct FxContext { double bpm = 140.0; };
+
+class FxUnit
+{
+public:
+    explicit FxUnit(int t) : type(t) { for (auto& v : p) v.store(0.f); for (auto& a : assign) a.store(0); }
+    virtual ~FxUnit() = default;
+    const int type;
+    std::atomic<bool> bypass { false };
+    std::atomic<float> p[kFxParams];
+    std::atomic<int> assign[kFxParams];       // 0 = libre, 1..8 = controlado por "FX Auto n" (automatizable desde el DAW)
+
+    float get(int i) const noexcept { return p[i].load(std::memory_order_relaxed); }
+    void set(int i, float v) noexcept { p[i].store(v, std::memory_order_relaxed); }
+    juce::String extra;                       // estado de texto extra (p.ej. ruta de IR); solo hilo UI
+    virtual void restoreExtra() {}
+    virtual bool loadFile(const juce::File&) { return false; }
+    void setDefaults();
+
+    virtual void prepare(double /*sr*/, int /*maxBlock*/) {}
+    virtual void reset() {}
+    virtual void process(float* L, float* R, int n, const FxContext& cx) = 0;
+
+    static std::shared_ptr<FxUnit> create(int type);
+};
+
+// Utility reutilizable (también como master)
+struct UtilityCore
+{
+    float gainDb = 0.f, pan = 0.f, width = 1.f, midDb = 0.f, sideDb = 0.f, monoBelow = 0.f;
+    bool invL = false, invR = false, swap = false, mono = false;
+    void prepare(double sampleRate);
+    void reset();
+    void process(float* L, float* R, int n);
+private:
+    float sr = 44100.f, gSm = 1.f, lp1[2] {}, lp2[2] {};
+};
+
+class FxChain
+{
+public:
+    using Vec = std::vector<std::shared_ptr<FxUnit>>;
+    FxChain();
+    void prepare(double sampleRate, int maxBlock);
+    void reset();
+    void process(float* L, float* R, int n, const FxContext& cx); // audio thread
+
+    // hilo de UI
+    std::shared_ptr<FxUnit> add(int type, int index = -1);
+    void remove(int index);
+    void move(int from, int to);
+    Vec snapshot() const;
+    juce::ValueTree toValueTree() const;
+    void fromValueTree(const juce::ValueTree& t);
+    void clear();
+    std::atomic<int> revision { 0 };
+    const std::atomic<float>* autoSrc[8] {};
+
+private:
+    void publish(std::shared_ptr<Vec> v);
+    double sr = 44100.0; int maxBlock = 512;
+    std::shared_ptr<const Vec> current;
+    std::shared_ptr<const Vec> cached; // solo audio thread
+    mutable juce::SpinLock lock;
+    std::vector<std::shared_ptr<const Vec>> graveyard;
+};
+
+// Respuesta del EQ (dB) para dibujar en la UI
+double eqResponseDb(const FxUnit& eq, double freq, double sr);
+double eqBandResponseDb(const FxUnit& eq, int band, double freq, double sr);
+} // namespace hk

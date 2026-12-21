@@ -1,0 +1,533 @@
+#pragma once
+#include "Widgets.h"
+
+namespace hkui
+{
+// ====================================================================== controles de un parámetro de FX (sin APVTS)
+struct UKnob : Component
+{
+    Slider s { Slider::RotaryHorizontalVerticalDrag, Slider::TextBoxBelow };
+    Label cap;
+    std::shared_ptr<hk::FxUnit> u; int idx;
+    std::function<void()> onChange;
+
+    UKnob(std::shared_ptr<hk::FxUnit> unit, int i, const hk::FxParamInfo& info) : u(std::move(unit)), idx(i)
+    {
+        addAndMakeVisible(s); addAndMakeVisible(cap);
+        NormalisableRange<double> nr((double) info.mn, (double) info.mx);
+        if (info.centre > info.mn && info.centre < info.mx) nr.setSkewForCentre((double) info.centre);
+        s.setNormalisableRange(nr);
+        s.setDoubleClickReturnValue(true, (double) info.def);
+        s.setTextBoxStyle(Slider::TextBoxBelow, false, 62, 14);
+        s.setRotaryParameters(MathConstants<float>::pi * 1.25f, MathConstants<float>::pi * 2.75f, true);
+        const double span = (double) (info.mx - info.mn);
+        const int dec = span >= 200.0 ? 0 : (span >= 20.0 ? 1 : 2);
+        const String suffix = info.unit.isEmpty() ? String() : " " + info.unit;
+        s.textFromValueFunction = [dec, suffix](double v) { return String(v, dec) + suffix; };
+        s.valueFromTextFunction = [](const String& t) { return t.getDoubleValue(); };
+        s.setValue((double) u->get(idx), dontSendNotification);
+        s.updateText();
+        baseName = info.name; cap.setText(info.name, dontSendNotification); cap.setJustificationType(Justification::centred);
+        cap.setFont(Font(FontOptions(11.f))); cap.setColour(Label::textColourId, col::dim); updateCap();
+        cap.setInterceptsMouseClicks(false, false); s.addMouseListener(this, true);
+        s.setPopupDisplayEnabled(true, true, nullptr);
+        s.onValueChange = [this] { u->set(idx, (float) s.getValue()); if (onChange) onChange(); };
+    }
+    void refresh() { s.setValue((double) u->get(idx), dontSendNotification); s.updateText(); updateCap(); }
+    void updateCap() { const int a = u->assign[idx].load(); cap.setText(a ? baseName + "  [A" + String(a) + "]" : baseName, dontSendNotification); cap.setColour(Label::textColourId, a ? col::accent : col::dim); }
+    void mouseDown(const MouseEvent& e) override
+    {
+        if (!e.mods.isPopupMenu()) return;
+        PopupMenu m; m.addSectionHeader("Automate from DAW (FX Auto)");
+        m.addItem(100, "Not assigned", true, u->assign[idx].load() == 0);
+        for (int k = 1; k <= 8; ++k) m.addItem(100 + k, "FX Auto " + String(k), true, u->assign[idx].load() == k);
+        m.showMenuAsync(PopupMenu::Options(), [this](int r) { if (r >= 100) { u->assign[idx].store(r - 100); updateCap(); } });
+    }
+    void resized() override { auto r = getLocalBounds(); cap.setBounds(r.removeFromTop(13)); s.setBounds(r); }
+    String baseName;
+};
+
+struct UCombo : Component
+{
+    ComboBox c; Label cap;
+    std::shared_ptr<hk::FxUnit> u; int idx;
+    std::function<void()> onChange;
+    UCombo(std::shared_ptr<hk::FxUnit> unit, int i, const hk::FxParamInfo& info, bool showCaption = true) : u(std::move(unit)), idx(i)
+    {
+        addAndMakeVisible(c);
+        c.addItemList(info.choices, 1);
+        c.setSelectedItemIndex((int) std::lround(u->get(idx)), dontSendNotification);
+        if (showCaption)
+        {
+            addAndMakeVisible(cap);
+            cap.setText(info.name, dontSendNotification); cap.setJustificationType(Justification::centred);
+            cap.setFont(Font(FontOptions(11.f))); cap.setColour(Label::textColourId, col::dim);
+        }
+        c.onChange = [this] { u->set(idx, (float) c.getSelectedItemIndex()); if (onChange) onChange(); };
+    }
+    void refresh() { c.setSelectedItemIndex((int) std::lround(u->get(idx)), dontSendNotification); }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        if (cap.isShowing() || cap.getParentComponent() != nullptr) cap.setBounds(r.removeFromTop(13));
+        c.setBounds(r.removeFromTop(24).reduced(2, 0));
+    }
+};
+
+struct UToggle : TextButton
+{
+    std::shared_ptr<hk::FxUnit> u; int idx;
+    std::function<void()> onChange;
+    UToggle(std::shared_ptr<hk::FxUnit> unit, int i, const String& text) : u(std::move(unit)), idx(i)
+    {
+        setButtonText(text); setClickingTogglesState(true);
+        setToggleState(u->get(idx) > 0.5f, dontSendNotification);
+        onClick = [this] { u->set(idx, getToggleState() ? 1.f : 0.f); if (onChange) onChange(); };
+    }
+    void refresh() { setToggleState(u->get(idx) > 0.5f, dontSendNotification); }
+};
+
+// ====================================================================== EQ visual
+struct EqView : Component, Timer
+{
+    HardKickProcessor& proc;
+    std::shared_ptr<hk::FxUnit> unit;
+    SpectrumView spectrum;
+    int sel = 0, drag = -1;
+    std::function<void()> onSelect, onEdit;
+
+    EqView(HardKickProcessor& p, std::shared_ptr<hk::FxUnit> u) : proc(p), unit(std::move(u)), spectrum(p)
+    {
+        spectrum.drawBackground = false;
+        spectrum.setInterceptsMouseClicks(false, false);
+        addAndMakeVisible(spectrum);
+        startTimerHz(15);
+    }
+    void timerCallback() override { spectrum.setVisible(unit->get(hk::kEqOutIdx + 1) > 0.5f); repaint(); }
+    void resized() override { spectrum.setBounds(getLocalBounds()); }
+
+    static bool usesGain(int type) { return type <= 2; }
+    float dbToY(float db) const { return jmap(db, 24.f, -24.f, 0.f, (float) getHeight()); }
+    float yToDb(float y) const { return jmap(y, 0.f, (float) getHeight(), 24.f, -24.f); }
+    static Colour bandColour(int b) { return Colour::fromHSV((float) b / 8.f, 0.62f, 1.f, 1.f); }
+
+    Point<float> nodePos(int b) const
+    {
+        const int o = b * 6;
+        const float db = usesGain((int) std::lround(unit->get(o + 1))) ? unit->get(o + 3) : 0.f;
+        return { freqToX(unit->get(o + 2), (float) getWidth()), dbToY(db) };
+    }
+    int hit(Point<float> p) const
+    {
+        int best = -1; float bd = 14.f;
+        for (int b = 0; b < hk::kEqBands; ++b)
+        {
+            if (unit->get(b * 6) < 0.5f) continue;
+            const float d = nodePos(b).getDistanceFrom(p);
+            if (d < bd) { bd = d; best = b; }
+        }
+        return best;
+    }
+
+    void paint(Graphics& g) override
+    {
+        const float w = (float) getWidth(), h = (float) getHeight();
+        g.setColour(col::panel2); g.fillRoundedRectangle(getLocalBounds().toFloat(), 5.f);
+        g.setFont(10.f);
+        for (float f : { 20.f, 50.f, 100.f, 200.f, 500.f, 1000.f, 2000.f, 5000.f, 10000.f, 20000.f })
+        {
+            const float x = freqToX(f, w);
+            g.setColour(col::line); g.drawVerticalLine((int) x, 0.f, h);
+            g.setColour(col::dim); g.drawText(f >= 1000.f ? String((int) (f / 1000.f)) + "k" : String((int) f), (int) x + 2, (int) h - 13, 30, 12, Justification::left);
+        }
+        for (int db = -24; db <= 24; db += 6)
+        {
+            const float y = dbToY((float) db);
+            g.setColour(db == 0 ? col::dim.withAlpha(0.6f) : col::line); g.drawHorizontalLine((int) y, 0.f, w);
+            g.setColour(col::dim); g.drawText(String(db), 2, (int) y - 12, 26, 12, Justification::left);
+        }
+    }
+
+    void paintOverChildren(Graphics& g) override
+    {
+        const float w = (float) getWidth();
+        const double sr = proc.getSampleRate();
+        for (int b = 0; b < hk::kEqBands; ++b)
+        {
+            if (unit->get(b * 6) < 0.5f) continue;
+            Path bp; bp.startNewSubPath(0.f, dbToY(0.f));
+            for (int x = 0; x <= (int) w; x += 3) bp.lineTo((float) x, dbToY((float) hk::eqBandResponseDb(*unit, b, xToFreq((float) x, w), sr)));
+            bp.lineTo(w, dbToY(0.f)); bp.closeSubPath();
+            g.setColour(bandColour(b).withAlpha(b == sel ? 0.22f : 0.09f)); g.fillPath(bp);
+        }
+        Path tot;
+        for (int x = 0; x <= (int) w; x += 2)
+        {
+            const float y = dbToY((float) jlimit(-24.0, 24.0, hk::eqResponseDb(*unit, xToFreq((float) x, w), sr)));
+            if (x == 0) tot.startNewSubPath((float) x, y); else tot.lineTo((float) x, y);
+        }
+        g.setColour(Colours::white); g.strokePath(tot, PathStrokeType(2.f));
+        for (int b = 0; b < hk::kEqBands; ++b)
+        {
+            if (unit->get(b * 6) < 0.5f) continue;
+            const auto p = nodePos(b);
+            g.setColour(bandColour(b)); g.fillEllipse(p.x - 8.f, p.y - 8.f, 16.f, 16.f);
+            g.setColour(b == sel ? Colours::white : Colours::black.withAlpha(0.6f)); g.drawEllipse(p.x - 8.f, p.y - 8.f, 16.f, 16.f, b == sel ? 2.f : 1.f);
+            g.setColour(Colours::black); g.setFont(Font(FontOptions(10.f, Font::bold)));
+            g.drawText(String(b + 1), (int) p.x - 8, (int) p.y - 8, 16, 16, Justification::centred);
+            const int mode = (int) std::lround(unit->get(b * 6 + 5));
+            if (mode != 0) { g.setColour(bandColour(b)); g.setFont(9.f); g.drawText(mode == 1 ? "M" : "S", (int) p.x + 8, (int) p.y - 14, 12, 10, Justification::left); }
+        }
+    }
+
+    void showMenu(int b)
+    {
+        PopupMenu m, types, modes;
+        const char* tn[] = { "Bell", "Low Shelf", "High Shelf", "High Pass", "Low Pass", "Notch", "Band Pass" };
+        const char* mn[] = { "Stereo", "Mid", "Side" };
+        for (int i = 0; i < 7; ++i) types.addItem(100 + i, tn[i], true, (int) std::lround(unit->get(b * 6 + 1)) == i);
+        for (int i = 0; i < 3; ++i) modes.addItem(200 + i, mn[i], true, (int) std::lround(unit->get(b * 6 + 5)) == i);
+        m.addSubMenu("Type", types); m.addSubMenu("Stereo mode", modes); m.addSeparator(); m.addItem(300, "Disable band");
+        Component::SafePointer<EqView> sp(this);
+        m.showMenuAsync(PopupMenu::Options(), [sp, b](int r)
+        {
+            if (sp == nullptr || r == 0) return;
+            if (r >= 100 && r < 200) sp->unit->set(b * 6 + 1, (float) (r - 100));
+            else if (r >= 200 && r < 300) sp->unit->set(b * 6 + 5, (float) (r - 200));
+            else if (r == 300) sp->unit->set(b * 6, 0.f);
+            if (sp->onEdit) sp->onEdit();
+            sp->repaint();
+        });
+    }
+
+    void mouseDown(const MouseEvent& e) override
+    {
+        drag = hit(e.position);
+        if (drag >= 0) { sel = drag; if (onSelect) onSelect(); if (e.mods.isPopupMenu()) { showMenu(drag); drag = -1; } }
+        repaint();
+    }
+    void mouseDoubleClick(const MouseEvent& e) override
+    {
+        const int b = hit(e.position);
+        if (b >= 0) { unit->set(b * 6, 0.f); if (onEdit) onEdit(); repaint(); return; }
+        for (int i = 0; i < hk::kEqBands; ++i)
+            if (unit->get(i * 6) < 0.5f)
+            {
+                unit->set(i * 6, 1.f); unit->set(i * 6 + 1, 0.f);
+                unit->set(i * 6 + 2, jlimit(20.f, 20000.f, xToFreq(e.position.x, (float) getWidth())));
+                unit->set(i * 6 + 3, jlimit(-24.f, 24.f, yToDb(e.position.y))); unit->set(i * 6 + 4, 1.f);
+                sel = i; if (onSelect) onSelect(); if (onEdit) onEdit(); repaint(); return;
+            }
+    }
+    void mouseDrag(const MouseEvent& e) override
+    {
+        if (drag < 0) return;
+        const int o = drag * 6;
+        unit->set(o + 2, jlimit(20.f, 20000.f, xToFreq(e.position.x, (float) getWidth())));
+        if (usesGain((int) std::lround(unit->get(o + 1)))) unit->set(o + 3, jlimit(-24.f, 24.f, yToDb(e.position.y)));
+        if (onEdit) onEdit();
+        repaint();
+    }
+    void mouseUp(const MouseEvent&) override { drag = -1; }
+    void mouseWheelMove(const MouseEvent& e, const MouseWheelDetails& w) override
+    {
+        int b = hit(e.position); if (b < 0) b = sel;
+        if (unit->get(b * 6) < 0.5f) return;
+        unit->set(b * 6 + 4, jlimit(0.1f, 18.f, unit->get(b * 6 + 4) * std::exp(w.deltaY * 1.2f)));
+        sel = b; if (onSelect) onSelect(); if (onEdit) onEdit();
+        repaint();
+    }
+};
+
+// ====================================================================== panel de parámetros del FX seleccionado
+struct FxParamsView : Component
+{
+    HardKickProcessor& proc;
+    std::shared_ptr<hk::FxUnit> unit;
+    std::vector<std::unique_ptr<Component>> comps;
+    std::vector<Component*> generic;
+    // EQ
+    std::unique_ptr<EqView> eq;
+    std::vector<Component*> bandCtl[hk::kEqBands];
+    Component *eqOut = nullptr, *eqAnalyzer = nullptr;
+    Label bandLabel;
+    TextButton irBtn { "Load IR..." }; std::unique_ptr<FileChooser> irChooser; Label irLbl;
+
+    template <typename T, typename... A> T* make(A&&... a)
+    { auto p = std::make_unique<T>(std::forward<A>(a)...); T* r = p.get(); addAndMakeVisible(*p); comps.push_back(std::move(p)); return r; }
+
+    FxParamsView(HardKickProcessor& p, std::shared_ptr<hk::FxUnit> u) : proc(p), unit(std::move(u))
+    {
+        const auto& info = hk::fxParams(unit->type);
+        if (unit->type != hk::FX_EQ)
+        {
+            for (size_t i = 0; i < info.size(); ++i)
+            {
+                const auto& pi = info[i];
+                if (pi.kind == 0) generic.push_back(make<UKnob>(unit, (int) i, pi));
+                else if (pi.kind == 1) generic.push_back(make<UCombo>(unit, (int) i, pi));
+                else generic.push_back(make<UToggle>(unit, (int) i, pi.name));
+            }
+            if (unit->type == hk::FX_Conv)
+            {
+                addAndMakeVisible(irBtn); addAndMakeVisible(irLbl);
+                irLbl.setColour(Label::textColourId, col::dim); irLbl.setFont(Font(FontOptions(12.f)));
+                irLbl.setText(unit->extra.isEmpty() ? "IR: built-in (choose 'Custom file' after loading a WAV)" : "IR: " + File(unit->extra).getFileName(), dontSendNotification);
+                irBtn.onClick = [this]
+                {
+                    irChooser = std::make_unique<FileChooser>("Load impulse response", File(), "*.wav;*.aif;*.aiff;*.flac");
+                    irChooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this](const FileChooser& fc)
+                    {
+                        auto f = fc.getResult();
+                        if (f.existsAsFile() && unit->loadFile(f))
+                        {
+                            irLbl.setText("IR: " + f.getFileName(), dontSendNotification);
+                            for (auto* c : generic) if (auto* cb = dynamic_cast<UCombo*>(c)) cb->refresh();
+                        }
+                    });
+                };
+            }
+            return;
+        }
+        eq = std::make_unique<EqView>(p, unit); addAndMakeVisible(*eq);
+        addAndMakeVisible(bandLabel); bandLabel.setColour(Label::textColourId, col::text); bandLabel.setFont(Font(FontOptions(13.f, Font::bold)));
+        for (int b = 0; b < hk::kEqBands; ++b)
+        {
+            const int o = b * 6;
+            auto* on = make<UToggle>(unit, o, "ON"); auto* ty = make<UCombo>(unit, o + 1, info[(size_t) o + 1], false);
+            auto* fr = make<UKnob>(unit, o + 2, info[(size_t) o + 2]); auto* ga = make<UKnob>(unit, o + 3, info[(size_t) o + 3]);
+            auto* q = make<UKnob>(unit, o + 4, info[(size_t) o + 4]); auto* md = make<UCombo>(unit, o + 5, info[(size_t) o + 5]);
+            for (auto* c : std::vector<Component*> { on, ty, fr, ga, q, md }) bandCtl[b].push_back(c);
+            auto edited = [this] { eq->repaint(); };
+            on->onChange = edited; ty->onChange = edited; fr->onChange = edited; ga->onChange = edited; q->onChange = edited; md->onChange = edited;
+        }
+        eqOut = make<UKnob>(unit, hk::kEqOutIdx, info[(size_t) hk::kEqOutIdx]);
+        eqAnalyzer = make<UToggle>(unit, hk::kEqOutIdx + 1, "ANALYZER");
+        eq->onSelect = [this] { showBand(); };
+        eq->onEdit = [this] { refreshBand(); };
+        showBand();
+    }
+
+    void showBand()
+    {
+        if (!eq) return;
+        for (int b = 0; b < hk::kEqBands; ++b) for (auto* c : bandCtl[b]) c->setVisible(b == eq->sel);
+        bandLabel.setText("BAND " + String(eq->sel + 1) + "   (double-click graph: add/remove  |  wheel: Q  |  right-click: type / M-S)", dontSendNotification);
+        refreshBand(); resized();
+    }
+    void refreshBand()
+    {
+        if (!eq) return;
+        for (auto* c : bandCtl[eq->sel])
+        {
+            if (auto* k = dynamic_cast<UKnob*>(c)) k->refresh();
+            else if (auto* cb = dynamic_cast<UCombo*>(c)) cb->refresh();
+            else if (auto* t = dynamic_cast<UToggle*>(c)) t->refresh();
+        }
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        if (!eq)
+        {
+            const int n = (int) generic.size();
+            const int cols = n <= 6 ? n : (n <= 12 ? (n + 1) / 2 : 6);
+            if (unit->type == hk::FX_Conv)
+            {
+                auto bar = r.removeFromBottom(28).reduced(6, 2);
+                irBtn.setBounds(bar.removeFromLeft(110)); irLbl.setBounds(bar.reduced(8, 0));
+            }
+            {
+                auto area = r.reduced(6);
+                const int rows = (n + cols - 1) / jmax(1, cols);
+                const int cw = area.getWidth() / jmax(1, cols), rh = area.getHeight() / jmax(1, rows);
+                const int w = jmin(cw, 190), h = jmin(rh, 170);
+                for (int k = 0; k < n; ++k)
+                {
+                    const int cx = k % cols, cy = k / cols;
+                    auto cell = Rectangle<int>(area.getX() + cx * cw, area.getY() + cy * rh, cw, rh);
+                    auto* c = generic[(size_t) k];
+                    const bool isKnob = dynamic_cast<UKnob*>(c) != nullptr;
+                    c->setBounds(isKnob ? cell.withSizeKeepingCentre(w, h) : cell.withSizeKeepingCentre(w, jmin(h, 60)).withY(cell.getY() + 8));
+                }
+            }
+            return;
+        }
+        auto bottom = r.removeFromBottom(112);
+        eq->setBounds(r.reduced(4));
+        bandLabel.setBounds(bottom.removeFromTop(18).reduced(6, 0));
+        auto right = bottom.removeFromRight(140);
+        eqOut->setBounds(right.removeFromTop(78)); eqAnalyzer->setBounds(right.reduced(4, 2));
+        const int b = eq->sel;
+        auto& v = bandCtl[b]; // on, type, freq, gain, q, mode
+        const int w = bottom.getWidth() / 6;
+        auto cell = [&](int i) { return Rectangle<int>(bottom.getX() + i * w, bottom.getY(), w, bottom.getHeight()).reduced(3); };
+        auto c0 = cell(0); v[0]->setBounds(c0.removeFromTop(28));
+        auto c1 = cell(1); v[1]->setBounds(c1.removeFromTop(40));
+        v[2]->setBounds(cell(2)); v[3]->setBounds(cell(3)); v[4]->setBounds(cell(4)); v[5]->setBounds(cell(5));
+    }
+};
+
+// ====================================================================== lista de efectos (reordenable, ilimitada)
+struct FxList : Component
+{
+    HardKickProcessor& proc;
+    hk::FxChain::Vec items;
+    std::shared_ptr<hk::FxUnit> selected;
+    int dragFrom = -1;
+    std::function<void()> onSelect, onStructure;
+    static constexpr int kRow = 36;
+
+    explicit FxList(HardKickProcessor& p) : proc(p) {}
+
+    int indexOf(const std::shared_ptr<hk::FxUnit>& u) const { for (size_t i = 0; i < items.size(); ++i) if (items[i] == u) return (int) i; return -1; }
+
+    void refresh()
+    {
+        items = proc.fx.snapshot();
+        if (indexOf(selected) < 0) selected = items.empty() ? nullptr : items[0];
+        const int h = jmax(kRow * (int) items.size() + 4, 60);
+        if (getHeight() != h) setSize(getWidth(), h);
+        repaint();
+    }
+
+    void paint(Graphics& g) override
+    {
+        if (items.empty())
+        {
+            g.setColour(col::dim); g.setFont(12.f);
+            g.drawFittedText("Chain is empty.\nUse  + ADD FX  to add as many effects as you want.", getLocalBounds().reduced(10), Justification::centred, 3);
+            return;
+        }
+        for (int i = 0; i < (int) items.size(); ++i)
+        {
+            auto r = Rectangle<int>(0, i * kRow, getWidth(), kRow).reduced(3, 2);
+            const bool isSel = items[(size_t) i] == selected;
+            const bool byp = items[(size_t) i]->bypass.load();
+            g.setColour(isSel ? col::panel2.brighter(0.08f) : col::panel2); g.fillRoundedRectangle(r.toFloat(), 5.f);
+            if (isSel) { g.setColour(col::accent); g.drawRoundedRectangle(r.toFloat().reduced(0.5f), 5.f, 1.5f); }
+            g.setColour(byp ? col::dim : col::accent2); g.fillEllipse((float) r.getX() + 8.f, (float) r.getCentreY() - 4.f, 8.f, 8.f);
+            g.setColour(byp ? col::dim : col::text); g.setFont(Font(FontOptions(13.f, isSel ? Font::bold : Font::plain)));
+            g.drawText(String(i + 1) + ". " + hk::fxName(items[(size_t) i]->type), r.getX() + 22, r.getY(), r.getWidth() - 140, r.getHeight(), Justification::centredLeft);
+            g.setColour(col::dim); g.setFont(12.f);
+            const char* lbl[] = { "B", "\xe2\x96\xb2", "\xe2\x96\xbc", "\xc3\x97" };
+            for (int k = 0; k < 4; ++k)
+            {
+                auto b = Rectangle<int>(r.getRight() - 112 + k * 28, r.getY() + 5, 26, r.getHeight() - 10);
+                g.setColour(k == 0 && byp ? col::accent : col::panel); g.fillRoundedRectangle(b.toFloat(), 4.f);
+                g.setColour(k == 0 && byp ? Colours::white : col::dim); g.drawText(String::fromUTF8(lbl[k]), b, Justification::centred);
+            }
+        }
+    }
+
+    void mouseDown(const MouseEvent& e) override
+    {
+        const int row = e.y / kRow;
+        if (row < 0 || row >= (int) items.size()) return;
+        const int rx = e.x - (getWidth() - 3 - 112);
+        if (rx >= 0)
+        {
+            const int k = rx / 28;
+            auto u = items[(size_t) row];
+            if (k == 0) u->bypass.store(!u->bypass.load());
+            else if (k == 1) proc.fx.move(row, row - 1);
+            else if (k == 2) proc.fx.move(row, row + 1);
+            else if (k == 3) { proc.fx.remove(row); selected = nullptr; }
+            if (k >= 0 && k <= 3) { refresh(); if (onStructure) onStructure(); return; }
+        }
+        selected = items[(size_t) row]; dragFrom = row;
+        repaint(); if (onSelect) onSelect();
+    }
+    void mouseDrag(const MouseEvent& e) override
+    {
+        if (dragFrom < 0) return;
+        const int target = jlimit(0, (int) items.size() - 1, e.y / kRow);
+        if (target != dragFrom) { proc.fx.move(dragFrom, target); dragFrom = target; items = proc.fx.snapshot(); repaint(); }
+    }
+    void mouseUp(const MouseEvent&) override { dragFrom = -1; }
+};
+
+// ====================================================================== página FX
+struct FxPage : Component, Timer
+{
+    HardKickProcessor& proc;
+    FxList list;
+    Viewport vp;
+    TextButton addBtn { "+ ADD FX" };
+    SpectrumView spectrum;
+    std::unique_ptr<FxParamsView> params;
+    Label title;
+    int lastRev = -1;
+    std::shared_ptr<hk::FxUnit> shown;
+
+    explicit FxPage(HardKickProcessor& p) : proc(p), list(p), spectrum(p)
+    {
+        addAndMakeVisible(vp); vp.setViewedComponent(&list, false); vp.setScrollBarsShown(true, false);
+        addAndMakeVisible(addBtn); addAndMakeVisible(spectrum); addAndMakeVisible(title);
+        title.setFont(Font(FontOptions(15.f, Font::bold))); title.setColour(Label::textColourId, col::accent);
+        list.onSelect = [this] { rebuild(); };
+        list.onStructure = [this] { rebuild(); };
+        addBtn.onClick = [this]
+        {
+            PopupMenu m;
+            for (int t = 0; t < hk::FX_Count; ++t) m.addItem(t + 1, hk::fxName(t));
+            Component::SafePointer<FxPage> sp(this);
+            m.showMenuAsync(PopupMenu::Options().withTargetComponent(&addBtn), [sp](int r)
+            {
+                if (sp == nullptr || r == 0) return;
+                auto u = sp->proc.fx.add(r - 1);
+                sp->list.refresh(); sp->list.selected = u; sp->rebuild();
+            });
+        };
+        startTimerHz(6);
+        timerCallback();
+    }
+
+    void timerCallback() override
+    {
+        const int rev = proc.fx.revision.load();
+        if (rev != lastRev) { lastRev = rev; list.refresh(); rebuild(); }
+    }
+
+    void rebuild()
+    {
+        list.refresh();
+        if (list.selected == shown && params != nullptr) { list.repaint(); return; }
+        shown = list.selected;
+        params.reset();
+        if (shown != nullptr)
+        {
+            params = std::make_unique<FxParamsView>(proc, shown);
+            addAndMakeVisible(*params);
+            title.setText(hk::fxName(shown->type), dontSendNotification);
+        }
+        else title.setText("", dontSendNotification);
+        resized(); repaint();
+    }
+
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().reduced(4).withTrimmedLeft(290).toFloat();
+        g.setColour(col::panel); g.fillRoundedRectangle(r, 6.f);
+        g.setColour(col::line); g.drawRoundedRectangle(r.reduced(0.5f), 6.f, 1.f);
+    }
+
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced(4);
+        auto left = r.removeFromLeft(280);
+        addBtn.setBounds(left.removeFromTop(30).reduced(2, 0));
+        left.removeFromTop(4);
+        vp.setBounds(left);
+        list.setSize(vp.getMaximumVisibleWidth(), list.getHeight());
+        r.removeFromLeft(10);
+        auto inner = r.reduced(8);
+        title.setBounds(inner.removeFromTop(22));
+        const bool isEq = shown != nullptr && shown->type == hk::FX_EQ;
+        spectrum.setVisible(!isEq);
+        if (!isEq) spectrum.setBounds(inner.removeFromTop(jmax(60, inner.getHeight() / 5)).reduced(0, 2));
+        if (params != nullptr) params->setBounds(inner);
+    }
+};
+} // namespace hkui

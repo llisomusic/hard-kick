@@ -1,0 +1,690 @@
+#pragma once
+#include "UiCommon.h"
+
+namespace hkui
+{
+// ------------------------------------------------------------------------ editor de curvas (pitch env, LFO custom)
+struct CurveEditor : Component
+{
+    hk::CurveData* data = nullptr;
+    std::function<void()> onChange;
+    std::function<String(float)> xLabel, yLabel;
+    Colour colour = col::accent;
+    int dragPt = -1, dragMid = -1;
+
+    explicit CurveEditor(hk::CurveData* d) : data(d) {}
+
+    Rectangle<float> plot() const { return getLocalBounds().toFloat().reduced(10.f, 10.f); }
+    Point<float> toScreen(float x, float y) const { auto p = plot(); return { p.getX() + x * p.getWidth(), p.getBottom() - y * p.getHeight() }; }
+    Point<float> toData(Point<float> s) const
+    {
+        auto p = plot();
+        return { jlimit(0.f, 1.f, (s.x - p.getX()) / p.getWidth()), jlimit(0.f, 1.f, (p.getBottom() - s.y) / p.getHeight()) };
+    }
+    Point<float> midHandle(size_t i) const
+    {
+        const auto& a = data->pts[i]; const auto& b = data->pts[i + 1];
+        return toScreen(a.x + 0.5f * (b.x - a.x), a.y + (b.y - a.y) * hk::shapeCurve(0.5f, a.c));
+    }
+
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        g.setColour(col::panel2); g.fillRoundedRectangle(r, 5.f);
+        auto p = plot();
+        g.setColour(col::line);
+        for (int i = 0; i <= 10; ++i) { const float x = p.getX() + p.getWidth() * (float) i / 10.f; g.drawVerticalLine((int) x, p.getY(), p.getBottom()); }
+        for (int i = 0; i <= 4; ++i) { const float y = p.getY() + p.getHeight() * (float) i / 4.f; g.drawHorizontalLine((int) y, p.getX(), p.getRight()); }
+        if (data == nullptr) return;
+
+        Path path;
+        const int steps = jmax(2, (int) p.getWidth());
+        for (int i = 0; i <= steps; ++i)
+        {
+            const float x = (float) i / (float) steps;
+            const auto s = toScreen(x, data->eval(x));
+            if (i == 0) path.startNewSubPath(s); else path.lineTo(s);
+        }
+        Path fill(path);
+        fill.lineTo(toScreen(1.f, 0.f)); fill.lineTo(toScreen(0.f, 0.f)); fill.closeSubPath();
+        g.setColour(colour.withAlpha(0.14f)); g.fillPath(fill);
+        g.setColour(colour); g.strokePath(path, PathStrokeType(2.f));
+
+        for (size_t i = 0; i < data->pts.size(); ++i)
+        {
+            const auto s = toScreen(data->pts[i].x, data->pts[i].y);
+            g.setColour(col::text); g.fillEllipse(s.x - 5.f, s.y - 5.f, 10.f, 10.f);
+            g.setColour(colour); g.drawEllipse(s.x - 5.f, s.y - 5.f, 10.f, 10.f, 1.5f);
+            if (i + 1 < data->pts.size())
+            {
+                const auto m = midHandle(i);
+                g.setColour(colour.withAlpha(0.9f)); g.fillRect(m.x - 3.f, m.y - 3.f, 6.f, 6.f);
+            }
+        }
+        g.setColour(col::dim); g.setFont(10.5f);
+        if (xLabel)
+        {
+            g.drawText(xLabel(0.f), (int) p.getX(), (int) p.getBottom() - 12, 60, 12, Justification::left);
+            g.drawText(xLabel(0.5f), (int) p.getCentreX() - 30, (int) p.getBottom() - 12, 60, 12, Justification::centred);
+            g.drawText(xLabel(1.f), (int) p.getRight() - 60, (int) p.getBottom() - 12, 60, 12, Justification::right);
+        }
+        if (yLabel)
+        {
+            g.drawText(yLabel(1.f), (int) p.getX() + 4, (int) p.getY(), 80, 12, Justification::left);
+            g.drawText(yLabel(0.5f), (int) p.getX() + 4, (int) p.getCentreY() - 6, 80, 12, Justification::left);
+        }
+    }
+
+    void changed() { data->bake(); if (onChange) onChange(); repaint(); }
+
+    void mouseDown(const MouseEvent& e) override
+    {
+        if (data == nullptr) return;
+        dragPt = dragMid = -1;
+        auto& pts = data->pts;
+        for (size_t i = 0; i < pts.size(); ++i)
+            if (toScreen(pts[i].x, pts[i].y).getDistanceFrom(e.position) < 9.f) { dragPt = (int) i; break; }
+        if (dragPt < 0)
+            for (size_t i = 0; i + 1 < pts.size(); ++i)
+                if (midHandle(i).getDistanceFrom(e.position) < 8.f) { dragMid = (int) i; break; }
+        if (e.mods.isPopupMenu() && dragPt > 0 && dragPt < (int) pts.size() - 1) { pts.erase(pts.begin() + dragPt); dragPt = -1; changed(); }
+    }
+
+    void mouseDoubleClick(const MouseEvent& e) override
+    {
+        if (data == nullptr) return;
+        auto& pts = data->pts;
+        for (size_t i = 1; i + 1 < pts.size(); ++i)
+            if (toScreen(pts[i].x, pts[i].y).getDistanceFrom(e.position) < 9.f) { pts.erase(pts.begin() + (long) i); changed(); return; }
+        const auto d = toData(e.position);
+        size_t idx = 1;
+        while (idx < pts.size() && pts[idx].x < d.x) ++idx;
+        if (idx >= pts.size()) return;
+        pts.insert(pts.begin() + (long) idx, { d.x, d.y, 0.f });
+        changed();
+    }
+
+    void mouseDrag(const MouseEvent& e) override
+    {
+        if (data == nullptr) return;
+        auto& pts = data->pts;
+        const auto d = toData(e.position);
+        if (dragPt >= 0 && dragPt < (int) pts.size())
+        {
+            auto& pt = pts[(size_t) dragPt];
+            pt.y = d.y;
+            if (dragPt > 0 && dragPt < (int) pts.size() - 1)
+                pt.x = jlimit(pts[(size_t) dragPt - 1].x + 0.004f, pts[(size_t) dragPt + 1].x - 0.004f, d.x);
+            changed();
+        }
+        else if (dragMid >= 0 && dragMid + 1 < (int) pts.size())
+        {
+            auto& a = pts[(size_t) dragMid]; const auto& b = pts[(size_t) dragMid + 1];
+            if (std::abs(b.y - a.y) > 1.0e-4f)
+            {
+                const float s = jlimit(0.0005f, 0.9995f, (d.y - a.y) / (b.y - a.y));
+                float lo = -1.f, hi = 1.f;
+                for (int i = 0; i < 24; ++i) { const float m = 0.5f * (lo + hi); if (hk::shapeCurve(0.5f, m) > s) lo = m; else hi = m; }
+                a.c = 0.5f * (lo + hi);
+                changed();
+            }
+        }
+    }
+};
+
+// ------------------------------------------------------------------------ espectro en tiempo real
+struct SpectrumView : Component, Timer
+{
+    HardKickProcessor& proc;
+    dsp::FFT fft { 12 };
+    dsp::WindowingFunction<float> window { 4096, dsp::WindowingFunction<float>::hann };
+    std::array<float, 8192> buf {};
+    std::array<float, 2048> sm {}, sm2 {};
+    bool drawBackground = true;
+    int mode = 0; // 0 = mid, 1 = side, 2 = mid + side
+
+    explicit SpectrumView(HardKickProcessor& p) : proc(p) { sm.fill(-100.f); sm2.fill(-100.f); startTimerHz(30); }
+
+    template <typename Ring>
+    void analyse(const Ring& ring, int pos, std::array<float, 2048>& out)
+    {
+        for (int i = 0; i < 4096; ++i)
+            buf[(size_t) i] = ring[(size_t) ((pos - 4096 + i + HardKickProcessor::kScopeSize) % HardKickProcessor::kScopeSize)].load(std::memory_order_relaxed);
+        std::fill(buf.begin() + 4096, buf.end(), 0.f);
+        window.multiplyWithWindowingTable(buf.data(), 4096);
+        fft.performFrequencyOnlyForwardTransform(buf.data());
+        for (size_t i = 0; i < 2048; ++i)
+        {
+            const float db = 20.f * std::log10(buf[i] / (4096.f * 0.25f) + 1.0e-6f);
+            out[i] = db > out[i] ? db : out[i] - 1.2f;
+        }
+    }
+    void timerCallback() override
+    {
+        if (!isShowing()) return;
+        const int pos = proc.scopePos.load(std::memory_order_acquire);
+        if (mode != 1) analyse(proc.scope, pos, sm);
+        if (mode != 0) analyse(proc.scopeSide, pos, sm2);
+        repaint();
+    }
+    Path makePath(const std::array<float, 2048>& a, Rectangle<float> r) const
+    {
+        const float sr = (float) proc.getSampleRate();
+        Path p; p.startNewSubPath(0.f, r.getHeight());
+        for (int x = 0; x < (int) r.getWidth(); x += 2)
+        {
+            const float f = xToFreq((float) x, r.getWidth());
+            const int b0 = jlimit(1, 2046, (int) (f / (sr / 4096.f)));
+            const float db = jmax(a[(size_t) b0], a[(size_t) b0 + 1]);
+            p.lineTo((float) x, jmap(jlimit(-90.f, 0.f, db), -90.f, 0.f, r.getHeight(), 2.f));
+        }
+        p.lineTo(r.getWidth(), r.getHeight()); p.closeSubPath();
+        return p;
+    }
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        if (drawBackground)
+        {
+            g.setColour(col::panel2); g.fillRoundedRectangle(r, 5.f);
+            g.setColour(col::line);
+            for (float f : { 50.f, 100.f, 200.f, 500.f, 1000.f, 2000.f, 5000.f, 10000.f }) g.drawVerticalLine((int) freqToX(f, r.getWidth()), 0.f, r.getHeight());
+        }
+        if (mode != 1) { auto p = makePath(sm, r); g.setColour(col::accent2.withAlpha(0.22f)); g.fillPath(p); g.setColour(col::accent2.withAlpha(0.85f)); g.strokePath(p, PathStrokeType(1.2f)); }
+        if (mode != 0) { auto p = makePath(sm2, r); g.setColour(col::accent.withAlpha(0.22f)); g.fillPath(p); g.setColour(col::accent.withAlpha(0.9f)); g.strokePath(p, PathStrokeType(1.2f)); }
+        if (mode == 2 && drawBackground)
+        {
+            g.setFont(Font(FontOptions(11.f, Font::bold)));
+            g.setColour(col::accent2); g.drawText("MID", 8, 4, 40, 14, Justification::left);
+            g.setColour(col::accent); g.drawText("SIDE", 44, 4, 40, 14, Justification::left);
+        }
+    }
+};
+
+// ------------------------------------------------------------------------ scope (retiene el último kick)
+struct ScopeView : Component, Timer
+{
+    HardKickProcessor& proc;
+    std::vector<float> snap = std::vector<float>(HardKickProcessor::kScopeSize, 0.f);
+    explicit ScopeView(HardKickProcessor& p) : proc(p) { startTimerHz(30); }
+
+    void timerCallback() override
+    {
+        if (!isShowing()) return;
+        const int pos = proc.scopePos.load(std::memory_order_acquire);
+        float pk = 0.f;
+        std::vector<float> tmp((size_t) HardKickProcessor::kScopeSize);
+        for (int i = 0; i < HardKickProcessor::kScopeSize; ++i)
+        {
+            tmp[(size_t) i] = proc.scope[(size_t) ((pos + i) % HardKickProcessor::kScopeSize)].load(std::memory_order_relaxed);
+            pk = jmax(pk, std::abs(tmp[(size_t) i]));
+        }
+        if (pk > 1.0e-4f) { snap.swap(tmp); repaint(); }
+    }
+
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        g.setColour(col::panel2); g.fillRoundedRectangle(r, 5.f);
+        g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth());
+        // buscar el inicio del kick (primer valor significativo) para alinear la vista
+        size_t start = 0;
+        for (size_t i = 0; i < snap.size(); ++i) if (std::abs(snap[i]) > 0.01f) { start = i > 8 ? i - 8 : 0; break; }
+        const size_t len = snap.size() - start;
+        Path p;
+        const int w = (int) r.getWidth();
+        for (int x = 0; x < w; ++x)
+        {
+            const size_t a = start + (size_t) ((double) x / w * (double) len), b = jmin(snap.size(), start + (size_t) ((double) (x + 1) / w * (double) len) + 1);
+            float mn = 0.f, mx = 0.f;
+            for (size_t i = a; i < b; ++i) { mn = jmin(mn, snap[i]); mx = jmax(mx, snap[i]); }
+            const float y0 = r.getCentreY() - mx * r.getHeight() * 0.45f, y1 = r.getCentreY() - mn * r.getHeight() * 0.45f;
+            p.addRectangle((float) x, y0, 1.f, jmax(1.f, y1 - y0));
+        }
+        g.setColour(col::accent); g.fillPath(p);
+    }
+};
+
+struct MeterView : Component, Timer
+{
+    HardKickProcessor& proc;
+    float l = 0.f, r = 0.f;
+    explicit MeterView(HardKickProcessor& p) : proc(p) { startTimerHz(30); }
+    void timerCallback() override
+    {
+        l = jmax(proc.peakL.load(), l * 0.88f); r = jmax(proc.peakR.load(), r * 0.88f);
+        repaint();
+    }
+    void paint(Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat();
+        g.setColour(col::panel2); g.fillRoundedRectangle(b, 4.f);
+        auto bar = [&](float v, Rectangle<float> a)
+        {
+            const float db = Decibels::gainToDecibels(v, -60.f);
+            const float fillw = jmap(db, -60.f, 0.f, 0.f, a.getHeight());
+            g.setColour(db > -1.f ? col::warn : (db > -9.f ? Colour(0xffffc233) : col::accent2));
+            g.fillRect(a.withTop(a.getBottom() - fillw));
+        };
+        auto in = b.reduced(3.f);
+        bar(l, in.removeFromLeft(in.getWidth() * 0.5f - 1.f));
+        in.removeFromLeft(2.f);
+        bar(r, in);
+    }
+};
+
+// ------------------------------------------------------------------------ preview de wavetable
+// ------------------------------------------------------------------------ arrastre directo sobre previews (estilo Serum)
+struct ParamDrag
+{
+    APVTS* a = nullptr; String xId, yId; float sx = 0.f, sy = 0.f;
+    void setIds(APVTS& ap, const String& x, const String& y) { a = &ap; xId = x; yId = y; }
+    float norm(const String& id) const { if (auto* p = a->getParameter(id)) return p->getValue(); return 0.f; }
+    void set(const String& id, float v) { if (auto* p = a->getParameter(id)) { p->beginChangeGesture(); p->setValueNotifyingHost(jlimit(0.f, 1.f, v)); p->endChangeGesture(); } }
+    void down() { if (xId.isNotEmpty()) sx = norm(xId); if (yId.isNotEmpty()) sy = norm(yId); }
+    void drag(const MouseEvent& e, float w, float h)
+    {
+        if (xId.isNotEmpty()) set(xId, sx + (float) (e.x - e.getMouseDownX()) / jmax(1.f, w) * 0.9f);
+        if (yId.isNotEmpty()) set(yId, sy - (float) (e.y - e.getMouseDownY()) / jmax(1.f, h) * 1.2f);
+    }
+};
+
+struct WavePreview : Component, Timer
+{
+    APVTS& apvts; int osc; hk::Shared* shared;
+    float key = -1.f; int ver = -1;
+    ParamDrag drag;
+    WavePreview(APVTS& a, int o, hk::Shared* sh = nullptr) : apvts(a), osc(o), shared(sh) { startTimerHz(20); drag.setIds(a, {}, "o" + String(o + 1) + "_pos"); setMouseCursor(MouseCursor::UpDownResizeCursor); }
+    void mouseDown(const MouseEvent&) override { drag.down(); }
+    void mouseDrag(const MouseEvent& e) override { drag.drag(e, (float) getWidth(), (float) getHeight()); }
+    float prm(const char* n) const { return *apvts.getRawParameterValue("o" + String(osc + 1) + "_" + n); }
+    float hashParams() const
+    {
+        float k = 0.f, m = 1.f;
+        for (auto* n : { "pos", "w1m", "w1a", "w2m", "w2a", "uni", "det", "blend", "fmratio" }) { k += prm(n) * m; m += 1.37f; }
+        return k;
+    }
+    void timerCallback() override
+    {
+        int v = 0;
+        if (shared != nullptr) { const SpinLock::ScopedLockType l(shared->lock); v = shared->wts[osc] != nullptr ? (int) shared->wts[osc]->data.size() : 0; }
+        const float k = hashParams();
+        if (std::abs(k - key) > 1.0e-5f || v != ver) { key = k; ver = v; repaint(); }
+    }
+    static float frc(float x) { return x - std::floor(x); }
+    static float wPhase(int mode, float a, float ph)
+    {
+        if (a < 1.0e-4f && mode != hk::W_Quant) return ph;
+        switch (mode)
+        {
+            case hk::W_BendP:  return std::pow(ph, 1.f + 3.f * a);
+            case hk::W_BendM:  return std::pow(ph, 1.f / (1.f + 3.f * a));
+            case hk::W_BendPM: return ph < 0.5f ? 0.5f * std::pow(2.f * ph, 1.f + 3.f * a) : 1.f - 0.5f * std::pow(2.f * (1.f - ph), 1.f + 3.f * a);
+            case hk::W_Sync:   return frc(ph * (1.f + 7.f * a));
+            case hk::W_Mirror: return ph < 0.5f ? ph : ph + (1.f - 2.f * ph) * a;
+            case hk::W_Quant:  { const float st = std::max(2.f, 256.f * std::pow(0.0078125f, a)); return std::floor(ph * st) / st; }
+            case hk::W_Skew:   { const float w = 0.5f + 0.49f * a; return ph < w ? 0.5f * ph / w : 0.5f + 0.5f * (ph - w) / (1.f - w); }
+            case hk::W_Twist:  return frc(ph - a * 0.15f * std::sin(6.2831853f * ph));
+            default: return ph;
+        }
+    }
+    static float wOut(int mode, float a, float y)
+    {
+        if (a < 1.0e-4f) return y;
+        switch (mode)
+        {
+            case hk::W_Fold: { const float f = std::sin(y * (1.f + 5.f * a) * 1.5708f); return y + (f - y) * std::min(1.f, a * 8.f); }
+            case hk::W_Bits: { const float lv = std::exp2(1.f + (1.f - a) * 7.f); return std::round(y * lv) / lv; }
+            default: return y;
+        }
+    }
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        g.setColour(col::panel2); g.fillRoundedRectangle(r, 4.f);
+        g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth());
+        const auto& wt = hk::WaveTables::get();
+        std::shared_ptr<const hk::CustomWT> cw;
+        if (shared != nullptr) { const SpinLock::ScopedLockType l(shared->lock); cw = shared->wts[osc]; }
+        const float pos = jmax(0.f, prm("pos"));
+        const int m1 = (int) std::lround(prm("w1m")), m2 = (int) std::lround(prm("w2m"));
+        const float a1 = prm("w1a"), a2 = prm("w2a");
+        const int uni = jlimit(1, 16, (int) std::lround(prm("uni")));
+        const float det = prm("det"), blend = prm("blend");
+        const float fmAmt = m1 == hk::W_FM ? a1 : (m2 == hk::W_FM ? a2 : 0.f), fmRatio = prm("fmratio");
+        auto look = [&](float ph) { return cw != nullptr ? hk::WaveTables::lookupData(cw->data.data(), cw->frames, pos, ph, 6) : wt.lookup(pos, ph, 6); };
+        auto wave = [&](float ph)
+        {
+            float p = frc(ph);
+            p = wPhase(m1, a1, p); p = wPhase(m2, a2, p);
+            if (fmAmt > 0.f) p = frc(p + fmAmt * 3.f * std::sin(6.2831853f * fmRatio * ph));
+            float y = look(p);
+            y = wOut(m1, a1, y); y = wOut(m2, a2, y);
+            if (m1 == hk::W_PWM || m2 == hk::W_PWM) { const float a = m1 == hk::W_PWM ? a1 : a2; y = (y - look(frc(p + 0.5f * a))) * 0.7f; }
+            return y;
+        };
+        const int W = (int) r.getWidth(); const float cycles = 2.f, amp = r.getHeight() * 0.40f;
+        std::vector<float> sum((size_t) W, 0.f);
+        for (int v = 0; v < uni; ++v)
+        {
+            const float t = uni > 1 ? ((float) v / (float) (uni - 1) - 0.5f) * 2.f : 0.f;
+            const float off = t * det * 0.14f, gain = uni > 1 ? (std::abs(t) < 1.0e-4f ? 1.f : 0.35f + 0.65f * blend) : 1.f;
+            Path p;
+            for (int x = 0; x < W; ++x)
+            {
+                const float y = wave((float) x / (float) W * cycles + off) * gain;
+                sum[(size_t) x] += y / (float) uni * (uni > 1 ? 1.f : 1.f);
+                const float py = r.getCentreY() - y * amp;
+                if (x == 0) p.startNewSubPath(0.f, py); else p.lineTo((float) x, py);
+            }
+            if (uni > 1) { g.setColour(col::accent.withAlpha(0.18f + 0.1f * blend)); g.strokePath(p, PathStrokeType(1.f)); }
+        }
+        Path sp; float mx = 0.001f; for (float v : sum) mx = jmax(mx, std::abs(v));
+        const float norm = uni > 1 ? jmax(1.f, mx) : 1.f;
+        for (int x = 0; x < W; ++x) { const float py = r.getCentreY() - sum[(size_t) x] / norm * amp; if (x == 0) sp.startNewSubPath(0.f, py); else sp.lineTo((float) x, py); }
+        const Colour oc = osc == 0 ? col::accent2 : (osc == 1 ? Colour(0xff4fe0cc) : Colour(0xffff8ae0));
+        { Path fillP(sp); fillP.lineTo(r.getWidth(), r.getCentreY()); fillP.lineTo(0.f, r.getCentreY()); fillP.closeSubPath();
+          g.setGradientFill(ColourGradient(oc.withAlpha(0.28f), 0.f, r.getY(), oc.withAlpha(0.02f), 0.f, r.getCentreY(), false)); g.fillPath(fillP); }
+        g.setColour(oc.withAlpha(0.22f)); g.strokePath(sp, PathStrokeType(5.f));
+        g.setColour(oc); g.strokePath(sp, PathStrokeType(1.8f));
+        if (uni > 1) { g.setColour(col::dim); g.setFont(Font(FontOptions(10.f))); g.drawText(String(uni) + " voices", getLocalBounds().reduced(4, 2), Justification::topRight); }
+    }
+};
+
+// ------------------------------------------------------------------------ preview del transient
+struct TransientPreview : Component, Timer
+{
+    APVTS& apvts; hk::Shared* shared; float key = -1.f;
+    ParamDrag drag;
+    TransientPreview(APVTS& a, hk::Shared* sh) : apvts(a), shared(sh) { startTimerHz(20); drag.setIds(a, "t_dec", "t_level"); setMouseCursor(MouseCursor::DraggingHandCursor); }
+    float xDelay = -100.f, xDecay = -100.f, durMs = 10.f; int dmode = 0;
+    void setMs(const char* id, float ms) { if (auto* p = apvts.getParameter(id)) { p->beginChangeGesture(); p->setValueNotifyingHost(p->convertTo0to1(jlimit(p->getNormalisableRange().start, p->getNormalisableRange().end, ms))); p->endChangeGesture(); } }
+    void mouseDown(const MouseEvent& e) override
+    {
+        dmode = std::abs((float) e.x - xDelay) < 8.f ? 1 : (std::abs((float) e.x - xDecay) < 8.f ? 2 : 0);
+        if (dmode == 0) drag.down();
+    }
+    void mouseDrag(const MouseEvent& e) override
+    {
+        const float ms = (float) e.x / jmax(1.f, (float) getWidth()) * durMs;
+        if (dmode == 1) setMs("t_delay", ms);
+        else if (dmode == 2) setMs("t_dec", ms - prm("t_delay") - prm("t_att"));
+        else drag.drag(e, (float) getWidth(), (float) getHeight());
+    }
+    MouseCursor getMouseCursor() override { return MouseCursor::DraggingHandCursor; }
+    float prm(const char* n) const { return *apvts.getRawParameterValue(n); }
+    float hashParams() const { float k = 0.f, m = 1.f; for (auto* n : { "t_type", "t_level", "t_freq", "t_dec", "t_drop", "t_drive", "t_hp", "t_att", "t_delay", "t_on" }) { k += prm(n) * m; m += 1.31f; } return k; }
+    void timerCallback() override { const float k = hashParams(); if (std::abs(k - key) > 1.0e-5f) { key = k; repaint(); } }
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        g.setColour(col::panel2); g.fillRoundedRectangle(r, 4.f);
+        g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth());
+        const bool on = prm("t_on") > 0.5f;
+        const int type = (int) std::lround(prm("t_type"));
+        const float freq = prm("t_freq"), decS = std::max(0.0003f, prm("t_dec") * 0.001f), drop = prm("t_drop"), drive = prm("t_drive"), hpHz = prm("t_hp"), attS = prm("t_att") * 0.001f, dly = prm("t_delay") * 0.001f, lvl = prm("t_level");
+        const double sr = 48000.0; const float dur = jlimit(0.004f, 0.25f, dly + attS + decS * 5.f);
+        const int N = (int) (dur * (float) sr), W = jmax(2, (int) r.getWidth());
+        float ph = 0.f, lp = 0.f, hps = 0.f; bool imp = true; juce::Random rng(5);
+        std::shared_ptr<const hk::SampleData> sd; if (shared != nullptr) { const SpinLock::ScopedLockType l(shared->lock); sd = shared->samples[3]; }
+        Path top, bot; std::vector<float> mx((size_t) W, 0.f), mn((size_t) W, 0.f), en((size_t) W, 0.f);
+        for (int i = 0; i < N; ++i)
+        {
+            const float t = (float) i / (float) sr, te = t - dly;
+            const float env = te < 0.f ? 0.f : std::exp(-te / decS) * (attS > 0.f ? jmin(1.f, te / attS) : 1.f);
+            const float f = freq * std::exp2(-drop * (1.f - env) / 12.f);
+            const float inc = f / (float) sr; float y = 0.f;
+            switch (type)
+            {
+                case 0: ph = ph + inc; ph -= std::floor(ph); y = std::sin(6.2831853f * ph) * env; break;
+                case 1: { const float a = 1.f - std::exp(-6.2831853f * inc); lp += a * ((imp ? 1.f : 0.f) - lp); imp = false; y = lp / jmax(a, 0.1f) * env; break; }
+                case 2: { const float a = 1.f - std::exp(-6.2831853f * inc); lp += a * ((rng.nextFloat() * 2.f - 1.f) - lp); y = lp * 1.5f * env; break; }
+                case 3: ph = ph + inc; ph -= std::floor(ph); y = (ph < 0.5f ? -1.f + 4.f * ph : 3.f - 4.f * ph) * env; break;
+                case 5: ph = ph + inc; ph -= std::floor(ph); y = (2.f * ph - 1.f) * env; break;
+                case 6: ph = ph + inc; ph -= std::floor(ph); y = (ph < 0.5f ? 1.f : -1.f) * env * 0.7f; break;
+                case 7: ph = ph + inc; ph -= std::floor(ph); y = std::sin(6.2831853f * ph + 2.5f * env * std::sin(12.566371f * ph)) * env; break;
+                default: if (sd != nullptr) { const int j = (int) ((double) i * sd->sr / sr); if (j < sd->buf.getNumSamples()) y = sd->buf.getSample(0, j); } break;
+            }
+            if (drive > 0.001f) { const float k = 1.f + drive * 8.f; y = std::tanh(y * k) / std::tanh(k * 0.7f); }
+            hps += (1.f - std::exp(-6.2831853f * hpHz / (float) sr)) * (y - hps); y -= hps;
+            y *= lvl * 2.f;
+            const int x = jmin(W - 1, (int) ((double) i / (double) N * W));
+            mx[(size_t) x] = jmax(mx[(size_t) x], y); mn[(size_t) x] = jmin(mn[(size_t) x], y); en[(size_t) x] = jmax(en[(size_t) x], env * lvl * 2.f);
+        }
+        const float amp = r.getHeight() * 0.42f, cy = r.getCentreY();
+        Path fill; fill.startNewSubPath(0.f, cy);
+        for (int x = 0; x < W; ++x) fill.lineTo((float) x, cy - jlimit(-1.2f, 1.2f, mx[(size_t) x]) * amp);
+        for (int x = W - 1; x >= 0; --x) fill.lineTo((float) x, cy - jlimit(-1.2f, 1.2f, mn[(size_t) x]) * amp);
+        fill.closeSubPath();
+        g.setColour((on ? col::accent2 : col::dim).withAlpha(0.55f)); g.fillPath(fill);
+        Path e; for (int x = 0; x < W; ++x) { const float py = cy - jmin(1.2f, en[(size_t) x]) * amp; if (x == 0) e.startNewSubPath(0.f, py); else e.lineTo((float) x, py); }
+        g.setColour(col::accent.withAlpha(on ? 0.9f : 0.3f)); g.strokePath(e, PathStrokeType(1.2f));
+        // regla de tiempo (ms)
+        const float totMs = dur * 1000.f; const float steps[] = { 0.5f, 1.f, 2.f, 5.f, 10.f, 20.f, 50.f, 100.f };
+        float step = steps[7]; for (float st : steps) if (totMs / st <= 6.f) { step = st; break; }
+        g.setFont(Font(FontOptions(9.f)));
+        for (float t = 0.f; t <= totMs + 0.001f; t += step)
+        {
+            const float x = t / totMs * (float) W;
+            g.setColour(col::dim.withAlpha(0.35f)); g.drawVerticalLine((int) x, r.getBottom() - 12.f, r.getBottom());
+            g.setColour(col::dim); g.drawText(String(t, step < 1.f ? 1 : 0), Rectangle<float>(x + 2.f, r.getBottom() - 12.f, 28.f, 11.f).toNearestInt(), Justification::left);
+        }
+        // marcadores: inicio (delay) y constante de decay
+        const float xd = dly * 1000.f / totMs * (float) W, xt = (dly + attS + decS) * 1000.f / totMs * (float) W;
+        xDelay = xd; xDecay = jmin((float) W - 1.f, xt); durMs = totMs;
+        g.setColour(col::accent.withAlpha(0.8f)); g.drawVerticalLine((int) xd, r.getY(), r.getBottom());
+        g.setColour(col::accent2.withAlpha(0.8f)); g.drawVerticalLine((int) jmin((float) W - 1.f, xt), r.getY(), r.getBottom());
+        g.setFont(Font(FontOptions(9.f, Font::bold))); g.setColour(col::accent2);
+        g.drawText("decay " + String(decS * 1000.f, decS < 0.01f ? 1 : 0) + " ms", Rectangle<float>(jmin(xt + 3.f, (float) W - 62.f), r.getY() + 1.f, 60.f, 11.f).toNearestInt(), Justification::left);
+    }
+};
+
+// ------------------------------------------------------------------------ preview de noise y sub
+struct NoisePreview : Component, Timer
+{
+    APVTS& apvts; float key = -1.f; ParamDrag drag;
+    explicit NoisePreview(APVTS& a) : apvts(a) { startTimerHz(20); drag.setIds(a, "n_dec", "n_level"); setMouseCursor(MouseCursor::DraggingHandCursor); }
+    float prm(const char* n) const { return *apvts.getRawParameterValue(n); }
+    void mouseDown(const MouseEvent&) override { drag.down(); }
+    void mouseDrag(const MouseEvent& e) override { drag.drag(e, (float) getWidth(), (float) getHeight()); }
+    void timerCallback() override { float k = 0.f, m = 1.f; for (auto* n : { "n_on", "n_type", "n_level", "n_att", "n_dec", "n_hp", "n_lp", "n_width" }) { k += prm(n) * m; m += 1.29f; } if (std::abs(k - key) > 1.0e-5f) { key = k; repaint(); } }
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        g.setColour(col::panel2); g.fillRoundedRectangle(r, 4.f);
+        g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth());
+        const bool on = prm("n_on") > 0.5f; const float lvl = prm("n_level"), att = prm("n_att") * 0.001f, dec = prm("n_dec") * 0.001f;
+        const float hp = prm("n_hp"), lp = prm("n_lp"); const int type = (int) std::lround(prm("n_type"));
+        const float dur = jlimit(0.05f, 3.f, att + dec * 3.f); const int W = jmax(2, (int) r.getWidth());
+        juce::Random rng(11); float pk = 0.f, br = 0.f; Path env; std::vector<float> mx((size_t) W, 0.f), mn((size_t) W, 0.f);
+        const float lpA = jlimit(0.02f, 1.f, lp / 20000.f * 2.f), hpA = jlimit(0.f, 0.9f, hp / 20000.f * 3.f); float lps = 0.f, hps = 0.f;
+        const int N = W * 6;
+        for (int i = 0; i < N; ++i)
+        {
+            const float t = (float) i / (float) N * dur;
+            const float e = (att > 0.f ? jmin(1.f, t / att) : 1.f) * std::exp(-t / jmax(0.005f, dec));
+            float w = rng.nextFloat() * 2.f - 1.f;
+            if (type == 0) { pk = 0.97f * pk + 0.03f * w; w = pk * 4.f; } else if (type == 2) { br = (br + 0.1f * w) / 1.1f; w = br * 4.f; }
+            lps += lpA * (w - lps); hps += (hpA + 0.001f) * (lps - hps); const float y = (lps - hps * (hp > 30.f ? 1.f : 0.f)) * e * lvl * 2.2f;
+            const int x = jmin(W - 1, i / 6); mx[(size_t) x] = jmax(mx[(size_t) x], y); mn[(size_t) x] = jmin(mn[(size_t) x], y);
+            if (i % 6 == 0) { const float py = r.getCentreY() - e * lvl * r.getHeight() * 0.42f * 2.f; if (i == 0) env.startNewSubPath(0.f, py); else env.lineTo((float) x, py); }
+        }
+        const float amp = r.getHeight() * 0.42f, cy = r.getCentreY();
+        Path fill; fill.startNewSubPath(0.f, cy);
+        for (int x = 0; x < W; ++x) fill.lineTo((float) x, cy - jlimit(-1.2f, 1.2f, mx[(size_t) x]) * amp);
+        for (int x = W - 1; x >= 0; --x) fill.lineTo((float) x, cy - jlimit(-1.2f, 1.2f, mn[(size_t) x]) * amp);
+        fill.closeSubPath();
+        g.setColour((on ? col::accent2 : col::dim).withAlpha(0.55f)); g.fillPath(fill);
+        g.setColour(col::accent.withAlpha(on ? 0.9f : 0.3f)); g.strokePath(env, PathStrokeType(1.2f));
+        g.setColour(col::dim); g.setFont(Font(FontOptions(10.f))); g.drawText(String((int) (dur * 1000.f)) + " ms", getLocalBounds().reduced(4, 2), Justification::bottomRight);
+    }
+};
+
+struct SubPreview : Component, Timer
+{
+    APVTS& apvts; float key = -1.f; ParamDrag drag;
+    explicit SubPreview(APVTS& a) : apvts(a) { startTimerHz(20); drag.setIds(a, "s_dec", "s_level"); setMouseCursor(MouseCursor::DraggingHandCursor); }
+    float prm(const char* n) const { return *apvts.getRawParameterValue(n); }
+    void mouseDown(const MouseEvent&) override { drag.down(); }
+    void mouseDrag(const MouseEvent& e) override { drag.drag(e, (float) getWidth(), (float) getHeight()); }
+    void timerCallback() override { float k = 0.f, m = 1.f; for (auto* n : { "s_on", "s_wave", "s_level", "s_oct", "s_dec", "s_phase" }) { k += prm(n) * m; m += 1.29f; } if (std::abs(k - key) > 1.0e-5f) { key = k; repaint(); } }
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        g.setColour(col::panel2); g.fillRoundedRectangle(r, 4.f);
+        g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth());
+        const bool on = prm("s_on") > 0.5f; const int wv = (int) std::lround(prm("s_wave")); const float lvl = prm("s_level"), dec = prm("s_dec") * 0.001f, phs = prm("s_phase") / 360.f;
+        const int oct = (int) std::lround(prm("s_oct")); const float cycles = 3.f * std::exp2((float) oct + 1.f) * 0.5f + 1.f;
+        const float amp = r.getHeight() * 0.42f, cy = r.getCentreY(); const int W = jmax(2, (int) r.getWidth());
+        Path w, env;
+        for (int x = 0; x < W; ++x)
+        {
+            const float u = (float) x / (float) W; float p = u * cycles + phs; p -= std::floor(p);
+            float y = std::sin(6.2831853f * p);
+            if (wv == 1) y = p < 0.5f ? -1.f + 4.f * p : 3.f - 4.f * p; else if (wv == 2) y = std::tanh(4.f * y) * 0.95f;
+            const float e = std::exp(-u * 1.0f / jmax(0.05f, jmin(1.f, dec / 5.f) ) * 0.6f);
+            const float py = cy - y * e * lvl * 2.f * amp * 0.5f;
+            if (x == 0) w.startNewSubPath(0.f, py); else w.lineTo((float) x, py);
+            const float ey = cy - e * lvl * amp; if (x == 0) env.startNewSubPath(0.f, ey); else env.lineTo((float) x, ey);
+        }
+        g.setColour((on ? col::accent2 : col::dim)); g.strokePath(w, PathStrokeType(1.6f));
+        g.setColour(col::accent.withAlpha(on ? 0.7f : 0.25f)); g.strokePath(env, PathStrokeType(1.f));
+    }
+};
+
+// ------------------------------------------------------------------------ preview de envolvente ADHSR
+struct EnvPreview : Component, Timer
+{
+    APVTS& apvts; StringArray ids; // a,h,d,s,r,curve
+    float key = -1.f;
+    ParamDrag drag;
+    EnvPreview(APVTS& a, StringArray i) : apvts(a), ids(std::move(i)) { startTimerHz(15); drag.setIds(a, ids[2], ids[3]); setMouseCursor(MouseCursor::DraggingHandCursor); }
+    void mouseDown(const MouseEvent&) override { drag.down(); }
+    void mouseDrag(const MouseEvent& e) override { drag.drag(e, (float) getWidth(), (float) getHeight()); }
+    float v(int i) const { return *apvts.getRawParameterValue(ids[i]); }
+    void timerCallback() override
+    {
+        float k = 0.f; for (int i = 0; i < 6; ++i) k += v(i) * (float) (i + 1);
+        if (std::abs(k - key) > 1.0e-4f) { key = k; repaint(); }
+    }
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat().reduced(2.f);
+        g.setColour(col::panel2); g.fillRoundedRectangle(getLocalBounds().toFloat(), 4.f);
+        const float a = v(0), h = v(1), d = v(2), s = v(3), rel = v(4), c = v(5);
+        const float sus = jmax(30.f, 0.25f * (a + h + d));
+        const float total = a + h + d + sus + rel;
+        Path p;
+        const int w = (int) r.getWidth();
+        for (int x = 0; x <= w; ++x)
+        {
+            const float t = (float) x / (float) w * total;
+            float y;
+            if (t < a) y = a > 0.f ? t / a : 1.f;
+            else if (t < a + h) y = 1.f;
+            else if (t < a + h + d) y = 1.f - (1.f - s) * hk::shapeCurve((t - a - h) / jmax(0.01f, d), c);
+            else if (t < a + h + d + sus) y = s;
+            else y = s * (1.f - hk::shapeCurve((t - a - h - d - sus) / jmax(0.01f, rel), c));
+            const float py = r.getBottom() - 3.f - y * (r.getHeight() - 6.f);
+            if (x == 0) p.startNewSubPath(r.getX() + (float) x, py); else p.lineTo(r.getX() + (float) x, py);
+        }
+        Path f(p); f.lineTo(r.getRight(), r.getBottom()); f.lineTo(r.getX(), r.getBottom()); f.closeSubPath();
+        g.setColour(col::accent.withAlpha(0.15f)); g.fillPath(f);
+        g.setColour(col::accent); g.strokePath(p, PathStrokeType(1.8f));
+        g.setColour(col::dim); g.setFont(10.f);
+        g.drawText(String((int) total) + " ms", getLocalBounds().reduced(5), Justification::bottomRight);
+    }
+};
+
+// ------------------------------------------------------------------------ preview de LFO
+struct LfoPreview : Component, Timer
+{
+    APVTS& apvts; int idx; hk::Shared& shared;
+    float key = -1.f;
+    LfoPreview(APVTS& a, int i, hk::Shared& s) : apvts(a), idx(i), shared(s) { startTimerHz(15); }
+    void timerCallback() override
+    {
+        const float k = *apvts.getRawParameterValue("l" + String(idx + 1) + "_shape");
+        if (k != key) { key = k; repaint(); }
+    }
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat().reduced(3.f);
+        g.setColour(col::panel2); g.fillRoundedRectangle(getLocalBounds().toFloat(), 4.f);
+        g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), r.getX(), r.getRight());
+        const int shape = (int) *apvts.getRawParameterValue("l" + String(idx + 1) + "_shape");
+        Path p;
+        const int w = (int) r.getWidth();
+        for (int x = 0; x <= w; ++x)
+        {
+            const float ph = frac2((float) x / (float) w * 2.f);
+            float y = 0.f;
+            switch (shape)
+            {
+                case 0: y = std::sin(MathConstants<float>::twoPi * ph); break;
+                case 1: y = ph < 0.5f ? -1.f + 4.f * ph : 3.f - 4.f * ph; break;
+                case 2: y = 2.f * ph - 1.f; break;
+                case 3: y = 1.f - 2.f * ph; break;
+                case 4: y = ph < 0.5f ? 1.f : -1.f; break;
+                case 5: y = std::sin(ph * 40.f) * std::cos(ph * 13.f); y = (y > 0.f ? 0.6f : -0.3f); break;
+                default: y = shared.lfoCurve[(size_t) idx].lookup(ph) * 2.f - 1.f; break;
+            }
+            const float py = r.getCentreY() - y * r.getHeight() * 0.45f;
+            if (x == 0) p.startNewSubPath(r.getX() + (float) x, py); else p.lineTo(r.getX() + (float) x, py);
+        }
+        g.setColour(col::accent2); g.strokePath(p, PathStrokeType(1.8f));
+    }
+    static float frac2(float x) { return x - std::floor(x); }
+};
+
+// ------------------------------------------------------------------------ respuesta de filtro (medida con impulso)
+struct FilterResponse : Component, Timer
+{
+    APVTS& apvts; String pfx;
+    std::array<float, 256> mag {};
+    float key = -1.f;
+    FilterResponse(APVTS& a, const String& prefix) : apvts(a), pfx(prefix) { startTimerHz(15); mag.fill(0.f); }
+    float v(const char* id) const { return *apvts.getRawParameterValue(pfx + id); }
+    void timerCallback() override
+    {
+        const float k = v("type") * 1.0e6f + v("cut") + v("res") * 977.f + v("drive") * 313.f;
+        if (std::abs(k - key) > 1.0e-3f) { key = k; compute(); repaint(); }
+    }
+    void compute()
+    {
+        const double sr = 48000.0;
+        hk::StereoFilter f; f.prepare(sr);
+        f.setParams((int) v("type"), v("cut"), v("res"), v("drive"));
+        constexpr int N = 4096;
+        std::vector<float> h(N);
+        for (int i = 0; i < N; ++i) { h[(size_t) i] = f.tick(0, i == 0 ? 0.01f : 0.f) * 100.f; }
+        for (int b = 0; b < 256; ++b)
+        {
+            const double fr = 20.0 * std::pow(1000.0, (double) b / 255.0), w = 6.283185307179586 * fr / sr;
+            double re = 0, im = 0;
+            for (int n = 0; n < N; ++n) { re += h[(size_t) n] * std::cos(w * n); im -= h[(size_t) n] * std::sin(w * n); }
+            mag[(size_t) b] = (float) (20.0 * std::log10(std::max(1.0e-6, std::sqrt(re * re + im * im))));
+        }
+    }
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        g.setColour(col::panel2); g.fillRoundedRectangle(r, 4.f);
+        g.setColour(col::line);
+        for (float f : { 100.f, 1000.f, 10000.f }) g.drawVerticalLine((int) freqToX(f, r.getWidth()), 0.f, r.getHeight());
+        g.drawHorizontalLine((int) jmap(0.f, -36.f, 24.f, r.getHeight(), 0.f), 0.f, r.getWidth());
+        Path p;
+        for (int x = 0; x < (int) r.getWidth(); ++x)
+        {
+            const float b = (float) x / r.getWidth() * 255.f;
+            const int b0 = jlimit(0, 254, (int) b);
+            const float db = mag[(size_t) b0] + (mag[(size_t) b0 + 1] - mag[(size_t) b0]) * (b - (float) b0);
+            const float y = jmap(jlimit(-36.f, 24.f, db), -36.f, 24.f, r.getHeight() - 2.f, 2.f);
+            if (x == 0) p.startNewSubPath((float) x, y); else p.lineTo((float) x, y);
+        }
+        Path fill(p); fill.lineTo(r.getWidth(), r.getHeight()); fill.lineTo(0.f, r.getHeight()); fill.closeSubPath();
+        g.setColour(col::accent.withAlpha(0.15f)); g.fillPath(fill);
+        g.setColour(col::accent); g.strokePath(p, PathStrokeType(1.8f));
+    }
+};
+} // namespace hkui

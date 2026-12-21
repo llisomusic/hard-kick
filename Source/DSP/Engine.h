@@ -1,0 +1,113 @@
+#pragma once
+#include "../Params.h"
+#include "Wavetable.h"
+#include "Curve.h"
+#include "Filters.h"
+#include <memory>
+
+namespace hk
+{
+struct SampleData
+{
+    juce::AudioBuffer<float> buf;
+    double sr = 44100.0;
+    juce::String name;
+};
+
+struct CustomWT
+{
+    std::vector<float> data;
+    int frames = 0;
+    juce::String name;
+};
+
+// Datos compartidos entre UI y audio (curvas editables, samples cargados)
+struct Shared
+{
+    CurveData pitchCurve;
+    CurveData lfoCurve[kNumLfo];
+    std::shared_ptr<const SampleData> samples[4]; // osc1..3, transient
+    juce::SpinLock lock;
+    std::vector<std::shared_ptr<const SampleData>> graveyard;
+    juce::String samplePath[4];
+    std::shared_ptr<const CustomWT> wts[3];
+    juce::String wtPath[3];
+    std::vector<std::shared_ptr<const CustomWT>> wtGrave;
+
+    void setWT(int i, std::shared_ptr<const CustomWT> w, const juce::String& path)
+    {
+        const juce::SpinLock::ScopedLockType l(lock);
+        wtGrave.push_back(wts[i]);
+        wts[i] = std::move(w);
+        wtPath[i] = path;
+    }
+
+    Shared() { for (auto& c : lfoCurve) c.setDefault(false); }
+
+    void setSample(int i, std::shared_ptr<const SampleData> s, const juce::String& path)
+    {
+        const juce::SpinLock::ScopedLockType l(lock);
+        graveyard.push_back(samples[i]);
+        samples[i] = std::move(s);
+        samplePath[i] = path;
+    }
+};
+
+struct OscP { Ptr on, mode, pos, oct, semi, fine, level, pan, phase, rand, uni, det, blend, spread, w1m, w1a, w2m, w2a, pe, track, fmsrc, fmratio, sstart, sloop, sroot, strack, pol, stretch; };
+struct FilterP { Ptr on, type, cut, res, drive, mix, ktrack; Ptr src[6]; };
+struct EnvP { Ptr a, h, d, s, r, curve; };
+struct LfoP { Ptr shape, rate, sync, div, mode, phase, fade, smooth; };
+struct ModP { Ptr src, dst, amt; };
+
+struct EngineParams
+{
+    Ptr mono, oneshot, keytrack, root, tune, velsens;
+    Ptr peOn, peAmt, peTime;
+    Ptr aAtt, aHold, aDec, aSus, aRel, aCurve;
+    OscP osc[kNumOsc];
+    Ptr nOn, nType, nLevel, nAtt, nDec, nHp, nLp, nWidth;
+    Ptr tOn, tType, tLevel, tFreq, tDec, tPan, tSstart, tDrop, tDrive, tHp, tAtt, tDelay;
+    Ptr sOn, sWave, sOct, sLevel, sPhase, sDec, sPe;
+    FilterP filt[2];
+    Ptr fRoute;
+    EnvP env[kNumEnv];
+    LfoP lfo[kNumLfo];
+    Ptr mac[kNumMacro];
+    ModP mod[kNumMod];
+
+    void bind(juce::AudioProcessorValueTreeState& a);
+};
+
+struct VoiceCtx
+{
+    double sr = 44100.0, bpm = 140.0;
+    std::shared_ptr<const SampleData> samples[4];
+    std::shared_ptr<const CustomWT> wts[3];
+};
+
+class Voice;
+
+class Engine
+{
+public:
+    Engine(juce::AudioProcessorValueTreeState& apvts, Shared& shared);
+    ~Engine();
+    void prepare(double sampleRate, int maxBlock);
+    void reset();
+    void noteOn(int note, float vel);
+    void noteOff(int note);
+    void allNotesOff();
+    void render(float* L, float* R, int n);
+    void setBpm(double b) { ctx.bpm = b > 1.0 ? b : 140.0; }
+    bool isActive() const;
+    float getPitchEnvValue() const;
+
+private:
+    EngineParams P;
+    Shared& shared;
+    VoiceCtx ctx;
+    std::vector<std::unique_ptr<Voice>> voices;
+    int nextVoice = 0;
+    uint64_t counter = 0;
+};
+} // namespace hk

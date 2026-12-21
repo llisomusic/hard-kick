@@ -1,0 +1,362 @@
+// Test offline sin GUI: renderiza kicks, comprueba audio válido, pitch envelope, FX y CPU.
+#include "../Source/PluginProcessor.h"
+#include <chrono>
+#include <cstdio>
+
+static int failures = 0;
+#define CHECK(cond, ...) do { if (!(cond)) { ++failures; std::printf("  [FAIL] "); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
+
+static double zeroCrossFreq(const std::vector<float>& x, double sr, double t0, double len)
+{
+    const size_t a = (size_t) (t0 * sr), b = std::min(x.size(), (size_t) ((t0 + len) * sr));
+    int zc = 0;
+    for (size_t i = a + 1; i < b; ++i) if ((x[i - 1] < 0.f) != (x[i] < 0.f)) ++zc;
+    return zc * 0.5 / len;
+}
+
+static std::vector<float> renderKick(HardKickProcessor& p, double sr, int note, double seconds)
+{
+    const int block = 512, total = (int) (seconds * sr);
+    std::vector<float> mono((size_t) total, 0.f);
+    juce::AudioBuffer<float> buf(2, block);
+    for (int pos = 0; pos < total; pos += block)
+    {
+        const int n = std::min(block, total - pos);
+        buf.setSize(2, n, false, false, true);
+        juce::MidiBuffer midi;
+        if (pos == 0) midi.addEvent(juce::MidiMessage::noteOn(1, note, 1.0f), 0);
+        p.processBlock(buf, midi);
+        for (int i = 0; i < n; ++i) mono[(size_t) (pos + i)] = 0.5f * (buf.getSample(0, i) + buf.getSample(1, i));
+    }
+    return mono;
+}
+
+int main()
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    const double sr = 48000.0;
+    HardKickProcessor p;
+    p.setPlayConfigDetails(0, 2, sr, 512);
+    p.prepareToPlay(sr, 512);
+    const juce::File outDir = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("hardkick_test");
+    outDir.createDirectory();
+    std::printf("Salida de pruebas: %s\n\n", outDir.getFullPathName().toRawUTF8());
+
+    // ------------------------------------------------------------ presets
+    for (int i = 0; i < HardKickProcessor::factoryPresetNames().size(); ++i)
+    {
+        p.applyFactoryPreset(i);
+        p.doReset();
+        const int note = (int) p.apvts.getRawParameterValue("g_root")->load();
+        auto x = renderKick(p, sr, note, 1.5);
+
+        float peak = 0.f; double e0 = 0, e1 = 0; bool finite = true;
+        for (size_t k = 0; k < x.size(); ++k)
+        {
+            finite &= std::isfinite(x[k]);
+            peak = std::max(peak, std::abs(x[k]));
+            if (k < (size_t) (0.3 * sr)) e0 += x[k] * x[k];
+            if (k > (size_t) (1.3 * sr)) e1 += x[k] * x[k];
+        }
+        const double f0 = zeroCrossFreq(x, sr, 0.003, 0.012), f1 = zeroCrossFreq(x, sr, 0.30, 0.05);
+        std::printf("Preset %-24s peak=%.3f  f(3ms)=%.0f Hz  f(300ms)=%.0f Hz  E(0-0.3s)=%.2f  E(1.3-1.5s)=%.5f\n",
+                    HardKickProcessor::factoryPresetNames()[i].toRawUTF8(), peak, f0, f1, e0, e1);
+        // nivel real antes del limitador (para no mentir con el techo) + DC
+        p.setParamReal("m_limit", 0.f); p.doReset();
+        auto xr = renderKick(p, sr, note, 1.5);
+        float rawPeak = 0.f; double dc = 0; for (float v : xr) { rawPeak = std::max(rawPeak, std::abs(v)); dc += v; }
+        p.setParamReal("m_limit", 1.f); p.doReset();
+        std::printf("   -> sin limitador: peak=%.3f  DC medio=%.5f\n", rawPeak, dc / (double) xr.size());
+        CHECK(std::abs(dc / (double) xr.size()) < 0.004, "preset %d tiene DC offset (%.5f)", i, dc / (double) xr.size());
+        if (i == 0) CHECK(rawPeak <= 1.0f, "Init Kick satura sin limitador (peak %.3f)", rawPeak);
+        CHECK(finite, "preset %d produce NaN/inf", i);
+        CHECK(peak > 0.05f, "preset %d casi silencioso (peak %.4f)", i, peak);
+        CHECK(peak <= 1.0001f, "preset %d supera el techo (peak %.4f)", i, peak);
+        {   // pitch envelope medido sobre el osc 1 limpio (sin ruido/transient/FX/otros osc): determinista
+            const juce::String state = p.presetName; juce::MemoryBlock keep; p.getStateInformation(keep);
+            for (auto id : { "n_on", "t_on", "o2_on", "o3_on", "f1_on", "f2_on", "s_on" }) p.setParamReal(id, 0.f);
+            p.fx.clear(); p.setParamReal("m_limit", 0.f); p.doReset();
+            auto xc = renderKick(p, sr, note, 0.6);
+            const double c0 = zeroCrossFreq(xc, sr, 0.003, 0.012), c1 = zeroCrossFreq(xc, sr, 0.30, 0.05);
+            CHECK(c0 > c1 * 1.5, "preset %d: el pitch envelope no baja (%.0f -> %.0f Hz)", i, c0, c1);
+            p.setStateInformation(keep.getData(), (int) keep.getSize());
+        }
+        CHECK(e1 < e0 * 0.05, "preset %d: la cola no decae", i);
+
+        juce::AudioBuffer<float> ab(1, (int) x.size());
+        std::copy(x.begin(), x.end(), ab.getWritePointer(0));
+        auto f = outDir.getChildFile("kick_" + juce::String(i) + ".wav");
+        f.deleteFile();
+        juce::WavAudioFormat wav;
+        if (auto* fos = f.createOutputStream().release())
+            if (std::unique_ptr<juce::AudioFormatWriter> w { wav.createWriterFor(fos, sr, 1, 24, {}, 0) }) w->writeFromAudioSampleBuffer(ab, 0, ab.getNumSamples());
+    }
+
+    // ------------------------------------------------------------ export offline
+    p.applyFactoryPreset(1);
+    const bool ok = p.exportKick(outDir.getChildFile("export_raw.wav"), 1.0f, 30);
+    CHECK(ok && outDir.getChildFile("export_raw.wav").getSize() > 1000, "exportKick fallo");
+    std::printf("\nExport WAV: %s (%lld bytes)\n", ok ? "ok" : "FALLO", (long long) outDir.getChildFile("export_raw.wav").getSize());
+
+    // ------------------------------------------------------------ importación de wavetable propia
+    {
+        p.resetToDefaults();
+        const int N = 2048, F = 6;
+        juce::AudioBuffer<float> wb(1, N * F);
+        for (int f = 0; f < F; ++f)
+            for (int i = 0; i < N; ++i)
+            {
+                const double u = (double) i / N, a = (double) f / (F - 1); // seno -> sierra
+                double saw = 0; for (int h = 1; h <= 20; ++h) saw += std::sin(6.283185307179586 * h * u) / h;
+                wb.setSample(0, f * N + i, (float) ((1.0 - a) * std::sin(6.283185307179586 * u) + a * 0.6 * saw));
+            }
+        auto wf = outDir.getChildFile("test_wt.wav"); wf.deleteFile();
+        { juce::WavAudioFormat wav; auto* fos = wf.createOutputStream().release();
+          std::unique_ptr<juce::AudioFormatWriter> w { wav.createWriterFor(fos, sr, 1, 24, {}, 0) }; w->writeFromAudioSampleBuffer(wb, 0, wb.getNumSamples()); }
+        const bool loaded = p.loadWavetable(0, wf);
+        CHECK(loaded, "loadWavetable fallo");
+        p.setParamReal("pe_on", 0.f); p.setParamReal("o1_pos", 1.f); p.setParamReal("t_on", 0.f); p.setParamReal("a_dec", 800.f); p.setParamReal("a_curve", 0.f);
+        p.doReset();
+        auto x = renderKick(p, sr, 36, 0.8);
+        float pk = 0.f; bool fin = true; for (float v : x) { pk = std::max(pk, std::abs(v)); fin &= std::isfinite(v); }
+        const double f0 = zeroCrossFreq(x, sr, 0.1, 0.3);
+        std::printf("\nWavetable importada (%d frames): peak=%.3f  fundamental=%.1f Hz (esperado 65.4)\n", p.shared.wts[0] ? p.shared.wts[0]->frames : 0, pk, f0);
+        CHECK(fin && pk > 0.1f, "wavetable importada no suena");
+        CHECK(std::abs(f0 - 65.4) < 3.0, "wavetable importada desafinada (%.1f Hz)", f0);
+        juce::MemoryBlock mb; p.getStateInformation(mb); p.clearWavetable(0); p.setStateInformation(mb.getData(), (int) mb.getSize());
+        CHECK(p.shared.wts[0] != nullptr, "el estado no restaura la wavetable importada");
+        p.resetToDefaults();
+    }
+
+    // ------------------------------------------------------------ techo del clipper (sobrepico por oversampling)
+    std::printf("\nClipper aislado (senoide 100 Hz x4 de amplitud, drive 12 dB, techo -1 dB = 0.891):\n");
+    for (int osv = 0; osv < 4; ++osv)
+        for (float soft : { 0.f, 0.3f })
+        {
+            auto u = hk::FxUnit::create(hk::FX_Clip);
+            u->prepare(sr, 512); u->set(0, 12.f); u->set(1, -1.f); u->set(2, soft); u->set(3, (float) osv);
+            std::vector<float> L(512), R(512); double ph = 0; float pk = 0.f;
+            for (int b = 0; b < 100; ++b)
+            {
+                for (int i = 0; i < 512; ++i) { L[(size_t) i] = R[(size_t) i] = 4.f * (float) std::sin(ph); ph += 6.283185307179586 * 100.0 / sr; }
+                u->process(L.data(), R.data(), 512, hk::FxContext {});
+                if (b > 5) for (float v : L) pk = std::max(pk, std::abs(v));
+            }
+            std::printf("  os=%d soft=%.1f  peak=%.3f  (sobrepico %+.2f dB)\n", osv, soft, pk, 20.0 * std::log10(pk / 0.891));
+        }
+
+    // ------------------------------------------------------------ diagnóstico: pico tras cada etapa del preset 4
+    {
+        p.applyFactoryPreset(4); p.doReset();
+        const int total = (int) (1.2 * sr);
+        std::vector<float> L((size_t) total, 0.f), R((size_t) total, 0.f);
+        p.engine.noteOn(30, 1.f);
+        p.engine.render(L.data(), R.data(), total);
+        auto pk = [&] { float m = 0.f; for (int i = 0; i < total; ++i) m = std::max(m, std::max(std::abs(L[(size_t) i]), std::abs(R[(size_t) i]))); return m; };
+        std::printf("\nPico por etapa (preset 4):  motor=%.3f\n", pk());
+        for (auto& u : p.fx.snapshot())
+        {
+            for (int pos = 0; pos < total; pos += 512)
+                u->process(L.data() + pos, R.data() + pos, std::min(512, total - pos), hk::FxContext {});
+            std::printf("   tras %-14s = %.3f\n", hk::fxName(u->type).toRawUTF8(), pk());
+        }
+    }
+
+    // ------------------------------------------------------------ todos los FX con ruido (estabilidad)
+    std::printf("\nFX individuales con ruido + oversampling:\n");
+    for (int t = 0; t < hk::FX_Count; ++t)
+    {
+        for (int osv = 0; osv < 4; ++osv)
+        {
+            auto u = hk::FxUnit::create(t);
+            u->prepare(sr, 512);
+            if (t == hk::FX_Dist) u->set(6, (float) osv); else if (t == hk::FX_Clip) u->set(3, (float) osv); else if (osv > 0) continue;
+            if (t == hk::FX_Dist) u->set(1, 36.f);
+            juce::Random rnd(1234);
+            std::vector<float> L(512), R(512);
+            float peak = 0.f; bool finite = true;
+            for (int b = 0; b < 200; ++b)
+            {
+                for (int i = 0; i < 512; ++i) { L[(size_t) i] = (rnd.nextFloat() * 2.f - 1.f) * 0.7f; R[(size_t) i] = (rnd.nextFloat() * 2.f - 1.f) * 0.7f; }
+                u->process(L.data(), R.data(), 512, hk::FxContext {});
+                for (int i = 0; i < 512; ++i) { finite &= std::isfinite(L[(size_t) i]) && std::isfinite(R[(size_t) i]); peak = std::max(peak, std::max(std::abs(L[(size_t) i]), std::abs(R[(size_t) i]))); }
+            }
+            CHECK(finite, "FX %s (os=%d) produce NaN/inf", hk::fxName(t).toRawUTF8(), osv);
+            CHECK(peak < 40.f, "FX %s (os=%d) inestable (peak %.1f)", hk::fxName(t).toRawUTF8(), osv, peak);
+            if (osv == 0 || t == hk::FX_Dist || t == hk::FX_Clip) std::printf("  %-16s os=%d  peak=%.2f\n", hk::fxName(t).toRawUTF8(), osv, peak);
+        }
+    }
+
+    // ------------------------------------------------------------ distorsión: todos los modos + asimetría
+    std::printf("\nDistorsion: modos x asimetria\n");
+    for (int mode = 0; mode < 22; ++mode)
+        for (float as : { 0.f, 0.6f, -0.6f })
+        {
+            auto u = hk::FxUnit::create(hk::FX_Dist); u->prepare(sr, 512);
+            u->set(0, (float) mode); u->set(1, 24.f); u->set(7, as); u->set(6, 1.f);
+            std::vector<float> L(512), R(512); double sum = 0; float pk = 0; bool fin = true; int cnt = 0;
+            for (int b = 0; b < 200; ++b)
+            {
+                for (int i = 0; i < 512; ++i) { const float v = 0.8f * std::sin(6.2831853f * 60.f * (float) (b * 512 + i) / (float) sr); L[(size_t) i] = R[(size_t) i] = v; }
+                u->process(L.data(), R.data(), 512, hk::FxContext {});
+                if (b > 100) for (int i = 0; i < 512; ++i) { sum += L[(size_t) i]; ++cnt; pk = std::max(pk, std::abs(L[(size_t) i])); fin &= std::isfinite(L[(size_t) i]); }
+            }
+            CHECK(fin, "Dist modo %d asym %.1f NaN", mode, as);
+            CHECK(pk < 20.f, "Dist modo %d asym %.1f peak %.1f", mode, as, pk);
+            if (as != 0.f && mode != 5) CHECK(std::abs(sum / cnt) < 0.15, "Dist modo %d asym %.1f DC %.3f", mode, as, sum / cnt);
+        }
+
+    // ------------------------------------------------------------ convolver: cola larga
+    {
+        auto u = hk::FxUnit::create(hk::FX_Conv); u->prepare(sr, 512);
+        u->set(0, 1.f); u->set(3, 4.f);
+        std::vector<float> L(512), R(512); double e1 = 0, e2 = 0;
+        for (int b = 0; b < 700; ++b)
+        {
+            std::fill(L.begin(), L.end(), 0.f); std::fill(R.begin(), R.end(), 0.f);
+            if (b == 120) L[0] = R[0] = 1.f;
+            u->process(L.data(), R.data(), 512, hk::FxContext {});
+            const double t = (b - 120) * 512.0 / sr;
+            if (b > 120) { double e = 0; for (int i = 0; i < 512; ++i) e += L[(size_t) i] * L[(size_t) i]; if (t > 0.1 && t < 0.5) e1 += e; if (t > 2.0 && t < 2.4) e2 += e; }
+            if (b < 120) juce::Thread::sleep(8);
+        }
+        std::printf("\nConvolver: energia 0.1-0.5s=%.4f, 2.0-2.4s=%.6f\n", e1, e2);
+        CHECK(e1 > 1.0e-4, "Convolver no produce cola (IR no cargada)");
+        CHECK(e2 > 1.0e-8 && e2 < e1, "Convolver: cola larga incorrecta");
+    }
+
+    // ------------------------------------------------------------ polaridad por oscilador
+    {
+        p.resetToDefaults(); p.fx.clear(); p.setParamReal("m_limit", 0.f);
+        for (auto id : { "n_on", "t_on", "s_on" }) p.setParamReal(id, 0.f);
+        p.doReset();
+        auto a = renderKick(p, sr, 36, 0.3);
+        p.setParamReal("o1_pol", 1.f); p.doReset();
+        auto b = renderKick(p, sr, 36, 0.3);
+        double err = 0, ref = 0; for (size_t i = 0; i < a.size(); ++i) { err += std::abs(a[i] + b[i]); ref += std::abs(a[i]); }
+        std::printf("Polaridad: error relativo a+b = %.5f\n", err / (ref + 1e-9));
+        CHECK(err / (ref + 1e-9) < 0.02, "Invertir polaridad osc1 no invierte la señal");
+        p.setParamReal("o1_pol", 0.f);
+    }
+
+    // ------------------------------------------------------------ automatizacion de parametros FX
+    {
+        p.resetToDefaults(); p.fx.clear(); p.setParamReal("m_limit", 0.f); p.doReset();
+        auto a = renderKick(p, sr, 36, 0.3);
+        auto u = p.fx.add(hk::FX_Util); u->assign[0].store(1);   // Gain <- FX Auto 1
+        p.setParamReal("fxa1", 0.f); p.doReset();
+        auto b = renderKick(p, sr, 36, 0.3);
+        double ea = 0, eb = 0; for (size_t i = 0; i < a.size(); ++i) { ea += a[i] * a[i]; eb += b[i] * b[i]; }
+        std::printf("FX Auto: energia sin/ con gain auto=min: %.4f / %.8f\n", ea, eb);
+        CHECK(eb < ea * 0.1, "FX Auto no controla el parametro del FX");
+        p.setParamReal("fxa1", 1.f); p.doReset();
+        auto c2 = renderKick(p, sr, 36, 0.3); double ec = 0; for (float v : c2) ec += v * v;
+        CHECK(ec > ea * 0.5, "FX Auto a maximo no sube el gain");
+        // persistencia
+        juce::MemoryBlock mb; p.getStateInformation(mb); p.fx.clear(); p.setStateInformation(mb.getData(), (int) mb.getSize());
+        auto sn = p.fx.snapshot(); CHECK(sn.size() == 1 && sn[0]->assign[0].load() == 1, "asignacion FX Auto no se restaura");
+        p.fx.clear(); p.setParamReal("fxa1", 0.f);
+    }
+
+    // ------------------------------------------------------------ tipos de Delay / Reverb / OTT
+    {
+        struct T { int fx, idx, n; const char* nm; } ts[] = { { hk::FX_Delay, 8, 5, "Delay" }, { hk::FX_Reverb, 7, 6, "Reverb" }, { hk::FX_OTT, 10, 5, "OTT" } };
+        for (auto& t : ts) for (int ty = 0; ty < t.n; ++ty)
+        {
+            auto u = hk::FxUnit::create(t.fx); u->prepare(sr, 512); u->set(t.idx, (float) ty);
+            if (t.fx == hk::FX_Delay) { u->set(3, 0.8f); u->set(0, 120.f); }
+            juce::Random rnd(77); std::vector<float> L(512), R(512); float pk = 0; bool fin = true;
+            for (int b = 0; b < 300; ++b)
+            {
+                for (int i = 0; i < 512; ++i) { L[(size_t) i] = R[(size_t) i] = b < 40 ? (rnd.nextFloat() * 2.f - 1.f) * 0.5f : 0.f; }
+                u->process(L.data(), R.data(), 512, hk::FxContext {});
+                for (int i = 0; i < 512; ++i) { fin &= std::isfinite(L[(size_t) i]); pk = std::max(pk, std::abs(L[(size_t) i])); }
+            }
+            CHECK(fin && pk < 30.f, "%s tipo %d inestable (peak %.2f)", t.nm, ty, pk);
+        }
+    }
+
+    // ------------------------------------------------------------ transient shaper
+    {
+        auto run = [&](float att, float sus, float& pk, float& tail)
+        {
+            auto u = hk::FxUnit::create(hk::FX_Shaper); u->prepare(sr, 512); u->set(0, att); u->set(1, sus);
+            std::vector<float> L(512), R(512); pk = 0; tail = 0;
+            for (int b = 0; b < 60; ++b)
+            {
+                for (int i = 0; i < 512; ++i)
+                {
+                    const int t = b * 512 + i; const float e = t < 100 ? 1.f : 0.5f * std::exp(-(t - 100) / 6000.f);
+                    L[(size_t) i] = R[(size_t) i] = e * std::sin(6.2831853f * 60.f * (float) t / (float) sr);
+                }
+                u->process(L.data(), R.data(), 512, hk::FxContext {});
+                for (int i = 0; i < 512; ++i) { const int t = b * 512 + i; if (t < 400) pk = std::max(pk, std::abs(L[(size_t) i])); if (t > 8000 && t < 12000) tail += L[(size_t) i] * L[(size_t) i]; }
+            }
+        };
+        float p0, t0, p1, t1, p2, t2; run(0, 0, p0, t0); run(12, 0, p1, t1); run(0, -12, p2, t2);
+        std::printf("Shaper: peak %.3f -> att+12 %.3f ; tail %.3f -> sus-12 %.3f\n", p0, p1, t0, t2);
+        CHECK(p1 > p0 * 1.1f, "Shaper attack no aumenta el ataque");
+        CHECK(t2 < t0 * 0.7f, "Shaper sustain no reduce la cola");
+    }
+
+    // ------------------------------------------------------------ limiter y gate
+    {
+        auto u = hk::FxUnit::create(hk::FX_Limiter); u->prepare(sr, 512); u->set(0, 12.f); u->set(1, -3.f);
+        std::vector<float> L(512), R(512); float pk = 0;
+        for (int b = 0; b < 100; ++b)
+        {
+            for (int i = 0; i < 512; ++i) L[(size_t) i] = R[(size_t) i] = 0.9f * std::sin(6.2831853f * 80.f * (float) (b * 512 + i) / (float) sr);
+            u->process(L.data(), R.data(), 512, hk::FxContext {});
+            if (b > 20) for (int i = 0; i < 512; ++i) pk = std::max(pk, std::abs(L[(size_t) i]));
+        }
+        const float ceilLin = std::pow(10.f, -3.f / 20.f);
+        std::printf("Limiter: pico %.3f (techo %.3f)\n", pk, ceilLin);
+        CHECK(pk <= ceilLin + 0.002f, "Limiter supera el techo");
+        auto gt = hk::FxUnit::create(hk::FX_Gate); gt->prepare(sr, 512); gt->set(0, -30.f);
+        double e = 0; for (int b = 0; b < 100; ++b) { for (int i = 0; i < 512; ++i) L[(size_t) i] = R[(size_t) i] = 0.003f * std::sin(0.05f * (float) i); gt->process(L.data(), R.data(), 512, hk::FxContext {}); if (b > 95) for (int i = 0; i < 512; ++i) e += L[(size_t) i] * L[(size_t) i]; }
+        CHECK(e < 1.0e-6, "Gate no cierra con senal bajo el umbral (%.2e)", e);
+    }
+
+    // ------------------------------------------------------------ FX Mid/Side
+    {
+        auto mk = [&](int solo, float width, std::vector<float>& L, std::vector<float>& R)
+        {
+            auto u = hk::FxUnit::create(hk::FX_MS); u->prepare(sr, 512); u->set(6, (float) solo); u->set(2, width);
+            L.assign(512, 0.f); R.assign(512, 0.f);
+            for (int i = 0; i < 512; ++i) { const float t = (float) i / (float) sr; L[(size_t) i] = 0.5f * std::sin(6.2831853f * 100.f * t) + 0.3f * std::sin(6.2831853f * 900.f * t); R[(size_t) i] = 0.5f * std::sin(6.2831853f * 100.f * t) - 0.3f * std::sin(6.2831853f * 900.f * t); }
+            u->process(L.data(), R.data(), 512, hk::FxContext {});
+        };
+        std::vector<float> L, R; double d = 0, sideE = 0;
+        mk(0, 0.f, L, R); for (int i = 0; i < 512; ++i) d += std::abs(L[(size_t) i] - R[(size_t) i]);
+        CHECK(d < 1.0e-4, "MS width 0 no deja la senal mono (%.5f)", d);
+        mk(2, 1.f, L, R); for (int i = 0; i < 512; ++i) sideE += std::abs(L[(size_t) i] - 0.f);
+        mk(1, 1.f, L, R); double midE = 0; for (int i = 0; i < 512; ++i) midE += std::abs(L[(size_t) i]);
+        std::printf("MS: solo side %.2f / solo mid %.2f\n", sideE, midE);
+        CHECK(sideE > 1.f && midE > 1.f, "MS solo no produce senal");
+    }
+
+    // ------------------------------------------------------------ cadena con todos los FX + carga de CPU
+    p.resetToDefaults();
+    p.fx.clear();
+    for (int t = 0; t < hk::FX_Count; ++t) p.fx.add(t);
+    p.fx.add(hk::FX_Dist); p.fx.add(hk::FX_Clip); p.fx.add(hk::FX_EQ); // más de uno de cada: sin límite
+    const auto t0 = std::chrono::steady_clock::now();
+    auto x = renderKick(p, sr, 36, 5.0);
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    bool finite = true; for (float v : x) finite &= std::isfinite(v);
+    std::printf("\nCadena de %d FX: 5 s de audio en %.2f s (x%.1f tiempo real)\n", (int) p.fx.snapshot().size(), secs, 5.0 / secs);
+    CHECK(finite, "cadena completa produce NaN/inf");
+
+    // ------------------------------------------------------------ guardar/cargar estado
+    p.applyFactoryPreset(4);
+    juce::MemoryBlock mb; p.getStateInformation(mb);
+    const int nfx = (int) p.fx.snapshot().size();
+    p.resetToDefaults();
+    p.setStateInformation(mb.getData(), (int) mb.getSize());
+    CHECK((int) p.fx.snapshot().size() == nfx, "el estado no restaura la cadena de FX (%d vs %d)", (int) p.fx.snapshot().size(), nfx);
+    CHECK(std::abs(p.apvts.getRawParameterValue("pe_amt")->load() - 52.f) < 0.01f, "el estado no restaura parametros");
+    std::printf("Estado: %zu bytes, %d FX restaurados\n", mb.getSize(), (int) p.fx.snapshot().size());
+
+    std::printf("\n%s (%d fallos)\n", failures == 0 ? "TODO OK" : "HAY FALLOS", failures);
+    return failures == 0 ? 0 : 1;
+}
