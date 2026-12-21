@@ -235,7 +235,7 @@ void HardKickProcessor::applyFactoryPreset(int idx)
     presetInfo = { factoryPresetDesc(idx), idx == 0 ? juce::String() : "Any (set Root)", idx == 0 ? juce::String() : "150-160", "Factory" };
     auto S = [this](const char* id, float v) { setParamReal(id, v); };
     auto add = [this](int type, std::initializer_list<std::pair<int, float>> ps)
-    { auto u = fx.add(type); for (auto& pr : ps) u->set(pr.first, pr.second); return u; };
+    { auto u = fx.add(type); for (auto& pr : ps) u->set(type == hk::FX_Punch ? hk::fxPunchToReverbIndex(pr.first) : pr.first, pr.second); return u; };
 
     switch (idx)
     {

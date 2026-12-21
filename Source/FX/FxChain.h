@@ -11,7 +11,12 @@ constexpr int kFxParams = 64;
 constexpr int kEqBands = 8;
 constexpr int kEqOutIdx = 48;
 
-enum FxType { FX_Dist, FX_Clip, FX_Comp, FX_OTT, FX_Reverb, FX_Punch, FX_Delay, FX_Chorus, FX_Flanger, FX_Phaser, FX_Filter, FX_EQ, FX_Util, FX_Conv, FX_Shaper, FX_Decim, FX_Gate, FX_Limiter, FX_Trem, FX_Ring, FX_MS, FX_Hyper, FX_Count };
+enum FxType { FX_Dist, FX_Clip, FX_Comp, FX_OTT, FX_Reverb, FX_Punch, FX_Delay, FX_Chorus, FX_Flanger, FX_Phaser, FX_Filter, FX_EQ, FX_Util, FX_Conv, FX_Shaper, FX_Decim, FX_Gate, FX_Limiter, FX_Trem, FX_Ring, FX_MS, FX_Hyper, FX_MbDist, FX_Pitch, FX_Formant, FX_Sat, FX_Crush, FX_Duck, FX_Widen, FX_Count };
+// categoria del menu "+ ADD FX" (FX_Punch ya no se ofrece: es el modo Punch del Reverb)
+const char* fxCategory(int type);
+int fxPunchToReverbIndex(int i);
+juce::StringArray fxPresetNames(int type);          // presets de un tipo de efecto (orden de definicion)
+void fxApplyPreset(class FxUnit& u, int index);   // indice de parametro del antiguo Reverb Punch -> Reverb (modo Punch)
 
 struct FxParamInfo
 {

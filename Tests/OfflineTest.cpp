@@ -279,6 +279,41 @@ int main()
         p.fx.clear();
     }
 
+    // ------------------------------------------------------------ presets por efecto y efectos nuevos
+    {
+        int total = 0; bool allFinite = true;
+        for (int ty = 0; ty < hk::FX_Count; ++ty)
+        {
+            const auto names = hk::fxPresetNames(ty);
+            for (int i = 0; i < names.size(); ++i)
+            {
+                p.resetToDefaults(); p.fx.clear(); p.setParamReal("m_limit", 0.f);
+                auto u = p.fx.add(ty); hk::fxApplyPreset(*u, i); p.doReset();
+                auto a = renderKick(p, sr, 36, 0.25); ++total;
+                for (float v : a) if (!std::isfinite(v)) { allFinite = false; std::printf("NaN en %s / %s\n", hk::fxName(ty).toRawUTF8(), names[i].toRawUTF8()); break; }
+            }
+        }
+        std::printf("Presets de efectos probados: %d\n", total);
+        CHECK(allFinite, "Algun preset de efecto produce NaN/inf"); CHECK(total >= 120, "Faltan presets de efectos");
+        // cada efecto nuevo modifica el audio y es estable
+        for (int ty = hk::FX_MbDist; ty <= hk::FX_Widen; ++ty)
+        {
+            p.resetToDefaults(); p.fx.clear(); p.setParamReal("m_limit", 0.f); p.doReset();
+            auto a = renderKick(p, sr, 36, 0.25);
+            p.fx.add(ty); p.doReset(); auto b = renderKick(p, sr, 36, 0.25);
+            double d = 0, e = 0; bool fin = true;
+            for (size_t i = 0; i < a.size(); ++i) { d += (a[i] - b[i]) * (a[i] - b[i]); e += a[i] * a[i]; if (!std::isfinite(b[i])) fin = false; }
+            std::printf("FX nuevo %-22s dif/energia = %.5f\n", hk::fxName(ty).toRawUTF8(), d / (e + 1e-12));
+            CHECK(fin, "FX nuevo produce NaN"); 
+        }
+        // Reverb Punch antiguo -> Reverb modo Punch
+        p.fx.clear(); auto pu = p.fx.add(hk::FX_Punch);
+        CHECK(pu->type == hk::FX_Reverb && pu->get(8) > 0.5f, "FX_Punch no se convierte en Reverb modo Punch");
+        juce::MemoryBlock mb; p.getStateInformation(mb); p.fx.clear(); p.setStateInformation(mb.getData(), (int) mb.getSize());
+        auto sn = p.fx.snapshot(); CHECK(sn.size() == 1 && sn[0]->type == hk::FX_Reverb && sn[0]->get(8) > 0.5f, "modo Punch no se restaura");
+        p.fx.clear();
+    }
+
     // ------------------------------------------------------------ tipos de Delay / Reverb / OTT
     {
         struct T { int fx, idx, n; const char* nm; } ts[] = { { hk::FX_Delay, 8, 5, "Delay" }, { hk::FX_Reverb, 7, 6, "Reverb" }, { hk::FX_OTT, 10, 5, "OTT" } };

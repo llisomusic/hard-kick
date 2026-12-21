@@ -1,4 +1,5 @@
 #pragma once
+#include <map>
 #include "Widgets.h"
 
 namespace hkui
@@ -253,7 +254,7 @@ struct FxParamsView : Component
     Label bandLabel;
     TextButton irBtn { "Load IR..." }; std::unique_ptr<FileChooser> irChooser; Label irLbl;
     TextButton envBtn { "ENVELOPE: draw when this effect is active after the note starts" }; Slider envTime { Slider::LinearHorizontal, Slider::TextBoxRight }; CurveEditor* envEd = nullptr; Label envLbl;
-    TextButton srcBtn[6]; Label srcLbl;
+    TextButton srcBtn[6]; Label srcLbl; TextButton presetBtn { "PRESETS v" }, viewBtn { "VISUAL" }; bool eqVisual = true;
 
     template <typename T, typename... A> T* make(A&&... a)
     { auto p = std::make_unique<T>(std::forward<A>(a)...); T* r = p.get(); addAndMakeVisible(*p); comps.push_back(std::move(p)); return r; }
@@ -278,6 +279,21 @@ struct FxParamsView : Component
                 b.onClick = [this, i] { int m = unit->srcMask.load(); m = srcBtn[i].getToggleState() ? (m | (1 << i)) : (m & ~(1 << i)); unit->srcMask.store(m & 63); };
             }
         }
+        addAndMakeVisible(presetBtn);
+        presetBtn.setTooltip("Presets for this effect");
+        presetBtn.onClick = [this]
+        {
+            PopupMenu m; const auto names = hk::fxPresetNames(unit->type);
+            if (names.isEmpty()) { m.addItem(1, "(no presets for this effect)", false); }
+            for (int i : sortedOrder(names)) m.addItem(i + 1, names[i]);
+            SafePointer<FxParamsView> sp(this);
+            m.showMenuAsync(PopupMenu::Options().withTargetComponent(&presetBtn), [sp](int r)
+            { if (sp != nullptr && r > 0) { hk::fxApplyPreset(*sp->unit, r - 1); sp->refreshAll(); } });
+        };
+        addChildComponent(viewBtn); viewBtn.setClickingTogglesState(true); viewBtn.setToggleState(true, dontSendNotification);
+        viewBtn.setColour(TextButton::buttonOnColourId, col::accent);
+        viewBtn.setTooltip("On: visual EQ graph. Off: plain table with all 8 bands");
+        viewBtn.onClick = [this] { eqVisual = viewBtn.getToggleState(); showBand(); };
         envBtn.setClickingTogglesState(true); envBtn.setToggleState(unit->envOn.load(), dontSendNotification);
         envTime.setRange(20.0, 5000.0, 1.0); envTime.setSkewFactorFromMidPoint(400.0); envTime.setValue(unit->envTime.load(), dontSendNotification);
         envTime.setTextValueSuffix(" ms"); envTime.setTextBoxStyle(Slider::TextBoxRight, false, 70, 18);
@@ -330,15 +346,29 @@ struct FxParamsView : Component
         }
         eqOut = make<UKnob>(unit, hk::kEqOutIdx, info[(size_t) hk::kEqOutIdx]);
         eqAnalyzer = make<UToggle>(unit, hk::kEqOutIdx + 1, "ANALYZER");
+        viewBtn.setVisible(true);
         eq->onSelect = [this] { showBand(); };
         eq->onEdit = [this] { refreshBand(); };
         showBand();
     }
 
+    void refreshAll()
+    {
+        for (auto& c : comps)
+        {
+            if (auto* k = dynamic_cast<UKnob*>(c.get())) k->refresh();
+            else if (auto* cb = dynamic_cast<UCombo*>(c.get())) cb->refresh();
+            else if (auto* t = dynamic_cast<UToggle*>(c.get())) t->refresh();
+        }
+        if (eq) eq->repaint();
+        repaint();
+    }
+
     void showBand()
     {
         if (!eq) return;
-        for (int b = 0; b < hk::kEqBands; ++b) for (auto* c : bandCtl[b]) c->setVisible(b == eq->sel);
+        for (int b = 0; b < hk::kEqBands; ++b) for (auto* c : bandCtl[b]) c->setVisible(eqVisual ? b == eq->sel : true);
+        eq->setVisible(eqVisual); bandLabel.setVisible(eqVisual); eqAnalyzer->setVisible(eqVisual);
         bandLabel.setText("BAND " + String(eq->sel + 1) + "   (double-click graph: add/remove  |  wheel: Q  |  right-click: type / M-S)", dontSendNotification);
         refreshBand(); resized();
     }
@@ -362,6 +392,8 @@ struct FxParamsView : Component
                 auto sr_ = r.removeFromBottom(28).reduced(6, 2);
                 srcLbl.setBounds(sr_.removeFromLeft(210));
                 for (int i = 0; i < 6; ++i) srcBtn[i].setBounds(sr_.removeFromLeft(i == 4 ? 96 : 70).reduced(2, 0));
+                sr_.removeFromLeft(12); presetBtn.setBounds(sr_.removeFromLeft(110).reduced(2, 0));
+                if (eq) viewBtn.setBounds(sr_.removeFromLeft(90).reduced(2, 0));
             }
             auto strip = r.removeFromBottom(on ? 150 : 28).reduced(6, 2);
             auto head = strip.removeFromTop(24);
@@ -391,6 +423,21 @@ struct FxParamsView : Component
                     c->setBounds(isKnob ? cell.withSizeKeepingCentre(w, h).withY(cell.getY() + jmin(20, jmax(0, (cell.getHeight() - h) / 2))) : cell.withSizeKeepingCentre(w, jmin(h, 60)).withY(cell.getY() + 8));
                 }
             }
+            return;
+        }
+        if (!eqVisual)
+        {
+            auto area = r.reduced(6); const int rowH = area.getHeight() / hk::kEqBands;
+            for (int b = 0; b < hk::kEqBands; ++b)
+            {
+                auto row = area.removeFromTop(rowH); auto& v = bandCtl[b];
+                v[0]->setBounds(row.removeFromLeft(64).withSizeKeepingCentre(60, 28));
+                v[1]->setBounds(row.removeFromLeft(120).withSizeKeepingCentre(116, 30));
+                const int kw = (row.getWidth() - 150) / 3;
+                v[2]->setBounds(row.removeFromLeft(kw)); v[3]->setBounds(row.removeFromLeft(kw)); v[4]->setBounds(row.removeFromLeft(kw));
+                v[5]->setBounds(row.withSizeKeepingCentre(row.getWidth() - 10, 30));
+            }
+            eqOut->setBounds(0, 0, 0, 0); eqAnalyzer->setBounds(0, 0, 0, 0);
             return;
         }
         auto bottom = r.removeFromBottom(112);
@@ -550,9 +597,17 @@ struct FxPage : Component, Timer
         addBtn.onClick = [this]
         {
             PopupMenu m;
-            { std::vector<int> ord; for (int t = 0; t < hk::FX_Count; ++t) ord.push_back(t);
-              std::sort(ord.begin(), ord.end(), [](int a, int b) { return hk::fxName(a).compareIgnoreCase(hk::fxName(b)) < 0; });
-              for (int t : ord) m.addItem(t + 1, hk::fxName(t)); }
+            {
+                std::map<String, std::vector<int>> cats;
+                for (int t = 0; t < hk::FX_Count; ++t) { if (t == hk::FX_Punch) continue; cats[hk::fxCategory(t)].push_back(t); }
+                for (auto& kv : cats)
+                {
+                    auto v = kv.second;
+                    std::sort(v.begin(), v.end(), [](int a, int b) { return hk::fxName(a).compareIgnoreCase(hk::fxName(b)) < 0; });
+                    PopupMenu sub; for (int t : v) sub.addItem(t + 1, hk::fxName(t));
+                    m.addSubMenu(kv.first, sub);
+                }
+            }
             Component::SafePointer<FxPage> sp(this);
             m.showMenuAsync(PopupMenu::Options().withTargetComponent(&addBtn), [sp](int r)
             {
