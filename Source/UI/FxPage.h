@@ -381,14 +381,14 @@ struct FxParamsView : Component
                 auto area = r.reduced(6);
                 const int rows = (n + cols - 1) / jmax(1, cols);
                 const int cw = area.getWidth() / jmax(1, cols), rh = area.getHeight() / jmax(1, rows);
-                const int w = jmin(cw, 190), h = jmin(rh, 170);
+                const int w = jmin(cw, 130), h = jmin(rh, 125);
                 for (int k = 0; k < n; ++k)
                 {
                     const int cx = k % cols, cy = k / cols;
                     auto cell = Rectangle<int>(area.getX() + cx * cw, area.getY() + cy * rh, cw, rh);
                     auto* c = generic[(size_t) k];
                     const bool isKnob = dynamic_cast<UKnob*>(c) != nullptr;
-                    c->setBounds(isKnob ? cell.withSizeKeepingCentre(w, h) : cell.withSizeKeepingCentre(w, jmin(h, 60)).withY(cell.getY() + 8));
+                    c->setBounds(isKnob ? cell.withSizeKeepingCentre(w, h).withY(cell.getY() + jmin(20, jmax(0, (cell.getHeight() - h) / 2))) : cell.withSizeKeepingCentre(w, jmin(h, 60)).withY(cell.getY() + 8));
                 }
             }
             return;

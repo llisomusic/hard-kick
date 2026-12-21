@@ -962,9 +962,9 @@ struct MiniStrip : Component, Timer
             auto& m = mac[i];
             m.k = std::make_unique<Knob>(p.apvts, "mac" + String(i + 1), " "); addAndMakeVisible(*m.k);
             m.h = std::make_unique<DragHandle>(p, hk::S_Macro1 + i); addAndMakeVisible(*m.h);
-            m.name.setText(p.macroNames[i], dontSendNotification); m.name.setEditable(false, true, false);
+            m.name.setText(p.macroNames[i], dontSendNotification); m.name.setEditable(true, true, false);
             m.name.setJustificationType(Justification::centred); m.name.setFont(Font(FontOptions(10.f))); m.name.setColour(Label::textColourId, col::dim);
-            m.name.setTooltip("Double-click to rename");
+            m.name.setTooltip("Click and type a name for this macro"); m.name.setColour(Label::backgroundColourId, Colour(0xff1c1d24)); m.name.setColour(Label::outlineColourId, Colour(0xff3a3c48)); m.name.setColour(Label::textColourId, Colours::white.withAlpha(0.85f)); m.name.setColour(Label::backgroundWhenEditingColourId, Colour(0xff2a2c36)); m.name.setColour(Label::textWhenEditingColourId, Colours::white);
             m.name.onTextChange = [this, i] { auto t = mac[i].name.getText().trim(); if (t.isEmpty()) t = "Macro " + String(i + 1); proc.macroNames[i] = t; mac[i].name.setText(t, dontSendNotification); };
             addAndMakeVisible(m.name);
         }
