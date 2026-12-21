@@ -460,12 +460,25 @@ struct LfoCtl : Component, Timer
     void resized() override
     {
         auto r = getLocalBounds();
+        if (r.getWidth() > 650)   // modo alargado: controles a la izquierda, visual grande a la derecha
+        {
+            auto left = r.removeFromLeft(380); r.removeFromLeft(6);
+            auto top = left.removeFromTop(26);
+            shape->setBounds(top.removeFromLeft(top.getWidth() * 3 / 5).reduced(1)); mode->setBounds(top.reduced(1));
+            auto row = left.removeFromTop(left.getHeight() / 2);
+            rate->setBounds(row.removeFromLeft(row.getWidth() / 3));
+            sync->setBounds(row.removeFromTop(row.getHeight() / 2).reduced(3, 6)); div->setBounds(row.reduced(3, 6));
+            grid(left, 3, { phase, fade, smooth }, 1);
+            prev->setBounds(r.reduced(2)); curve->setBounds(r.reduced(2));
+            return;
+        }
         auto top = r.removeFromTop(26);
         shape->setBounds(top.removeFromLeft(top.getWidth() * 3 / 5).reduced(1)); mode->setBounds(top.reduced(1));
         auto row = r.removeFromTop(92);
         auto left = row.removeFromLeft(row.getWidth() / 4);
         rate->setBounds(left);
         auto sc = row.removeFromLeft(row.getWidth() / 3);
+        sc.removeFromTop(0);
         sync->setBounds(sc.removeFromTop(30).reduced(3, 3)); div->setBounds(sc.removeFromTop(30).reduced(3, 3));
         grid(row, 3, { phase, fade, smooth }, 2);
         auto vis = r.reduced(2);
@@ -559,30 +572,63 @@ struct ModPage : Component   // pestana MATRIX (avanzado)
 
 struct LfoCard : Panel
 {
-    LfoCtl ctl;
-    LfoCard(HardKickProcessor& p, int i) : Panel("LFO " + String(i + 1)), ctl(p, i) { addAndMakeVisible(ctl); }
-    void resized() override { ctl.setBounds(body()); }
+    LfoCtl ctl; TextButton remove { "X" };
+    LfoCard(HardKickProcessor& p, int i) : Panel("LFO " + String(i + 1)), ctl(p, i) { addAndMakeVisible(ctl); addAndMakeVisible(remove); remove.setTooltip("Remove this LFO (and its routings)"); }
+    void resized() override { ctl.setBounds(body()); remove.setBounds(getWidth() - 24, 1, 22, 18); }
 };
 
-// Pestana LFO: los 8 LFO a la vista y los macros pequenos a la derecha
-struct LfoPage : Component
+// Pestana LFO: lista vertical con scroll; solo existen los LFO que anades con "+"
+struct LfoPage : Component, Timer
 {
-    std::vector<std::unique_ptr<LfoCard>> cards; Panel macros { "MACROS" }; std::vector<Component*> mk;
-    explicit LfoPage(HardKickProcessor& p)
+    HardKickProcessor& proc;
+    struct Content : Component { void paint(Graphics&) override {} } content;
+    Viewport vp; std::vector<std::unique_ptr<LfoCard>> cards; TextButton addBtn { "+  ADD LFO" };
+    Label hint; Panel macros { "MACROS" }; std::vector<Component*> mk; int lastMask = -1;
+    static constexpr int kCardH = 250;
+
+    explicit LfoPage(HardKickProcessor& p) : proc(p)
     {
-        for (int i = 0; i < hk::kNumLfo; ++i) { cards.push_back(std::make_unique<LfoCard>(p, i)); addAndMakeVisible(*cards.back()); }
+        for (int i = 0; i < hk::kNumLfo; ++i)
+        {
+            cards.push_back(std::make_unique<LfoCard>(p, i)); content.addChildComponent(*cards.back());
+            cards.back()->remove.onClick = [this, i] { proc.setLfoVisible(i, false); refresh(); };
+        }
+        content.addAndMakeVisible(addBtn); content.addAndMakeVisible(hint);
+        hint.setText("No LFOs yet. Press + to add one, then drag its chip from the modulation bar onto any knob.", dontSendNotification);
+        hint.setColour(Label::textColourId, col::dim); hint.setJustificationType(Justification::centred);
+        addBtn.onClick = [this] { for (int i = 0; i < hk::kNumLfo; ++i) if (!proc.lfoVisible(i)) { proc.setLfoVisible(i, true); break; } refresh(); };
+        vp.setViewedComponent(&content, false); vp.setScrollBarsShown(true, false); vp.setScrollBarThickness(10); addAndMakeVisible(vp);
         addAndMakeVisible(macros);
         for (int i = 1; i <= hk::kNumMacro; ++i) mk.push_back(&macros.add<Knob>(p.apvts, "mac" + String(i), "Macro " + String(i)));
+        refresh(); startTimerHz(5);
+    }
+    int mask() const { int m = 0; for (int i = 0; i < hk::kNumLfo; ++i) if (proc.lfoVisible(i)) m |= 1 << i; return m; }
+    void timerCallback() override { if (isShowing() && mask() != lastMask) refresh(); }
+    void refresh()
+    {
+        lastMask = mask();
+        int n = 0, y = 4; const int w = jmax(200, vp.getMaximumVisibleWidth());
+        for (int i = 0; i < hk::kNumLfo; ++i)
+        {
+            const bool v = proc.lfoVisible(i); cards[(size_t) i]->setVisible(v);
+            if (v) { cards[(size_t) i]->setBounds(4, y, w - 8, kCardH); y += kCardH + 6; ++n; }
+        }
+        hint.setVisible(n == 0);
+        if (n == 0) { hint.setBounds(4, y, w - 8, 40); y += 44; }
+        addBtn.setVisible(n < hk::kNumLfo);
+        addBtn.setBounds(4, y, w - 8, 44); y += 52;
+        content.setSize(w, y);
+        resized();
     }
     void resized() override
     {
         auto r = getLocalBounds().reduced(4);
         auto mr = r.removeFromRight(150);
-        macros.setBounds(mr.reduced(3)); grid(macros.body(), 1, mk, 4);
-        const int w = r.getWidth() / 4, h = r.getHeight() / 2;
-        for (int i = 0; i < hk::kNumLfo; ++i)
-            cards[(size_t) i]->setBounds(Rectangle<int>(r.getX() + (i % 4) * w, r.getY() + (i / 4) * h, w, h).reduced(3));
+        macros.setBounds(mr.removeFromTop(210).reduced(3)); grid(macros.body(), 2, mk, 2);
+        vp.setBounds(r);
+        if (content.getWidth() != vp.getMaximumVisibleWidth() && vp.getMaximumVisibleWidth() > 0) { if (!inRefresh) { inRefresh = true; refresh(); inRefresh = false; } }
     }
+    bool inRefresh = false;
 };
 
 // ====================================================================== Timing (inicio de cada fuente)
@@ -657,13 +703,19 @@ struct ModBar : Component, Timer
     std::vector<Chip> chips; int pressed = -1; bool dragging = false;
     explicit ModBar(HardKickProcessor& p) : proc(p)
     {
-        for (int i = 0; i < hk::kNumLfo; ++i) chips.push_back({ hk::S_Lfo1 + i, "LFO " + String(i + 1) });
-        for (int i = 0; i < hk::kNumEnv; ++i) chips.push_back({ hk::S_Env1 + i, "ENV " + String(i + 1) });
-        for (int i = 0; i < hk::kNumMacro; ++i) chips.push_back({ hk::S_Macro1 + i, "MACRO " + String(i + 1) });
-        chips.push_back({ hk::S_Vel, "VEL" }); chips.push_back({ hk::S_Key, "KEY" }); chips.push_back({ hk::S_Rand, "RND" });
+        rebuild();
         startTimerHz(20);
     }
-    void timerCallback() override { if (isShowing()) repaint(); }
+    void rebuild()
+    {
+        std::vector<Chip> c;
+        for (int i = 0; i < hk::kNumLfo; ++i) if (proc.lfoVisible(i)) c.push_back({ hk::S_Lfo1 + i, "LFO " + String(i + 1) });
+        for (int i = 0; i < hk::kNumEnv; ++i) c.push_back({ hk::S_Env1 + i, "ENV " + String(i + 1) });
+        for (int i = 0; i < hk::kNumMacro; ++i) c.push_back({ hk::S_Macro1 + i, "MACRO " + String(i + 1) });
+        c.push_back({ hk::S_Vel, "VEL" }); c.push_back({ hk::S_Key, "KEY" }); c.push_back({ hk::S_Rand, "RND" });
+        chips = c;
+    }
+    void timerCallback() override { if (isShowing()) { if (!dragging) rebuild(); repaint(); } }
     Rectangle<float> chipRect(int i) const
     {
         auto r = getLocalBounds().toFloat().withTrimmedLeft(168.f).reduced(0.f, 3.f);
@@ -721,25 +773,23 @@ struct ModBar : Component, Timer
 struct SoundPage : Component
 {
     std::vector<std::unique_ptr<Component>> kids;
-    OscPanel* osc[3]; NoisePanel* noise; TransientPanel* trans; SubPanel* sub; TimingPanel* timing; FilterSection* filt;
+    OscPanel* osc[3]; NoisePanel* noise; TransientPanel* trans; SubPanel* sub; FilterSection* filt;
     explicit SoundPage(HardKickProcessor& p)
     {
         for (int i = 0; i < 3; ++i) { auto c = std::make_unique<OscPanel>(p, i); osc[i] = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
         { auto c = std::make_unique<NoisePanel>(p); noise = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
         { auto c = std::make_unique<TransientPanel>(p); trans = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
         { auto c = std::make_unique<SubPanel>(p); sub = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
-        { auto c = std::make_unique<TimingPanel>(p); timing = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
         { auto c = std::make_unique<FilterSection>(p); filt = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
     }
     void resized() override
     {
         auto r = getLocalBounds().reduced(4);
         const int H = r.getHeight();
-        auto top = r.removeFromTop((int) (H * 0.47f));
+        auto top = r.removeFromTop((int) (H * 0.52f));
         const int w = top.getWidth() / 4;
         for (int i = 0; i < 3; ++i) osc[i]->setBounds(Rectangle<int>(top.getX() + i * w, top.getY(), w, top.getHeight()).reduced(3));
         noise->setBounds(Rectangle<int>(top.getX() + 3 * w, top.getY(), w, top.getHeight()).reduced(3));
-        timing->setBounds(r.removeFromTop(104).reduced(3));
         const int W = r.getWidth();
         const int ws = (int) (W * 0.17f), wt = (int) (W * 0.29f);
         int x = r.getX();

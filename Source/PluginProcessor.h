@@ -75,6 +75,9 @@ public:
     // Modulacion estilo Serum: arrastra una fuente sobre un knob. Devuelve el slot usado (0..kNumMod-1) o -1.
     int assignMod(int src, int dst, float amt = 0.5f);
     void removeMod(int slot);
+    // LFOs "creados": bit en lfo_vis o usados en la matriz
+    bool lfoVisible(int l) const;      // l = 0..kNumLfo-1
+    void setLfoVisible(int l, bool on);
     void setParamReal(const juce::String& id, float realValue);
     double getSampleRate() const { return sr; }
 
@@ -83,6 +86,8 @@ public:
     hk::Engine engine;
     hk::FxChain fx;
     juce::MidiKeyboardState keyState;
+    std::atomic<bool> panicReq { false };   // detener todo el sonido (voces, colas de FX)
+    void panic() { keyState.allNotesOff(0); panicReq = true; }
     juce::String presetName { "Init Kick" };
 
     static constexpr int kScopeSize = 16384;

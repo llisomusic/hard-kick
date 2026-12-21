@@ -236,6 +236,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         F(p + "smooth", n + "Smooth", 0.f, 500.f, 0.f, 50.f);
     }
 
+    I("lfo_vis", "LFO Visible", 0, 255, 0);
     for (int m = 1; m <= kNumMacro; ++m) F("mac" + String(m), "Macro " + String(m), 0.f, 1.f, 0.f);
     for (int m = 1; m <= 8; ++m) F("fxa" + String(m), "FX Auto " + String(m), 0.f, 1.f, 0.f);
 

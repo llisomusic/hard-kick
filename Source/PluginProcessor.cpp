@@ -116,6 +116,7 @@ void HardKickProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
     buffer.clear();
+    if (panicReq.exchange(false)) { doReset(); noteSamples = 0; return; }
     keyState.processNextMidiBuffer(midi, 0, n, true);
 
     if (auto* ph = getPlayHead())
@@ -449,10 +450,30 @@ int HardKickProcessor::assignMod(int src, int dst, float amt)
         for (int i = 0; i < hk::kNumMod && slot < 0; ++i)
             if ((int) rawv("mm" + juce::String(i + 1) + "_src") == 0 || (int) rawv("mm" + juce::String(i + 1) + "_dst") == 0) slot = i;
     if (slot < 0) return -1;
+    if (src >= hk::S_Lfo1 && src < hk::S_Lfo1 + hk::kNumLfo) setLfoVisible(src - hk::S_Lfo1, true);
     const juce::String b = "mm" + juce::String(slot + 1) + "_";
     setParamReal(b + "src", (float) src); setParamReal(b + "dst", (float) dst);
     if (std::abs(rawv(b + "amt")) < 0.001f || (int) rawv(b + "src") != src) setParamReal(b + "amt", amt);
     return slot;
+}
+
+bool HardKickProcessor::lfoVisible(int l) const
+{
+    if (l < 0 || l >= hk::kNumLfo) return false;
+    if (((int) *apvts.getRawParameterValue("lfo_vis") >> l) & 1) return true;
+    for (int i = 0; i < hk::kNumMod; ++i)
+        if ((int) *apvts.getRawParameterValue("mm" + juce::String(i + 1) + "_src") == hk::S_Lfo1 + l && (int) *apvts.getRawParameterValue("mm" + juce::String(i + 1) + "_dst") > 0) return true;
+    return false;
+}
+void HardKickProcessor::setLfoVisible(int l, bool on)
+{
+    if (l < 0 || l >= hk::kNumLfo) return;
+    int m = (int) *apvts.getRawParameterValue("lfo_vis");
+    m = on ? (m | (1 << l)) : (m & ~(1 << l));
+    setParamReal("lfo_vis", (float) m);
+    if (!on)   // quitar un LFO tambien quita sus rutas
+        for (int i = 0; i < hk::kNumMod; ++i)
+            if ((int) *apvts.getRawParameterValue("mm" + juce::String(i + 1) + "_src") == hk::S_Lfo1 + l) removeMod(i);
 }
 
 void HardKickProcessor::removeMod(int slot)
