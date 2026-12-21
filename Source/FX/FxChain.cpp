@@ -22,7 +22,7 @@ std::vector<FxParamInfo> buildInfo(int type)
     switch (type)
     {
         case FX_Dist:
-            v = { C("Mode", { "Soft (tanh)", "Hard Clip", "Wavefold", "Tube", "Sine", "Bitcrush", "Asym Tanh", "Diode", "Half-Wave Rect", "Full-Wave Rect", "Chebyshev 3", "Chebyshev 5", "Sine Fold", "Parabolic", "Tape (2nd)", "Asym Clip", "Foldback", "Arctan", "Algebraic", "Hyperbolic", "Triangle Fold", "Exp Soft" }, 0), F("Drive", 0, 48, 12, -1e9f, "dB"),
+            v = { C("Mode", { "Soft (tanh)", "Hard Clip", "Wavefold", "Tube", "Sine", "Bitcrush", "Asym Tanh", "Diode", "Half-Wave Rect", "Full-Wave Rect", "Chebyshev 3", "Chebyshev 5", "Sine Fold", "Parabolic", "Tape (2nd)", "Asym Clip", "Foldback", "Arctan", "Algebraic", "Hyperbolic", "Triangle Fold", "Exp Soft", "Zero Square", "Soft Square", "X-Shaper", "X-Shaper (Asym)", "Sine Shaper", "Stomp Box", "Tape Stage" }, 0), F("Drive", 0, 48, 12, -1e9f, "dB"),
                   F("Bias", -1, 1, 0), F("Tone", 500, 20000, 20000, 3000, "Hz"), F("Output", -24, 12, 0, -1e9f, "dB"),
                   F("Mix", 0, 1, 1), C("Oversample", osNames, 1), F("Asymmetry", -1, 1, 0) }; break;
         case FX_Clip:
@@ -83,7 +83,7 @@ std::vector<FxParamInfo> buildInfo(int type)
                   F("Mono Below", 0, 500, 0, 120, "Hz"), T("Invert L", false), T("Invert R", false), T("Swap L/R", false), T("Mono", false) }; break;
         case FX_Conv:
             v = { F("Mix", 0, 1, 0.3f), F("Pre-delay", 0, 200, 0, 50, "ms"),
-                  C("IR", { "Hall", "Dark Hall", "Bright Plate", "Cathedral", "Custom file" }, 0),
+                  C("IR", { "Hall", "Dark Hall", "Bright Plate", "Cathedral", "Custom file", "Kick Tail - Euphoric", "Kick Tail - Raw", "Kick Tail - Harmonic", "Kick Tail - Old School", "Kick Tail - Reverse Swell" }, 0),
                   F("Length", 0.3f, 10.f, 3.f, 3.f, "s"), F("Damp", 0, 1, 0.5f), F("Low Cut", 20, 2000, 100, 300, "Hz"),
                   F("High Cut", 1000, 20000, 14000, 6000, "Hz"), F("Width", 0, 1, 1) }; break;
         case FX_Shaper:
@@ -103,6 +103,9 @@ std::vector<FxParamInfo> buildInfo(int type)
                   C("Solo", { "Off", "Mid only", "Side only" }, 0), F("Mix", 0, 1, 1) }; break;
         case FX_Ring:
             v = { F("Freq", 20, 8000, 200, 400, "Hz"), C("Shape", { "Sine", "Square", "Saw" }, 0), F("Mix", 0, 1, 0.5f), F("Drive", 0, 1, 0) }; break;
+        case FX_Hyper:
+            v = { F("Rate", 0.05f, 8, 0.6f, 1), F("Detune", 0, 1, 0.45f), F("Unison", 2, 8, 4), F("Hyper Mix", 0, 1, 0.5f),
+                  F("Dimension", 0, 1, 0.5f), F("Stereo", 0, 1, 0.8f), F("Mix", 0, 1, 1) }; break;
         case FX_Decim:
             v = { F("Rate", 500, 48000, 12000, 8000, "Hz"), F("Bits", 1, 16, 16), F("Jitter", 0, 1, 0), F("Mix", 0, 1, 1) }; break;
         default: break;
@@ -113,7 +116,7 @@ std::vector<FxParamInfo> buildInfo(int type)
 
 const juce::String& fxName(int type)
 {
-    static const juce::String n[] = { "Distortion", "Clipper", "Compressor", "OTT Multiband", "Reverb", "Reverb Punch", "Delay", "Chorus", "Flanger", "Phaser", "Filter", "EQ Visual", "Utility", "Convolver", "Transient Shaper", "Decimator", "Gate", "Limiter", "Tremolo / Auto-Pan", "Ring Mod", "Mid/Side" };
+    static const juce::String n[] = { "Distortion", "Clipper", "Compressor", "OTT Multiband", "Reverb", "Reverb Punch", "Delay", "Chorus", "Flanger", "Phaser", "Filter", "EQ Visual", "Utility", "Convolver", "Transient Shaper", "Decimator", "Gate", "Limiter", "Tremolo / Auto-Pan", "Ring Mod", "Mid/Side", "Hyper / Dimension" };
     return n[juce::jlimit(0, (int) FX_Count - 1, type)];
 }
 
@@ -207,6 +210,13 @@ public:
             case 19: return x / (1.f + std::abs(x));
             case 20: { const float u = x * 0.25f + 0.25f; const float fr = u - std::floor(u); return 1.f - 2.f * std::abs(2.f * fr - 1.f); }
             case 21: return x >= 0.f ? 1.f - std::exp(-x * 0.7f) : -(1.f - std::exp(x * 1.6f)) * 0.8f;
+            case 22: { const float ax = std::abs(x); const float y = 1.04f * ax / (ax + 0.04f); return x >= 0.f ? y : -y; } // Zero-Square: casi cuadrada desde el cruce por cero
+            case 23: return fastTanh(x * 6.f);
+            case 24: return fastTanh(x + 0.35f * std::sin(3.f * x));
+            case 25: return x >= 0.f ? fastTanh(x + 0.35f * std::sin(3.f * x)) : fastTanh(x * 0.7f + 0.25f * std::sin(2.f * x));
+            case 26: return std::sin(x * 1.5707963f);
+            case 27: return fastTanh(x * 2.f + 0.25f) - fastTanh(0.25f);
+            case 28: { const float t = fastTanh(x * 0.9f); return 1.12f * (t - 0.07f * t * t * t) + 0.05f * x / (1.f + x * x); }
             default: return fastTanh(x);
         }
     }
@@ -497,6 +507,64 @@ public:
         }
     }
 private:
+    // IRs sinteticas pensadas para colas de kick (hardstyle euforico / rawstyle / old school / reverse)
+    void buildKickIr(int ir, float length, float damp, int N, juce::AudioBuffer<float>& buf)
+    {
+        juce::Random rnd(777 + ir);
+        for (int c = 0; c < 2; ++c)
+        {
+            float* d = buf.getWritePointer(c); float lpS = 0.f, hpS = 0.f, bp1 = 0.f, bp2 = 0.f;
+            juce::Random r2(4321 + ir * 17 + c * 101);
+            if (ir == 7)   // armonica: parciales decayendo sobre la serie armonica de f0 (cola rica en armonicos)
+            {
+                const float f0 = 50.f; std::fill(d, d + N, 0.f);
+                for (int h = 1; h <= 28; ++h)
+                {
+                    const float fr = f0 * (float) h * (1.f + (r2.nextFloat() - 0.5f) * 0.004f);
+                    if (fr > 9000.f) break;
+                    const float dec = length * (0.55f / (1.f + (float) h * (0.12f + damp * 0.25f))) , amp = 1.f / std::pow((float) h, 0.55f);
+                    const float ph0 = r2.nextFloat() * 6.2831853f; const float w = 6.2831853f * fr / sr;
+                    for (int i = 0; i < N; ++i) { const float t = (float) i / sr; d[i] += amp * std::sin(ph0 + w * (float) i) * std::pow(10.f, -3.f * t / std::max(0.05f, dec)); }
+                }
+                for (int i = 0; i < N; ++i) { const float t = (float) i / sr; lpS += 0.15f * (r2.nextFloat() * 2.f - 1.f - lpS); d[i] += lpS * 0.25f * std::pow(10.f, -3.f * t / (length * 0.5f)); d[i] *= std::min(1.f, (float) i / (0.003f * sr)); }
+                continue;
+            }
+            for (int i = 0; i < N; ++i)
+            {
+                const float t = (float) i / sr; const float nz = r2.nextFloat() * 2.f - 1.f; float y = 0.f;
+                if (ir == 5)        // euforico: nube densa y oscura que se cierra suave
+                {
+                    const float env = std::pow(10.f, -3.f * t / length) * std::min(1.f, t / 0.010f);
+                    const float cutoff = juce::jmap(damp, 0.f, 1.f, 10000.f, 1800.f) * std::exp(-t * 1.3f / std::max(0.4f, length * 0.5f)) + 220.f;
+                    lpS += (1.f - std::exp(-6.2831853f * cutoff / sr)) * (nz - lpS); hpS += (1.f - std::exp(-6.2831853f * 90.f / sr)) * (lpS - hpS);
+                    y = (lpS - hpS) * env;
+                }
+                else if (ir == 6)   // raw: mas corta, brillante y granulada
+                {
+                    const float env = std::pow(10.f, -3.f * t / (length * 0.55f)) * std::min(1.f, t / 0.002f);
+                    const float cutoff = juce::jmap(damp, 0.f, 1.f, 14000.f, 3000.f) * std::exp(-t * 2.2f / std::max(0.3f, length * 0.4f)) + 500.f;
+                    lpS += (1.f - std::exp(-6.2831853f * cutoff / sr)) * (nz - lpS);
+                    const float g = lpS * (1.f + 2.f * std::abs(lpS)); y = std::tanh(g * 1.4f) * env;
+                }
+                else if (ir == 8)   // old school: anillo corto de banda media
+                {
+                    const float env = std::pow(10.f, -3.f * t / std::max(0.12f, length * 0.28f)) * std::min(1.f, t / 0.001f);
+                    const float f1 = 2.f * std::sin(3.14159265f * 260.f / sr), f2 = 2.f * std::sin(3.14159265f * 900.f / sr);
+                    bp1 += f1 * (nz - bp1 * 0.35f - lpS); lpS += f1 * bp1; bp2 += f2 * (nz - bp2 * 0.5f - hpS); hpS += f2 * bp2;
+                    y = (lpS * 0.7f + hpS * 0.4f) * env;
+                }
+                else                // reverse swell: la cola crece y se corta
+                {
+                    const float u = t / (length * 0.75f); if (u > 1.f) { d[i] = 0.f; continue; }
+                    const float env = std::pow(u, 2.2f) * (u > 0.94f ? (1.f - u) / 0.06f : 1.f);
+                    lpS += 0.08f * (nz - lpS); hpS += 0.02f * (lpS - hpS); y = (lpS - hpS) * env;
+                }
+                d[i] = y;
+            }
+            if (ir != 9) { const float taps[5] = { 0.007f, 0.013f, 0.021f, 0.034f, 0.047f }; for (int k = 0; k < 5; ++k) { const int pos = (int) ((taps[k] + (c ? 0.0013f : 0.f)) * sr); if (pos < N) d[pos] += (k & 1 ? -0.6f : 0.6f) / (1.f + 0.4f * (float) k); } }
+        }
+    }
+
     void run() override
     {
         while (!threadShouldExit())
@@ -514,6 +582,12 @@ private:
             const float length = get(3), damp = get(4);
             const int N = (int) (length * sr) + 16;
             juce::AudioBuffer<float> buf(2, N);
+            if (ir >= 5)
+            {
+                buildKickIr(ir, length, damp, N, buf);
+                conv.loadImpulseResponse(std::move(buf), (double) sr, juce::dsp::Convolution::Stereo::yes, juce::dsp::Convolution::Trim::no, juce::dsp::Convolution::Normalise::yes);
+                continue;
+            }
             static const float rt[4] = { 1.f, 1.35f, 0.7f, 1.7f };   // factor de decaimiento por tipo
             static const float bright[4] = { 0.5f, 0.25f, 0.85f, 0.4f };
             juce::Random rnd(1234 + ir);
@@ -1003,6 +1077,66 @@ public:
 private:
     UtilityCore core;
 };
+
+// Hyper (unison de voces con delay modulado y desafinadas) + Dimension (ensanchado estilo chorus Dimension-D)
+class HyperUnit : public FxUnit
+{
+public:
+    explicit HyperUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { sr = (float) s; len = (int) (s * 0.06) + 8; for (auto& b : buf) b.assign((size_t) len, 0.f); reset(); }
+    void reset() override { for (auto& b : buf) std::fill(b.begin(), b.end(), 0.f); w = 0; for (auto& p : ph) p = 0.f; dph = 0.f; }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        const float rate = get(0), det = get(1); const int nv = juce::jlimit(2, 8, (int) std::lround(get(2)));
+        const float hmix = get(3), dim = get(4), stereo = get(5), mix = get(6);
+        float* io[2] = { L, R };
+        const float depth = (0.6f + det * 5.f) * 0.001f * sr, base = 9.f * 0.001f * sr;
+        float gl[8], gr[8];
+        for (int v = 0; v < nv; ++v)
+        {
+            const float x = ((float) v / (float) (nv - 1)) * 2.f - 1.f;
+            const float pan = x * stereo; const float a = (pan + 1.f) * 0.7853982f;
+            gl[v] = std::cos(a); gr[v] = std::sin(a);
+        }
+        const float norm = 1.f / std::sqrt((float) nv * 0.5f);
+        for (int i = 0; i < n; ++i)
+        {
+            const float mono = 0.5f * (io[0][i] + io[1][i]);
+            float hl = 0.f, hr = 0.f;
+            for (int v = 0; v < nv; ++v)
+            {
+                ph[v] += rate * (1.f + 0.07f * (float) v) / sr; if (ph[v] >= 1.f) ph[v] -= 1.f;
+                const float lfo = std::sin(6.2831853f * (ph[v] + (float) v / (float) nv));
+                const float dly = std::max(1.f, base * (0.6f + 0.1f * (float) v) + depth * lfo);
+                float rp = (float) w - dly; if (rp < 0.f) rp += (float) len;
+                const int i0 = (int) rp; const int i1 = (i0 + 1) % len; const float fr = rp - (float) i0;
+                const float y = buf[0][(size_t) i0] + (buf[0][(size_t) i1] - buf[0][(size_t) i0]) * fr;
+                hl += y * gl[v]; hr += y * gr[v];
+            }
+            hl *= norm; hr *= norm;
+            const float sl = lerpf(io[0][i], hl, hmix), sr_ = lerpf(io[1][i], hr, hmix);
+            // Dimension: dos taps cortos con LFO lento en oposicion de fase, mezclados en cruz
+            dph += 0.35f / sr; if (dph >= 1.f) dph -= 1.f;
+            const float dl = std::sin(6.2831853f * dph), dr = -dl;
+            float tap[2];
+            for (int c = 0; c < 2; ++c)
+            {
+                const float dd = std::max(1.f, (7.f + 2.5f * (c == 0 ? dl : dr)) * 0.001f * sr);
+                float rp = (float) w - dd; if (rp < 0.f) rp += (float) len;
+                const int i0 = (int) rp; const int i1 = (i0 + 1) % len; const float fr = rp - (float) i0;
+                tap[c] = buf[1][(size_t) i0] + (buf[1][(size_t) i1] - buf[1][(size_t) i0]) * fr;
+            }
+            const float outL = sl + dim * (tap[0] * 0.7f - tap[1] * 0.3f), outR = sr_ + dim * (tap[1] * 0.7f - tap[0] * 0.3f);
+            buf[0][(size_t) w] = mono; buf[1][(size_t) w] = mono;
+            io[0][i] = lerpf(io[0][i], outL, mix); io[1][i] = lerpf(io[1][i], outR, mix);
+            w = (w + 1) % len;
+        }
+    }
+private:
+    float sr = 44100.f, ph[8] {}, dph = 0.f;
+    int len = 1, w = 0;
+    std::vector<float> buf[2];
+};
 } // namespace
 
 std::shared_ptr<FxUnit> FxUnit::create(int type)
@@ -1028,9 +1162,11 @@ std::shared_ptr<FxUnit> FxUnit::create(int type)
         case FX_Ring: u = std::make_shared<RingUnit>(type); break;
         case FX_MS: u = std::make_shared<MsUnit>(type); break;
         case FX_Decim: u = std::make_shared<DecimUnit>(type); break;
+        case FX_Hyper: u = std::make_shared<HyperUnit>(type); break;
         default: u = std::make_shared<UtilUnit>(FX_Util); break;
     }
     u->setDefaults();
+    if (type == FX_Punch) { u->envOn.store(true); u->envTime.store(350.f); }   // el Reverb Punch solo suena al inicio (curva editable)
     return u;
 }
 
@@ -1051,6 +1187,7 @@ void FxChain::publish(std::shared_ptr<Vec> v)
 void FxChain::prepare(double s, int mb)
 {
     sr = s; maxBlock = mb;
+    for (auto& d : envDry) d.assign((size_t) mb, 0.f);
     for (auto& u : snapshot()) u->prepare(s, mb);
     const juce::SpinLock::ScopedLockType l(lock);
     cached = current;
@@ -1091,7 +1228,19 @@ void FxChain::process(float* L, float* R, int n, const FxContext& cx)
                 }
                 u->set((int) i, out);
             }
-            u->process(L + done, R + done, c, cx);
+            if (u->envOn.load(std::memory_order_relaxed) && (int) envDry[0].size() >= c)
+            {
+                std::copy(L + done, L + done + c, envDry[0].begin()); std::copy(R + done, R + done + c, envDry[1].begin());
+                u->process(L + done, R + done, c, cx);
+                const double spanS = std::max(0.01, (double) u->envTime.load() * 0.001);
+                for (int i = 0; i < c; ++i)
+                {
+                    const float m = u->envCurve.lookup((float) ((cx.noteTime + (double) (done + i) / sr) / spanS));
+                    L[done + i] = envDry[0][(size_t) i] + (L[done + i] - envDry[0][(size_t) i]) * m;
+                    R[done + i] = envDry[1][(size_t) i] + (R[done + i] - envDry[1][(size_t) i]) * m;
+                }
+            }
+            else u->process(L + done, R + done, c, cx);
         }
         done += c;
     }
@@ -1149,6 +1298,7 @@ juce::ValueTree FxChain::toValueTree() const
         n.setProperty("params", s, nullptr);
         { juce::String as; bool any = false; for (int i = 0; i < cnt; ++i) { const int a = u->assign[i].load(); as << a << " "; any |= a != 0; } if (any) n.setProperty("assign", as, nullptr); }
         if (u->extra.isNotEmpty()) n.setProperty("extra", u->extra, nullptr);
+        if (u->envOn.load()) { n.setProperty("envOn", true, nullptr); n.setProperty("envTime", u->envTime.load(), nullptr); n.setProperty("envCurve", u->envCurve.toString(), nullptr); }
         t.appendChild(n, nullptr);
     }
     return t;
@@ -1168,6 +1318,7 @@ void FxChain::fromValueTree(const juce::ValueTree& t)
         for (int i = 0; i < toks.size() && i < kFxParams; ++i) u->set(i, toks[i].getFloatValue());
         { const auto at = juce::StringArray::fromTokens(n.getProperty("assign").toString(), " ", ""); for (int i = 0; i < at.size() && i < kFxParams; ++i) u->assign[i].store(at[i].getIntValue()); }
         u->extra = n.getProperty("extra").toString(); u->restoreExtra();
+        if ((bool) n.getProperty("envOn")) { u->envOn.store(true); u->envTime.store((float) n.getProperty("envTime")); u->envCurve.fromString(n.getProperty("envCurve").toString()); }
         v->push_back(u);
     }
     publish(v);

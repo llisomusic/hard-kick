@@ -28,6 +28,7 @@ struct Shared
     CurveData lfoCurve[kNumLfo];
     std::shared_ptr<const SampleData> samples[4]; // osc1..3, transient
     juce::SpinLock lock;
+    std::atomic<float> liveSrc[32] {};   // valores en vivo de fuentes de modulacion (para la UI)
     std::vector<std::shared_ptr<const SampleData>> graveyard;
     juce::String samplePath[4];
     std::shared_ptr<const CustomWT> wts[3];
@@ -53,7 +54,7 @@ struct Shared
     }
 };
 
-struct OscP { Ptr on, mode, pos, oct, semi, fine, level, pan, phase, rand, uni, det, blend, spread, w1m, w1a, w2m, w2a, pe, track, fmsrc, fmratio, sstart, sloop, sroot, strack, pol, stretch; };
+struct OscP { Ptr on, mode, pos, oct, semi, fine, level, pan, phase, rand, uni, det, blend, spread, w1m, w1a, w2m, w2a, pe, track, fmsrc, fmratio, sstart, sloop, sroot, strack, pol, stretch, delay; };
 struct FilterP { Ptr on, type, cut, res, drive, mix, ktrack; Ptr src[6]; };
 struct EnvP { Ptr a, h, d, s, r, curve; };
 struct LfoP { Ptr shape, rate, sync, div, mode, phase, fade, smooth; };
@@ -65,7 +66,7 @@ struct EngineParams
     Ptr peOn, peAmt, peTime;
     Ptr aAtt, aHold, aDec, aSus, aRel, aCurve;
     OscP osc[kNumOsc];
-    Ptr nOn, nType, nLevel, nAtt, nDec, nHp, nLp, nWidth;
+    Ptr nOn, nType, nLevel, nAtt, nDec, nHp, nLp, nWidth, nDelay, sDelay;
     Ptr tOn, tType, tLevel, tFreq, tDec, tPan, tSstart, tDrop, tDrive, tHp, tAtt, tDelay;
     Ptr sOn, sWave, sOct, sLevel, sPhase, sDec, sPe;
     FilterP filt[2];

@@ -55,17 +55,17 @@ struct UCombo : Component
     UCombo(std::shared_ptr<hk::FxUnit> unit, int i, const hk::FxParamInfo& info, bool showCaption = true) : u(std::move(unit)), idx(i)
     {
         addAndMakeVisible(c);
-        c.addItemList(info.choices, 1);
-        c.setSelectedItemIndex((int) std::lround(u->get(idx)), dontSendNotification);
+        fillSorted(c, info.choices);
+        c.setSelectedId((int) std::lround(u->get(idx)) + 1, dontSendNotification);
         if (showCaption)
         {
             addAndMakeVisible(cap);
             cap.setText(info.name, dontSendNotification); cap.setJustificationType(Justification::centred);
             cap.setFont(Font(FontOptions(11.f))); cap.setColour(Label::textColourId, col::dim);
         }
-        c.onChange = [this] { u->set(idx, (float) c.getSelectedItemIndex()); if (onChange) onChange(); };
+        c.onChange = [this] { u->set(idx, (float) (c.getSelectedId() - 1)); if (onChange) onChange(); };
     }
-    void refresh() { c.setSelectedItemIndex((int) std::lround(u->get(idx)), dontSendNotification); }
+    void refresh() { c.setSelectedId((int) std::lround(u->get(idx)) + 1, dontSendNotification); }
     void resized() override
     {
         auto r = getLocalBounds();
@@ -252,6 +252,7 @@ struct FxParamsView : Component
     Component *eqOut = nullptr, *eqAnalyzer = nullptr;
     Label bandLabel;
     TextButton irBtn { "Load IR..." }; std::unique_ptr<FileChooser> irChooser; Label irLbl;
+    TextButton envBtn { "ENVELOPE: draw when this effect is active after the note starts" }; Slider envTime { Slider::LinearHorizontal, Slider::TextBoxRight }; CurveEditor* envEd = nullptr; Label envLbl;
 
     template <typename T, typename... A> T* make(A&&... a)
     { auto p = std::make_unique<T>(std::forward<A>(a)...); T* r = p.get(); addAndMakeVisible(*p); comps.push_back(std::move(p)); return r; }
@@ -259,6 +260,19 @@ struct FxParamsView : Component
     FxParamsView(HardKickProcessor& p, std::shared_ptr<hk::FxUnit> u) : proc(p), unit(std::move(u))
     {
         const auto& info = hk::fxParams(unit->type);
+        // Mix Envelope (para cualquier efecto)
+        envEd = make<CurveEditor>(&unit->envCurve); envEd->colour = col::accent2;
+        envEd->xLabel = [this](float v) { return String((int) std::lround(v * unit->envTime.load())) + " ms"; };
+        envEd->yLabel = [](float v) { return String((int) std::lround(v * 100.f)) + " % effect"; };
+        addAndMakeVisible(envBtn); addAndMakeVisible(envTime); addAndMakeVisible(envLbl);
+        envBtn.setClickingTogglesState(true); envBtn.setToggleState(unit->envOn.load(), dontSendNotification);
+        envTime.setRange(20.0, 5000.0, 1.0); envTime.setSkewFactorFromMidPoint(400.0); envTime.setValue(unit->envTime.load(), dontSendNotification);
+        envTime.setTextValueSuffix(" ms"); envTime.setTextBoxStyle(Slider::TextBoxRight, false, 70, 18);
+        envTime.onValueChange = [this] { unit->envTime.store((float) envTime.getValue()); envEd->repaint(); };
+        envLbl.setText("Curve length", dontSendNotification); envLbl.setColour(Label::textColourId, col::dim); envLbl.setFont(Font(FontOptions(11.f)));
+        auto showEnv = [this] { const bool on = unit->envOn.load(); envEd->setVisible(on); envTime.setVisible(on); envLbl.setVisible(on); };
+        envBtn.onClick = [this, showEnv] { unit->envOn.store(envBtn.getToggleState()); showEnv(); if (auto* par = getParentComponent()) par->resized(); resized(); };
+        showEnv();
         if (unit->type != hk::FX_EQ)
         {
             for (size_t i = 0; i < info.size(); ++i)
@@ -329,6 +343,13 @@ struct FxParamsView : Component
     void resized() override
     {
         auto r = getLocalBounds();
+        {
+            const bool on = unit->envOn.load();
+            auto strip = r.removeFromBottom(on ? 150 : 28).reduced(6, 2);
+            auto head = strip.removeFromTop(24);
+            envBtn.setBounds(head.removeFromLeft(jmin(420, head.getWidth() / 2)));
+            if (on) { envLbl.setBounds(head.removeFromLeft(90).translated(8, 0)); envTime.setBounds(head.removeFromLeft(260)); envEd->setBounds(strip.reduced(0, 2)); }
+        }
         if (!eq)
         {
             const int n = (int) generic.size();
@@ -454,7 +475,9 @@ struct FxPage : Component, Timer
     HardKickProcessor& proc;
     FxList list;
     Viewport vp;
-    TextButton addBtn { "+ ADD FX" };
+    TextButton addBtn { "+ ADD FX" }, saveChainBtn { "SAVE CHAIN..." }, chainsBtn { "CHAINS  v" };
+    std::unique_ptr<FileChooser> chainChooser;
+    static File chainDir() { return File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("FX Chains"); }
     SpectrumView spectrum;
     std::unique_ptr<FxParamsView> params;
     Label title;
@@ -464,14 +487,54 @@ struct FxPage : Component, Timer
     explicit FxPage(HardKickProcessor& p) : proc(p), list(p), spectrum(p)
     {
         addAndMakeVisible(vp); vp.setViewedComponent(&list, false); vp.setScrollBarsShown(true, false);
-        addAndMakeVisible(addBtn); addAndMakeVisible(spectrum); addAndMakeVisible(title);
+        addAndMakeVisible(addBtn); addAndMakeVisible(saveChainBtn); addAndMakeVisible(chainsBtn); addAndMakeVisible(spectrum); addAndMakeVisible(title);
+        saveChainBtn.onClick = [this]
+        {
+            auto* w = new AlertWindow("Save FX chain", "Name for this effect chain (it is saved in Documents/HardKick/FX Chains):", MessageBoxIconType::NoIcon);
+            w->addTextEditor("n", "My Chain");
+            w->addButton("Save", 1, KeyPress(KeyPress::returnKey)); w->addButton("Cancel", 0, KeyPress(KeyPress::escapeKey));
+            Component::SafePointer<FxPage> sp(this);
+            w->enterModalState(true, ModalCallbackFunction::create([sp, w](int r)
+            {
+                if (sp == nullptr || r != 1) return;
+                auto name = File::createLegalFileName(w->getTextEditorContents("n").trim()); if (name.isEmpty()) return;
+                auto dir = chainDir(); dir.createDirectory();
+                auto f = dir.getChildFile(name).withFileExtension("hkfx");
+                if (auto xml = sp->proc.fx.toValueTree().createXml()) xml->writeTo(f);
+            }), true);
+        };
+        chainsBtn.onClick = [this]
+        {
+            PopupMenu m; auto files = chainDir().findChildFiles(File::findFiles, false, "*.hkfx");
+            struct Cmp { static int cmp(const File& a, const File& b) { return a.getFileNameWithoutExtension().compareNatural(b.getFileNameWithoutExtension(), false); } };
+            std::sort(files.begin(), files.end(), [](const File& a, const File& b) { return Cmp::cmp(a, b) < 0; });
+            for (int i = 0; i < files.size(); ++i) m.addItem(1000 + i, files[i].getFileNameWithoutExtension());
+            if (files.isEmpty()) m.addItem(1, "(no saved chains yet)", false);
+            m.addSeparator(); m.addItem(2, "Load chain from file..."); m.addItem(3, "Clear chain");
+            Component::SafePointer<FxPage> sp(this);
+            m.showMenuAsync(PopupMenu::Options().withTargetComponent(&chainsBtn), [sp, files](int r)
+            {
+                if (sp == nullptr || r == 0) return;
+                auto load = [sp](const File& f)
+                { if (auto xml = XmlDocument::parse(f)) { sp->proc.fx.fromValueTree(ValueTree::fromXml(*xml)); sp->list.selected = nullptr; sp->list.refresh(); sp->rebuild(); } };
+                if (r >= 1000) load(files[r - 1000]);
+                else if (r == 3) { sp->proc.fx.clear(); sp->list.selected = nullptr; sp->list.refresh(); sp->rebuild(); }
+                else if (r == 2)
+                {
+                    sp->chainChooser = std::make_unique<FileChooser>("Load FX chain", chainDir(), "*.hkfx");
+                    sp->chainChooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [sp, load](const FileChooser& fc) { if (sp != nullptr && fc.getResult().existsAsFile()) load(fc.getResult()); });
+                }
+            });
+        };
         title.setFont(Font(FontOptions(15.f, Font::bold))); title.setColour(Label::textColourId, col::accent);
         list.onSelect = [this] { rebuild(); };
         list.onStructure = [this] { rebuild(); };
         addBtn.onClick = [this]
         {
             PopupMenu m;
-            for (int t = 0; t < hk::FX_Count; ++t) m.addItem(t + 1, hk::fxName(t));
+            { std::vector<int> ord; for (int t = 0; t < hk::FX_Count; ++t) ord.push_back(t);
+              std::sort(ord.begin(), ord.end(), [](int a, int b) { return hk::fxName(a).compareIgnoreCase(hk::fxName(b)) < 0; });
+              for (int t : ord) m.addItem(t + 1, hk::fxName(t)); }
             Component::SafePointer<FxPage> sp(this);
             m.showMenuAsync(PopupMenu::Options().withTargetComponent(&addBtn), [sp](int r)
             {
@@ -518,6 +581,7 @@ struct FxPage : Component, Timer
         auto r = getLocalBounds().reduced(4);
         auto left = r.removeFromLeft(280);
         addBtn.setBounds(left.removeFromTop(30).reduced(2, 0));
+        { auto row = left.removeFromTop(26).reduced(2, 1); saveChainBtn.setBounds(row.removeFromLeft(row.getWidth() / 2).reduced(0, 0).withTrimmedRight(2)); chainsBtn.setBounds(row.withTrimmedLeft(2)); }
         left.removeFromTop(4);
         vp.setBounds(left);
         list.setSize(vp.getMaximumVisibleWidth(), list.getHeight());

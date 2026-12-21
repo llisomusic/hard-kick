@@ -15,9 +15,9 @@ inline const juce::StringArray& warpNames()
 inline const juce::StringArray& waveNames()
 { static const juce::StringArray s { "Sine", "Triangle", "Saw", "Square", "Clip Sine", "Half Sine", "Pulse 25", "FM 1:1" }; return s; }
 
-enum FilterType { FT_LP12, FT_LP24, FT_HP12, FT_HP24, FT_BP, FT_Notch, FT_Peak, FT_CombP, FT_CombN, FT_Formant, FT_Ladder, FT_Count };
+enum FilterType { FT_LP12, FT_LP24, FT_HP12, FT_HP24, FT_BP, FT_Notch, FT_Peak, FT_CombP, FT_CombN, FT_Formant, FT_Ladder, FT_LP6, FT_HP6, FT_Phaser, FT_Ring, FT_Count };
 inline const juce::StringArray& filterNames()
-{ static const juce::StringArray s { "LP 12", "LP 24", "HP 12", "HP 24", "Band", "Notch", "Peak", "Comb +", "Comb -", "Formant", "Ladder Drive" }; return s; }
+{ static const juce::StringArray s { "LP 12", "LP 24", "HP 12", "HP 24", "Band", "Notch", "Peak", "Comb +", "Comb -", "Formant", "Ladder Drive", "LP 6", "HP 6", "Phaser", "Ring Mod" }; return s; }
 
 inline const juce::StringArray& noiseNames() { static const juce::StringArray s { "White", "Pink", "Brown" }; return s; }
 inline const juce::StringArray& transNames() { static const juce::StringArray s { "Click", "Impulse", "Noise Burst", "Tri Burst", "Sample", "Saw Burst", "Square Burst", "FM Ping" }; return s; }
@@ -117,9 +117,9 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     // amp envelope
     F("a_att", "Amp Attack", 0.f, 500.f, 0.5f, 20.f);
     F("a_hold", "Amp Hold", 0.f, 2000.f, 0.f, 100.f);
-    F("a_dec", "Amp Decay", 1.f, 5000.f, 420.f, 400.f);
+    F("a_dec", "Amp Decay", 1.f, 30000.f, 420.f, 600.f);
     F("a_sus", "Amp Sustain", 0.f, 1.f, 0.f);
-    F("a_rel", "Amp Release", 1.f, 5000.f, 60.f, 200.f);
+    F("a_rel", "Amp Release", 1.f, 30000.f, 60.f, 400.f);
     F("a_curve", "Amp Curve", -1.f, 1.f, -0.45f);
 
     // oscillators
@@ -155,6 +155,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         B(p + "sloop", n + "Sample Loop", false);
         I(p + "sroot", n + "Sample Root", 0, 127, 60);
         B(p + "strack", n + "Sample Pitch Track", false);
+        F(p + "delay", n + "Start Delay", 0.f, 100.f, 0.f);
     }
 
     // noise
@@ -162,10 +163,11 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     C("n_type", "Noise Type", noiseNames(), 1);
     F("n_level", "Noise Level", 0.f, 1.f, 0.2f);
     F("n_att", "Noise Attack", 0.f, 500.f, 0.f, 20.f);
-    F("n_dec", "Noise Decay", 5.f, 5000.f, 150.f, 300.f);
+    F("n_dec", "Noise Decay", 5.f, 30000.f, 150.f, 500.f);
     F("n_hp", "Noise HP", 20.f, 20000.f, 20.f, 1000.f);
     F("n_lp", "Noise LP", 20.f, 20000.f, 20000.f, 2000.f);
     F("n_width", "Noise Stereo", 0.f, 1.f, 0.5f);
+    F("n_delay", "Noise Start Delay", 0.f, 100.f, 0.f);
 
     // transient
     B("t_on", "Transient On", true);
@@ -179,7 +181,8 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     F("t_drive", "Transient Drive", 0.f, 1.f, 0.f);
     F("t_hp", "Transient HP", 20.f, 8000.f, 20.f, 500.f);
     F("t_att", "Transient Attack", 0.f, 5.f, 0.f);
-    F("t_delay", "Transient Delay", 0.f, 20.f, 0.f);
+    F("t_delay", "Transient Delay", 0.f, 100.f, 0.f);
+    F("s_delay", "Sub Start Delay", 0.f, 100.f, 0.f);
 
     // sub
     B("s_on", "Sub On", false);
@@ -187,7 +190,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     I("s_oct", "Sub Octave", -3, 0, -1);
     F("s_level", "Sub Level", 0.f, 1.f, 0.5f);
     F("s_phase", "Sub Phase", 0.f, 360.f, 0.f);
-    F("s_dec", "Sub Decay", 10.f, 5000.f, 5000.f, 500.f);
+    F("s_dec", "Sub Decay", 10.f, 30000.f, 30000.f, 1000.f);
     F("s_pe", "Sub PitchEnv Follow", 0.f, 1.f, 0.f);
 
     // filters
@@ -213,9 +216,9 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         String p = "e" + String(e) + "_", n = "Env" + String(e) + " ";
         F(p + "a", n + "Attack", 0.f, 2000.f, 0.f, 50.f);
         F(p + "h", n + "Hold", 0.f, 2000.f, 0.f, 100.f);
-        F(p + "d", n + "Decay", 1.f, 5000.f, 250.f, 400.f);
+        F(p + "d", n + "Decay", 1.f, 30000.f, 250.f, 600.f);
         F(p + "s", n + "Sustain", 0.f, 1.f, 0.f);
-        F(p + "r", n + "Release", 1.f, 5000.f, 100.f, 300.f);
+        F(p + "r", n + "Release", 1.f, 30000.f, 100.f, 500.f);
         F(p + "curve", n + "Curve", -1.f, 1.f, -0.4f);
     }
 
@@ -251,7 +254,13 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     F("m_mid", "Master Mid dB", -24.f, 24.f, 0.f);
     F("m_side", "Master Side dB", -24.f, 24.f, 0.f);
     F("m_mono", "Master Mono Below", 0.f, 500.f, 0.f, 120.f);
-    B("m_limit", "Master Limiter", true);
+    B("m_infl_on", "Inflator On", false);
+    F("m_infl_in", "Inflator Input", 0.f, 12.f, 0.f);
+    F("m_infl_eff", "Inflator Effect", 0.f, 100.f, 100.f);
+    F("m_infl_curve", "Inflator Curve", -50.f, 50.f, 0.f);
+    B("m_infl_clip", "Inflator Clip 0dB", true);
+    F("m_infl_out", "Inflator Output", -12.f, 0.f, 0.f);
+    B("m_limit", "Master Limiter", false);
     F("m_ceil", "Master Ceiling", -12.f, 0.f, -0.3f);
     return L;
 }

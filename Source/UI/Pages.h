@@ -5,27 +5,57 @@ namespace hkui
 {
 inline float rawParam(APVTS& a, const String& id) { return *a.getRawParameterValue(id); }
 
+// Envuelve un visual con un boton "+" que abre una version grande (editable) en un popup
+struct Expandable : Component
+{
+    std::function<std::unique_ptr<Component>()> make; std::unique_ptr<Component> inner; TextButton btn { "+" }; int W, H;
+    explicit Expandable(std::function<std::unique_ptr<Component>()> f, int bw = 960, int bh = 440) : make(std::move(f)), W(bw), H(bh)
+    {
+        inner = make(); addAndMakeVisible(*inner); addAndMakeVisible(btn);
+        btn.setTooltip("Enlarge"); 
+        btn.onClick = [this]
+        {
+            auto c = make(); c->setSize(W, H);
+            CallOutBox::launchAsynchronously(std::move(c), getScreenBounds(), nullptr);
+        };
+    }
+    void resized() override { inner->setBounds(getLocalBounds()); btn.setBounds(getWidth() - 20, 2, 18, 16); }
+};
+
 // ====================================================================== OSC
 struct OscPanel : Panel, Timer
 {
     HardKickProcessor& proc; int o;
     Toggle *on, *track, *sloop, *strack;
     Combo *mode, *w1m, *w2m, *fmsrc;
-    WavePreview* wave;
+    Expandable* wave; ComboBox* waveSel; int lastWaveSel = -999;
     Toggle* pol; Knob* stretch;
-    Knob *pos, *level, *pan, *phase, *rnd, *oct, *semi, *fine, *pe, *uni, *det, *blend, *spread, *w1a, *w2a, *fmratio, *sstart, *sroot;
-    TextButton *load, *clear, *wtLoad, *wtClear;
+    Knob *pos, *level, *pan, *phase, *rnd, *oct, *semi, *fine, *pe, *uni, *det, *blend, *spread, *w1a, *w2a, *fmratio, *sstart, *sroot, *delay;
+    TextButton *load, *clear, *wtLoad, *wtClear, *advBtn;
     Label* sname;
     std::unique_ptr<FileChooser> chooser;
-    int lastMode = -1; int lastFm = -1;
+    int lastMode = -1, lastFm = -1, lastW1 = -1, lastW2 = -1; bool adv = false;
 
     OscPanel(HardKickProcessor& p, int idx) : Panel("OSC " + String(idx + 1)), proc(p), o(idx)
     {
         auto& a = p.apvts; const String s = "o" + String(idx + 1) + "_";
         on = &add<Toggle>(a, s + "on", "ON");
         mode = &add<Combo>(a, s + "mode");
-        wave = &add<WavePreview>(a, idx, &p.shared);
+        wave = &add<Expandable>([&a, idx, sh = &p.shared] { return std::make_unique<WavePreview>(a, idx, sh); });
         wtLoad = &add<TextButton>("Import WT..."); wtClear = &add<TextButton>("X");
+        waveSel = &add<ComboBox>();
+        {
+            static const char* fn[] = { "Sine", "Triangle", "Saw", "Square", "Soft Sine (Tanh)", "Half Sine", "Pulse 25%", "FM Sine" };
+            StringArray names; for (auto* n : fn) names.add(n);
+            waveSel->addItem("Morph (use Position)", 100);
+            for (int i : sortedOrder(names)) waveSel->addItem(names[i], i + 1);
+            waveSel->setSelectedId(100, dontSendNotification);
+            waveSel->onChange = [this]
+            {
+                const int id = waveSel->getSelectedId();
+                if (id >= 1 && id <= 8) { proc.setParamReal("o" + String(o + 1) + "_pos", (float) (id - 1) / 7.f); lastWaveSel = -999; }
+            };
+        }
         pos = &add<Knob>(a, s + "pos", "Position");   level = &add<Knob>(a, s + "level", "Level");
         pan = &add<Knob>(a, s + "pan", "Pan");        phase = &add<Knob>(a, s + "phase", "Phase", L"\u00b0");
         rnd = &add<Knob>(a, s + "rand", "Rand Ph", "%");
@@ -33,14 +63,17 @@ struct OscPanel : Panel, Timer
         fine = &add<Knob>(a, s + "fine", "Fine");     pe = &add<Knob>(a, s + "pe", "Pitch Env");
         track = &add<Toggle>(a, s + "track", "KEY");
         pol = &add<Toggle>(a, s + "pol", "INV"); stretch = &add<Knob>(a, s + "stretch", "PE Stretch");
-        w1m = &add<Combo>(a, s + "w1m"); w1a = &add<Knob>(a, s + "w1a", "Warp 1");
-        w2m = &add<Combo>(a, s + "w2m"); w2a = &add<Knob>(a, s + "w2a", "Warp 2");
+        delay = &add<Knob>(a, s + "delay", "Start", " ms");
+        w1m = &add<Combo>(a, s + "w1m"); w1a = &add<Knob>(a, s + "w1a", "Amount");
+        w2m = &add<Combo>(a, s + "w2m"); w2a = &add<Knob>(a, s + "w2a", "Amount");
         fmsrc = &add<Combo>(a, s + "fmsrc"); fmratio = &add<Knob>(a, s + "fmratio", "FM Ratio");
         uni = &add<Knob>(a, s + "uni", "Unison");     det = &add<Knob>(a, s + "det", "Detune");
         blend = &add<Knob>(a, s + "blend", "Blend");  spread = &add<Knob>(a, s + "spread", "Stereo");
         sstart = &add<Knob>(a, s + "sstart", "Start"); sroot = &add<Knob>(a, s + "sroot", "Root Note");
         sloop = &add<Toggle>(a, s + "sloop", "LOOP"); strack = &add<Toggle>(a, s + "strack", "PITCH TRACK");
         load = &add<TextButton>("Load sample..."); clear = &add<TextButton>("X");
+        advBtn = &add<TextButton>("PITCH ENV / ADVANCED  v"); advBtn->setClickingTogglesState(true);
+        advBtn->onClick = [this] { adv = advBtn->getToggleState(); advBtn->setButtonText(adv ? "PITCH ENV / ADVANCED  ^" : "PITCH ENV / ADVANCED  v"); lastMode = -2; timerCallback(); };
         sname = &add<Label>();
         sname->setColour(Label::textColourId, col::accent2); sname->setFont(Font(FontOptions(12.f)));
 
@@ -66,19 +99,34 @@ struct OscPanel : Panel, Timer
 
     void timerCallback() override
     {
-        const int m = (int) rawParam(proc.apvts, "o" + String(o + 1) + "_mode");
+        const String s = "o" + String(o + 1) + "_";
+        const int m = (int) rawParam(proc.apvts, s + "mode");
         String nm = "No sample loaded";
         { const SpinLock::ScopedLockType l(proc.shared.lock); if (proc.shared.samples[o] != nullptr) nm = proc.shared.samples[o]->name; }
         if (sname->getText() != nm) sname->setText(nm, dontSendNotification);
         String wn = "Import WT...";
         { const SpinLock::ScopedLockType l(proc.shared.lock); if (proc.shared.wts[o] != nullptr) wn = "WT: " + proc.shared.wts[o]->name; }
         if (wtLoad->getButtonText() != wn) wtLoad->setButtonText(wn);
-        const int fmNow = (((int) rawParam(proc.apvts, "o" + String(o + 1) + "_w1m") == hk::W_FM) || ((int) rawParam(proc.apvts, "o" + String(o + 1) + "_w2m") == hk::W_FM)) ? 1 : 0;
-        if (m != lastMode || fmNow != lastFm)
+        const int m1 = (int) rawParam(proc.apvts, s + "w1m"), m2 = (int) rawParam(proc.apvts, s + "w2m");
+        const int fmNow = (m1 == hk::W_FM || m2 == hk::W_FM) ? 1 : 0;
+        const int w1 = m1 != hk::W_Off ? 1 : 0, w2 = m2 != hk::W_Off ? 1 : 0;
+        {   // sincroniza el selector de forma de onda con Position
+            const float pv = rawParam(proc.apvts, s + "pos") * 7.f; const int f = (int) std::lround(pv);
+            const int want = std::abs(pv - (float) f) < 0.04f ? f + 1 : 100;
+            bool custom = false; { const SpinLock::ScopedLockType l(proc.shared.lock); custom = proc.shared.wts[o] != nullptr; }
+            waveSel->setEnabled(!custom);
+            if (want != lastWaveSel) { lastWaveSel = want; waveSel->setSelectedId(want, dontSendNotification); }
+        }
+        if (m != lastMode || fmNow != lastFm || w1 != lastW1 || w2 != lastW2)
         {
-            lastMode = m; lastFm = fmNow;
+            lastMode = m; lastFm = fmNow; lastW1 = w1; lastW2 = w2;
             const bool smp = m == 1;
-            for (auto* c : std::vector<Component*> { pos, phase, rnd, w1m, w1a, w2m, w2a, uni, det, blend, spread, wave, wtLoad, wtClear }) c->setVisible(!smp);
+            for (auto* c : std::vector<Component*> { pos, uni, det, w1m, w2m, wave, wtLoad, wtClear, waveSel }) c->setVisible(!smp);
+            for (auto* c : std::vector<Component*> { pan, level, oct, semi, fine }) c->setVisible(true);
+            for (auto* c : std::vector<Component*> { phase, rnd, pe, stretch, blend, spread, delay, track }) c->setVisible(!smp && adv);
+            pe->setVisible(adv || smp); track->setVisible(smp || adv); delay->setVisible(adv || smp);
+            advBtn->setVisible(!smp);
+            w1a->setVisible(!smp && w1 == 1); w2a->setVisible(!smp && w2 == 1);
             for (auto* c : std::vector<Component*> { fmsrc, fmratio }) c->setVisible(!smp && fmNow == 1);
             for (auto* c : std::vector<Component*> { sstart, sroot, sloop, strack, load, clear, sname }) c->setVisible(smp);
             resized();
@@ -91,35 +139,47 @@ struct OscPanel : Panel, Timer
         auto top = r.removeFromTop(24);
         on->setBounds(top.removeFromLeft(46).reduced(1)); pol->setBounds(top.removeFromLeft(42).reduced(1)); mode->setBounds(top.reduced(1));
         const bool smp = lastMode == 1;
-        auto mid = r.removeFromTop((!smp && lastFm != 1) ? 72 : 54).reduced(2);
-        { auto wr = mid; wtClear->setBounds(wr.removeFromRight(24)); wtLoad->setBounds(wr.removeFromRight(112).reduced(2, 0)); wave->setBounds(wr); }
-        { auto m2 = mid; clear->setBounds(m2.removeFromRight(26)); load->setBounds(m2.removeFromRight(100).reduced(2, 0)); sname->setBounds(m2); }
-        const float h = (float) r.getHeight();
-        auto next = [&](float wgt, float total) { return r.removeFromTop((int) (h * wgt / total)); };
+        const int kh = jlimit(56, 70, r.getHeight() / 5);
         if (!smp)
         {
-            const float tot = 4.4f;
-            grid(next(1.f, tot), 5, { pos, level, pan, phase, rnd }, 2);
-            grid(next(1.f, tot), 6, { oct, semi, fine, pe, stretch, track }, 2);
-            auto c = next(1.4f, tot);
-            const bool fmOn = lastFm == 1; const int ncol = fmOn ? 3 : 2;
-            const int cw = c.getWidth() / ncol;
-            Component* combos[3] = { w1m, w2m, fmsrc }; Component* knobs[3] = { w1a, w2a, fmratio };
-            for (int i = 0; i < ncol; ++i)
+            // de abajo hacia arriba: ADV, warp, FM, filas de knobs; el resto es para la forma de onda
+            if (adv)
             {
-                auto cell = Rectangle<int>(c.getX() + i * cw, c.getY(), cw, c.getHeight()).reduced(2);
-                combos[i]->setBounds(cell.removeFromTop(22)); knobs[i]->setBounds(cell);
+                auto a2 = r.removeFromBottom(kh * 2);
+                grid(a2, 4, { pe, stretch, phase, rnd, blend, spread, delay, track }, 2);
             }
-            grid(r, 4, { uni, det, blend, spread }, 2);
+            advBtn->setBounds(r.removeFromBottom(22).reduced(2, 1));
+            const bool fmOn = lastFm == 1;
+            if (fmOn)
+            {
+                auto f = r.removeFromBottom(kh);
+                fmsrc->setBounds(f.removeFromLeft(f.getWidth() / 2).reduced(3, (f.getHeight() - 22) / 2));
+                fmratio->setBounds(f.reduced(2));
+            }
+            {
+                const bool anyW = lastW1 == 1 || lastW2 == 1;
+                auto w = r.removeFromBottom(22 + (anyW ? kh - 6 : 0));
+                auto l = w.removeFromLeft(w.getWidth() / 2), rr = w;
+                auto cell = [&](Rectangle<int> c, Combo* cb, Knob* k, bool on_)
+                { cb->setBounds(c.removeFromTop(22).reduced(2, 0)); if (on_) k->setBounds(c.reduced(2)); };
+                cell(l, w1m, w1a, lastW1 == 1); cell(rr, w2m, w2a, lastW2 == 1);
+            }
+            auto b = r.removeFromBottom(kh);  grid(b, 4, { oct, semi, fine, level }, 2);
+            auto a = r.removeFromBottom(kh);  grid(a, 4, { pos, uni, det, pan }, 2);
+            auto mid = r.reduced(2);
+            wtClear->setBounds(mid.removeFromBottom(0)); // reservado
+            auto bar = mid.removeFromBottom(20);
+            wtClear->setBounds(bar.removeFromRight(24)); waveSel->setBounds(bar.removeFromLeft(bar.getWidth() * 52 / 100).reduced(2, 0)); wtLoad->setBounds(bar.reduced(2, 0));
+            wave->setBounds(mid);
         }
         else
         {
-            const float tot = 3.f;
-            auto a = next(1.f, tot);
-            grid(a, 4, { sstart, level, pan, sroot }, 2);
-            grid(next(1.f, tot), 5, { oct, semi, fine, pe, track }, 2);
-            auto t = r.reduced(2);
-            sloop->setBounds(t.removeFromLeft(t.getWidth() / 2).reduced(2, 6)); strack->setBounds(t.reduced(2, 6));
+            auto mid = r.removeFromTop(54).reduced(2);
+            { auto m2 = mid; clear->setBounds(m2.removeFromRight(26)); load->setBounds(m2.removeFromRight(100).reduced(2, 0)); sname->setBounds(m2); }
+            grid(r.removeFromTop(kh + 6), 4, { sstart, level, pan, sroot }, 2);
+            grid(r.removeFromTop(kh + 6), 5, { oct, semi, fine, pe, delay }, 2);
+            auto t = r.removeFromTop(34).reduced(2);
+            sloop->setBounds(t.removeFromLeft(t.getWidth() / 3).reduced(2, 4)); strack->setBounds(t.removeFromLeft(t.getWidth() / 2).reduced(2, 4)); track->setBounds(t.reduced(2, 4));
         }
     }
 };
@@ -127,10 +187,10 @@ struct OscPanel : Panel, Timer
 // ====================================================================== Noise / Transient / Sub
 struct NoisePanel : Panel
 {
-    Toggle* on; Combo* type; std::vector<Component*> knobs; NoisePreview* prev;
+    Toggle* on; Combo* type; std::vector<Component*> knobs; Expandable* prev;
     explicit NoisePanel(HardKickProcessor& p) : Panel("NOISE")
     {
-        auto& a = p.apvts; prev = &add<NoisePreview>(a);
+        auto& a = p.apvts; prev = &add<Expandable>([&a] { return std::make_unique<NoisePreview>(a); });
         on = &add<Toggle>(a, "n_on", "ON"); type = &add<Combo>(a, "n_type");
         knobs = { &add<Knob>(a, "n_level", "Level"), &add<Knob>(a, "n_att", "Attack", " ms"), &add<Knob>(a, "n_dec", "Decay", " ms"),
                   &add<Knob>(a, "n_hp", "HP", " Hz"), &add<Knob>(a, "n_lp", "LP", " Hz"), &add<Knob>(a, "n_width", "Stereo") };
@@ -139,21 +199,22 @@ struct NoisePanel : Panel
     {
         auto r = body(); auto top = r.removeFromTop(24);
         on->setBounds(top.removeFromLeft(46).reduced(1)); type->setBounds(top.reduced(1));
-        prev->setBounds(r.removeFromTop(44).reduced(1, 2));
-        grid(r, 3, knobs, 2);
+        auto kn = r.removeFromBottom(jlimit(100, 140, r.getHeight() / 2));
+        prev->setBounds(r.reduced(1, 2));
+        grid(kn, 3, knobs, 2);
     }
 };
 
 struct TransientPanel : Panel
 {
     HardKickProcessor& proc;
-    Toggle* on; Combo* type; TextButton *load, *clear; Label* sname; std::vector<Component*> knobs; TransientPreview* prev = nullptr;
+    Toggle* on; Combo* type; TextButton *load, *clear; Label* sname; std::vector<Component*> knobs; Expandable* prev = nullptr;
     std::unique_ptr<FileChooser> chooser;
     explicit TransientPanel(HardKickProcessor& p) : Panel("TRANSIENT"), proc(p)
     {
         auto& a = p.apvts;
         on = &add<Toggle>(a, "t_on", "ON"); type = &add<Combo>(a, "t_type");
-        prev = &add<TransientPreview>(a, &p.shared);
+        prev = &add<Expandable>([&a, sh = &p.shared] { return std::make_unique<TransientPreview>(a, sh); });
         knobs = { &add<Knob>(a, "t_level", "Level"), &add<Knob>(a, "t_freq", "Freq", " Hz"), &add<Knob>(a, "t_dec", "Decay", " ms"),
                   &add<Knob>(a, "t_pan", "Pan"), &add<Knob>(a, "t_sstart", "Smp Start"),
                   &add<Knob>(a, "t_drop", "Pitch Drop", " st"), &add<Knob>(a, "t_drive", "Drive"), &add<Knob>(a, "t_hp", "HP", " Hz"),
@@ -182,17 +243,18 @@ struct TransientPanel : Panel
         on->setBounds(top.removeFromLeft(46).reduced(1)); type->setBounds(top.reduced(1));
         auto bot = r.removeFromBottom(24);
         clear->setBounds(bot.removeFromRight(26)); load->setBounds(bot.removeFromRight(80).reduced(2, 0)); sname->setBounds(bot);
-        prev->setBounds(r.removeFromTop(44).reduced(1, 2));
-        grid(r, 5, knobs, 2);
+        auto kn = r.removeFromBottom(jlimit(100, 140, r.getHeight() / 2));
+        prev->setBounds(r.reduced(1, 2));
+        grid(kn, 5, knobs, 2);
     }
 };
 
 struct SubPanel : Panel
 {
-    Toggle* on; Combo* wave; std::vector<Component*> knobs; SubPreview* prev;
+    Toggle* on; Combo* wave; std::vector<Component*> knobs; Expandable* prev;
     explicit SubPanel(HardKickProcessor& p) : Panel("SUB")
     {
-        auto& a = p.apvts; prev = &add<SubPreview>(a);
+        auto& a = p.apvts; prev = &add<Expandable>([&a] { return std::make_unique<SubPreview>(a); });
         on = &add<Toggle>(a, "s_on", "ON"); wave = &add<Combo>(a, "s_wave");
         knobs = { &add<Knob>(a, "s_level", "Level"), &add<Knob>(a, "s_oct", "Octave"), &add<Knob>(a, "s_phase", "Phase", L"\u00b0"),
                   &add<Knob>(a, "s_dec", "Decay", " ms"), &add<Knob>(a, "s_pe", "Pitch Env") };
@@ -201,19 +263,20 @@ struct SubPanel : Panel
     {
         auto r = body(); auto top = r.removeFromTop(24);
         on->setBounds(top.removeFromLeft(46).reduced(1)); wave->setBounds(top.reduced(1));
-        prev->setBounds(r.removeFromTop(44).reduced(1, 2));
-        grid(r, 3, knobs, 2);
+        auto kn = r.removeFromBottom(jlimit(100, 140, r.getHeight() / 2));
+        prev->setBounds(r.reduced(1, 2));
+        grid(kn, 3, knobs, 2);
     }
 };
 
 // ====================================================================== ENV
 struct EnvPanel : Panel
 {
-    EnvPreview* prev; std::vector<Component*> knobs; bool compact = false;
+    Expandable* prev; std::vector<Component*> knobs; bool compact = false;
     EnvPanel(HardKickProcessor& p, const String& title, const StringArray& ids, bool big, bool compactMode = false) : Panel(title), compact(compactMode)
     {
         auto& a = p.apvts;
-        prev = &add<EnvPreview>(a, ids);
+        prev = &add<Expandable>([&a, ids] { return std::make_unique<EnvPreview>(a, ids); });
         const char* names[] = { "Attack", "Hold", "Decay", "Sustain", "Release", "Curve" };
         const char* suf[] = { " ms", " ms", " ms", "", " ms", "" };
         for (int i = 0; i < 6; ++i) knobs.push_back(&add<Knob>(a, ids[i], names[i], suf[i]));
@@ -222,34 +285,7 @@ struct EnvPanel : Panel
     void resized() override
     {
         auto r = body();
-        prev->setBounds(r.removeFromTop((int) (r.getHeight() * (compact ? 0.30f : 0.42f))).reduced(2));
-        grid(r, 3, knobs, 2);
-    }
-};
-
-struct SoundPage : Component
-{
-    std::vector<std::unique_ptr<Component>> kids;
-    OscPanel* osc[3]; NoisePanel* noise; TransientPanel* trans; SubPanel* sub; std::unique_ptr<Component> ampOwner; Component* amp = nullptr;
-    explicit SoundPage(HardKickProcessor& p)
-    {
-        for (int i = 0; i < 3; ++i) { auto c = std::make_unique<OscPanel>(p, i); osc[i] = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
-        { auto c = std::make_unique<NoisePanel>(p); noise = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
-        { auto c = std::make_unique<TransientPanel>(p); trans = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
-        { auto c = std::make_unique<SubPanel>(p); sub = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
-        { auto c = std::make_unique<EnvPanel>(p, "AMP ENV", StringArray { "a_att", "a_hold", "a_dec", "a_sus", "a_rel", "a_curve" }, false, true); amp = c.get(); addAndMakeVisible(*c); ampOwner = std::move(c); }
-    }
-    void resized() override
-    {
-        auto r = getLocalBounds().reduced(4);
-        auto top = r.removeFromTop((int) (r.getHeight() * 0.60f));
-        const int w = top.getWidth() / 3;
-        for (int i = 0; i < 3; ++i) osc[i]->setBounds(Rectangle<int>(top.getX() + i * w, top.getY(), w, top.getHeight()).reduced(3));
-        const int w2 = r.getWidth() / 4;
-        noise->setBounds(Rectangle<int>(r.getX(), r.getY(), w2, r.getHeight()).reduced(3));
-        trans->setBounds(Rectangle<int>(r.getX() + w2, r.getY(), w2, r.getHeight()).reduced(3));
-        sub->setBounds(Rectangle<int>(r.getX() + 2 * w2, r.getY(), w2, r.getHeight()).reduced(3));
-        amp->setBounds(Rectangle<int>(r.getX() + 3 * w2, r.getY(), w2, r.getHeight()).reduced(3));
+        { auto kn = r.removeFromBottom(jlimit(100, 150, (int) (r.getHeight() * (compact ? 0.62f : 0.5f)))); prev->setBounds(r.reduced(2)); grid(kn, 3, knobs, 2); }
     }
 };
 
@@ -331,14 +367,15 @@ struct EnvPage : Component
 // ====================================================================== FILTER
 struct FilterPanel : Panel
 {
-    Toggle* on; Combo* type; FilterResponse* resp; std::vector<Component*> knobs, srcs;
-    FilterPanel(HardKickProcessor& p, int f) : Panel("FILTER " + String(f))
+    Toggle* on; Combo* type; FilterResponse* resp; std::vector<Component*> knobs, srcs; bool compact;
+    FilterPanel(HardKickProcessor& p, int f, bool compactMode = false) : Panel("FILTER " + String(f)), compact(compactMode)
     {
         auto& a = p.apvts; const String s = "f" + String(f) + "_";
         on = &add<Toggle>(a, s + "on", "ON"); type = &add<Combo>(a, s + "type");
         resp = &add<FilterResponse>(a, s);
         knobs = { &add<Knob>(a, s + "cut", "Cutoff", " Hz"), &add<Knob>(a, s + "res", "Resonance"), &add<Knob>(a, s + "drive", "Drive"),
-                  &add<Knob>(a, s + "mix", "Mix"), &add<Knob>(a, s + "ktrack", "Key Track") };
+                  &add<Knob>(a, s + "mix", "Mix") };
+        if (!compact) knobs.push_back(&add<Knob>(a, s + "ktrack", "Key Track"));
         const char* ids[] = { "o1", "o2", "o3", "n", "t", "s" }; const char* nm[] = { "OSC 1", "OSC 2", "OSC 3", "NOISE", "TRANS", "SUB" };
         for (int i = 0; i < 6; ++i) srcs.push_back(&add<Toggle>(a, s + "src_" + ids[i], nm[i]));
     }
@@ -346,11 +383,29 @@ struct FilterPanel : Panel
     {
         auto r = body(); auto top = r.removeFromTop(26);
         on->setBounds(top.removeFromLeft(46).reduced(1)); type->setBounds(top.reduced(1));
-        auto src = r.removeFromBottom(30);
-        grid(src, 6, srcs, 3);
-        auto kn = r.removeFromBottom(90);
-        grid(kn, 5, knobs, 2);
+        auto src = r.removeFromBottom(compact ? 52 : 30);
+        grid(src, compact ? 3 : 6, srcs, 3);
+        auto kn = r.removeFromBottom(compact ? jlimit(64, 90, r.getHeight() / 2) : 90);
+        grid(kn, (int) knobs.size(), knobs, 2);
         resp->setBounds(r.reduced(2));
+    }
+};
+
+// Seccion de filtros para la pestana MAIN (dos filtros + ruteo)
+struct FilterSection : Panel
+{
+    FilterPanel f1, f2; Combo* route;
+    explicit FilterSection(HardKickProcessor& p) : Panel("FILTERS  (route any sound to either filter)"), f1(p, 1, true), f2(p, 2, true)
+    {
+        addAndMakeVisible(f1); addAndMakeVisible(f2); route = &add<Combo>(p.apvts, "f_route");
+    }
+    void resized() override
+    {
+        auto r = body();
+        route->setBounds(getWidth() - 130, 1, 120, 18);
+        const int w = r.getWidth() / 2;
+        f1.setBounds(Rectangle<int>(r.getX(), r.getY(), w, r.getHeight()).reduced(2));
+        f2.setBounds(Rectangle<int>(r.getX() + w, r.getY(), w, r.getHeight()).reduced(2));
     }
 };
 
@@ -495,17 +550,202 @@ struct MacroPanel : Panel
     void resized() override { grid(body(), hk::kNumMacro, k, 2); }
 };
 
-struct ModPage : Component
+struct ModPage : Component   // pestana MATRIX (avanzado)
 {
-    LfoSection lfo; MacroPanel macros; MatrixPanel matrix;
-    explicit ModPage(HardKickProcessor& p) : lfo(p), macros(p), matrix(p)
-    { addAndMakeVisible(lfo); addAndMakeVisible(macros); addAndMakeVisible(matrix); }
+    MatrixPanel matrix;
+    explicit ModPage(HardKickProcessor& p) : matrix(p) { addAndMakeVisible(matrix); }
+    void resized() override { matrix.setBounds(getLocalBounds().reduced(7)); }
+};
+
+struct LfoCard : Panel
+{
+    LfoCtl ctl;
+    LfoCard(HardKickProcessor& p, int i) : Panel("LFO " + String(i + 1)), ctl(p, i) { addAndMakeVisible(ctl); }
+    void resized() override { ctl.setBounds(body()); }
+};
+
+// Pestana LFO: los 8 LFO a la vista y los macros pequenos a la derecha
+struct LfoPage : Component
+{
+    std::vector<std::unique_ptr<LfoCard>> cards; Panel macros { "MACROS" }; std::vector<Component*> mk;
+    explicit LfoPage(HardKickProcessor& p)
+    {
+        for (int i = 0; i < hk::kNumLfo; ++i) { cards.push_back(std::make_unique<LfoCard>(p, i)); addAndMakeVisible(*cards.back()); }
+        addAndMakeVisible(macros);
+        for (int i = 1; i <= hk::kNumMacro; ++i) mk.push_back(&macros.add<Knob>(p.apvts, "mac" + String(i), "Macro " + String(i)));
+    }
     void resized() override
     {
         auto r = getLocalBounds().reduced(4);
-        lfo.setBounds(r.removeFromLeft((int) (r.getWidth() * 0.38f)).reduced(3));
-        macros.setBounds(r.removeFromTop(104).reduced(3));
-        matrix.setBounds(r.reduced(3));
+        auto mr = r.removeFromRight(150);
+        macros.setBounds(mr.reduced(3)); grid(macros.body(), 1, mk, 4);
+        const int w = r.getWidth() / 4, h = r.getHeight() / 2;
+        for (int i = 0; i < hk::kNumLfo; ++i)
+            cards[(size_t) i]->setBounds(Rectangle<int>(r.getX() + (i % 4) * w, r.getY() + (i / 4) * h, w, h).reduced(3));
+    }
+};
+
+// ====================================================================== Timing (inicio de cada fuente)
+struct TimingPanel : Panel
+{
+    struct Row { const char* name; const char* id; const char* on; Colour c; };
+    std::vector<Row> rows;
+    std::vector<std::unique_ptr<ParameterAttachment>> atts;
+    APVTS& a; int drag = -1;
+    static constexpr float kMaxMs = 100.f;
+    explicit TimingPanel(HardKickProcessor& p) : Panel("START TIME  (drag a bar: when each sound begins)"), a(p.apvts)
+    {
+        rows = { { "OSC 1", "o1_delay", "o1_on", Colour(0xff9b6bff) }, { "OSC 2", "o2_delay", "o2_on", Colour(0xff4de3d0) }, { "OSC 3", "o3_delay", "o3_on", Colour(0xffff7be0) },
+                 { "NOISE", "n_delay", "n_on", Colour(0xff7fb2ff) }, { "SUB", "s_delay", "s_on", Colour(0xffffb84d) }, { "TRANS", "t_delay", "t_on", Colour(0xffa8e05f) } };
+        for (auto& r : rows) { auto* pr = a.getParameter(r.id); atts.push_back(std::make_unique<ParameterAttachment>(*pr, [this](float) { repaint(); })); }
+    }
+    Rectangle<float> area() const { auto r = body().toFloat(); r.removeFromLeft(48.f); r.removeFromRight(40.f); r.removeFromBottom(11.f); return r; }
+    float val(int i) const { return rawParam(a, rows[(size_t) i].id); }
+    void paint(Graphics& g) override
+    {
+        Panel::paint(g);
+        auto ar = area(); const float rh = ar.getHeight() / (float) rows.size();
+        g.setFont(Font(FontOptions(9.f)));
+        for (float ms = 0.f; ms <= kMaxMs + 0.01f; ms += 10.f)
+        {
+            const float x = ar.getX() + ms / kMaxMs * ar.getWidth();
+            g.setColour(col::dim.withAlpha(ms == 0.f ? 0.6f : 0.2f)); g.drawVerticalLine((int) x, ar.getY(), ar.getBottom());
+            g.setColour(col::dim); g.drawText(String((int) ms), Rectangle<float>(x - 12.f, ar.getBottom() + 1.f, 24.f, 10.f).toNearestInt(), Justification::centred);
+        }
+        g.drawText("ms", Rectangle<float>(ar.getRight() + 2.f, ar.getBottom() + 1.f, 20.f, 10.f).toNearestInt(), Justification::left);
+        for (int i = 0; i < (int) rows.size(); ++i)
+        {
+            const auto& r = rows[(size_t) i]; const bool on = rawParam(a, r.on) > 0.5f;
+            auto line = Rectangle<float>(ar.getX() - 48.f, ar.getY() + rh * (float) i, ar.getWidth() + 88.f, rh);
+            g.setColour(on ? col::text : col::dim); g.setFont(Font(FontOptions(10.f, Font::bold)));
+            g.drawText(r.name, line.withWidth(46.f).toNearestInt(), Justification::centredLeft);
+            g.setColour(Colour(0x14ffffff)); g.fillRect(ar.getX(), line.getY() + rh * 0.5f - 0.5f, ar.getWidth(), 1.f);
+            const float x = ar.getX() + val(i) / kMaxMs * ar.getWidth();
+            const float bw = ar.getWidth() * 0.22f;
+            auto bar = Rectangle<float>(x, line.getY() + 2.f, jmin(bw, ar.getRight() - x + 4.f), rh - 4.f);
+            g.setGradientFill(ColourGradient(r.c.withAlpha(on ? 0.9f : 0.3f), bar.getX(), 0.f, r.c.withAlpha(0.f), bar.getRight(), 0.f, false));
+            g.fillRoundedRectangle(bar, 2.f);
+            g.setColour(r.c.withAlpha(on ? 1.f : 0.4f)); g.fillRect(x - 1.f, line.getY() + 1.f, 2.5f, rh - 2.f);
+            g.setColour(col::dim); g.setFont(Font(FontOptions(9.5f)));
+            g.drawText(String(val(i), 1) + " ms", Rectangle<float>(ar.getRight() + 2.f, line.getY(), 44.f, rh).toNearestInt(), Justification::centredLeft);
+        }
+    }
+    int rowAt(float y) const { auto ar = area(); return jlimit(0, (int) rows.size() - 1, (int) ((y - ar.getY()) / (ar.getHeight() / (float) rows.size()))); }
+    void setFromX(int i, const MouseEvent& e)
+    {
+        auto ar = area(); float ms = (e.position.x - ar.getX()) / ar.getWidth() * kMaxMs;
+        ms = e.mods.isAltDown() ? ms : std::round(ms * 2.f) / 2.f;
+        auto* p = a.getParameter(rows[(size_t) i].id);
+        p->setValueNotifyingHost(p->convertTo0to1(jlimit(0.f, kMaxMs, ms)));
+    }
+    void mouseDown(const MouseEvent& e) override { drag = rowAt(e.position.y); if (auto* p = a.getParameter(rows[(size_t) drag].id)) p->beginChangeGesture(); setFromX(drag, e); }
+    void mouseDrag(const MouseEvent& e) override { if (drag >= 0) setFromX(drag, e); }
+    void mouseUp(const MouseEvent&) override { if (drag >= 0) if (auto* p = a.getParameter(rows[(size_t) drag].id)) p->endChangeGesture(); drag = -1; }
+    void mouseDoubleClick(const MouseEvent& e) override
+    {
+        const int i = rowAt(e.position.y); auto* p = a.getParameter(rows[(size_t) i].id);
+        p->beginChangeGesture(); p->setValueNotifyingHost(0.f); p->endChangeGesture();
+    }
+    MouseCursor getMouseCursor() override { return MouseCursor::LeftRightResizeCursor; }
+};
+
+// ====================================================================== Barra de fuentes de modulacion (arrastrar sobre knobs)
+struct ModBar : Component, Timer
+{
+    HardKickProcessor& proc;
+    struct Chip { int src; String name; };
+    std::vector<Chip> chips; int pressed = -1; bool dragging = false;
+    explicit ModBar(HardKickProcessor& p) : proc(p)
+    {
+        for (int i = 0; i < hk::kNumLfo; ++i) chips.push_back({ hk::S_Lfo1 + i, "LFO " + String(i + 1) });
+        for (int i = 0; i < hk::kNumEnv; ++i) chips.push_back({ hk::S_Env1 + i, "ENV " + String(i + 1) });
+        for (int i = 0; i < hk::kNumMacro; ++i) chips.push_back({ hk::S_Macro1 + i, "MACRO " + String(i + 1) });
+        chips.push_back({ hk::S_Vel, "VEL" }); chips.push_back({ hk::S_Key, "KEY" }); chips.push_back({ hk::S_Rand, "RND" });
+        startTimerHz(20);
+    }
+    void timerCallback() override { if (isShowing()) repaint(); }
+    Rectangle<float> chipRect(int i) const
+    {
+        auto r = getLocalBounds().toFloat().withTrimmedLeft(168.f).reduced(0.f, 3.f);
+        const float w = r.getWidth() / (float) chips.size();
+        return Rectangle<float>(r.getX() + w * (float) i, r.getY(), w, r.getHeight()).reduced(2.f, 0.f);
+    }
+    bool used(int src) const
+    {
+        for (int i = 0; i < hk::kNumMod; ++i)
+            if ((int) rawParam(proc.apvts, "mm" + String(i + 1) + "_src") == src && (int) rawParam(proc.apvts, "mm" + String(i + 1) + "_dst") > 0) return true;
+        return false;
+    }
+    void paintChip(Graphics& g, Rectangle<float> r, int i, bool live)
+    {
+        const auto& c = chips[(size_t) i]; const auto cl = srcColour(c.src); const bool u = used(c.src);
+        g.setGradientFill(ColourGradient(cl.withAlpha(u ? 0.45f : 0.22f), 0.f, r.getY(), cl.withAlpha(u ? 0.25f : 0.1f), 0.f, r.getBottom(), false)); g.fillRoundedRectangle(r, 4.f);
+        if (live)
+        {
+            const float v = jlimit(-1.f, 1.f, proc.shared.liveSrc[c.src].load(std::memory_order_relaxed));
+            const float h = r.getHeight() * 0.5f * std::abs(v);
+            g.setColour(cl.withAlpha(0.55f)); g.fillRoundedRectangle(r.getX() + 1.f, r.getBottom() - 1.f - h, r.getWidth() - 2.f, h, 2.f);
+        }
+        g.setColour(cl.withAlpha(u ? 1.f : 0.6f)); g.drawRoundedRectangle(r, 4.f, u ? 1.6f : 1.f);
+        g.setColour(col::text); g.setFont(Font(FontOptions(jmin(11.f, r.getWidth() * 0.19f), Font::bold)));
+        g.drawText(c.name, r.toNearestInt(), Justification::centred);
+    }
+    void paint(Graphics& g) override
+    {
+        g.setColour(Colour(0xff181a1e)); g.fillRect(getLocalBounds());
+        g.setColour(col::line); g.drawHorizontalLine(getHeight() - 1, 0.f, (float) getWidth());
+        g.setColour(col::accent2); g.setFont(Font(FontOptions(11.f, Font::bold)));
+        g.drawText("MODULATION", 12, 0, 90, getHeight(), Justification::centredLeft);
+        g.setColour(col::dim); g.setFont(Font(FontOptions(10.f)));
+        g.drawText("drag onto a knob", 88, 0, 80, getHeight(), Justification::centredLeft);
+        for (int i = 0; i < (int) chips.size(); ++i) paintChip(g, chipRect(i), i, true);
+    }
+    int chipAt(Point<float> p) const { for (int i = 0; i < (int) chips.size(); ++i) if (chipRect(i).contains(p)) return i; return -1; }
+    void mouseDown(const MouseEvent& e) override { pressed = chipAt(e.position); dragging = false; }
+    void mouseDrag(const MouseEvent& e) override
+    {
+        if (pressed < 0 || dragging || e.getDistanceFromDragStart() < 5) return;
+        if (auto* c = DragAndDropContainer::findParentDragContainerFor(this))
+        {
+            dragging = true;
+            auto rr = chipRect(pressed).toNearestInt();
+            Image img(Image::ARGB, rr.getWidth(), rr.getHeight(), true); Graphics g(img);
+            paintChip(g, Rectangle<float>(0.f, 0.f, (float) rr.getWidth(), (float) rr.getHeight()), pressed, false);
+            c->startDragging("mod:" + String(chips[(size_t) pressed].src), this, ScaledImage(img), true);
+        }
+    }
+    void mouseUp(const MouseEvent&) override { pressed = -1; dragging = false; }
+};
+
+// ====================================================================== Pagina MAIN
+struct SoundPage : Component
+{
+    std::vector<std::unique_ptr<Component>> kids;
+    OscPanel* osc[3]; NoisePanel* noise; TransientPanel* trans; SubPanel* sub; TimingPanel* timing; FilterSection* filt;
+    explicit SoundPage(HardKickProcessor& p)
+    {
+        for (int i = 0; i < 3; ++i) { auto c = std::make_unique<OscPanel>(p, i); osc[i] = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
+        { auto c = std::make_unique<NoisePanel>(p); noise = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
+        { auto c = std::make_unique<TransientPanel>(p); trans = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
+        { auto c = std::make_unique<SubPanel>(p); sub = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
+        { auto c = std::make_unique<TimingPanel>(p); timing = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
+        { auto c = std::make_unique<FilterSection>(p); filt = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced(4);
+        const int H = r.getHeight();
+        auto top = r.removeFromTop((int) (H * 0.47f));
+        const int w = top.getWidth() / 4;
+        for (int i = 0; i < 3; ++i) osc[i]->setBounds(Rectangle<int>(top.getX() + i * w, top.getY(), w, top.getHeight()).reduced(3));
+        noise->setBounds(Rectangle<int>(top.getX() + 3 * w, top.getY(), w, top.getHeight()).reduced(3));
+        timing->setBounds(r.removeFromTop(104).reduced(3));
+        const int W = r.getWidth();
+        const int ws = (int) (W * 0.17f), wt = (int) (W * 0.29f);
+        int x = r.getX();
+        sub->setBounds(Rectangle<int>(x, r.getY(), ws, r.getHeight()).reduced(3)); x += ws;
+        trans->setBounds(Rectangle<int>(x, r.getY(), wt, r.getHeight()).reduced(3)); x += wt;
+        filt->setBounds(Rectangle<int>(x, r.getY(), r.getRight() - x, r.getHeight()).reduced(3));
     }
 };
 } // namespace hkui

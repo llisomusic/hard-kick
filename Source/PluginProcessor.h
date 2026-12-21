@@ -41,9 +41,40 @@ public:
     void resetToDefaults();
     void applyFactoryPreset(int idx);
     static juce::StringArray factoryPresetNames();
+    struct PresetInfo { juce::String desc, note, bpm, folder; };
+    PresetInfo presetInfo;
+    static juce::File presetsRoot();
+    static PresetInfo readPresetInfo(const juce::File& f);
+    static juce::String factoryPresetDesc(int idx);
     bool savePreset(const juce::File& f);
     bool loadPreset(const juce::File& f);
+    struct ExportOptions
+    {
+        float lengthSec = 0.f;      // 0 = automatico (detecta el final de la cola por silencio)
+        float maxSec = 15.f;        // limite en modo automatico
+        float holdMs = 1500.f;      // cuando se suelta la nota (el resto es release + cola de FX)
+        int bits = 24;              // 16, 24 o 32 (float)
+        bool normalize = true; float normDb = -0.3f;
+        bool mono = false;
+        float fadeMs = 8.f;         // fundido final
+        bool removeDc = true;
+        int note = -1;              // -1 = nota fija (Fixed Note)
+    };
+    struct KickAnalysis
+    {
+        bool valid = false; float seconds = 0.f, peakDb = -100.f, lufsI = -100.f, lufsM = -100.f, f0 = 0.f, cents = 0.f; juce::String note;
+    };
+    KickAnalysis analyseKick();
+    // Regenerar: guarda una copia del estado actual y crea una variacion parecida; undoRegenerate() vuelve atras
+    void regenerate(float amount = 0.18f);
+    bool undoRegenerate();
+    int regenDepth() const { return (int) regenStack.size(); }
+    struct ExportResult { bool ok = false; float seconds = 0.f; float peakDb = -100.f; juce::String error; };
+    ExportResult exportKick(const juce::File& f, const ExportOptions& o);
     bool exportKick(const juce::File& f, float seconds, int note);
+    // Modulacion estilo Serum: arrastra una fuente sobre un knob. Devuelve el slot usado (0..kNumMod-1) o -1.
+    int assignMod(int src, int dst, float amt = 0.5f);
+    void removeMod(int slot);
     void setParamReal(const juce::String& id, float realValue);
     double getSampleRate() const { return sr; }
 
@@ -74,12 +105,15 @@ private:
         std::vector<float> dl[2]; int la = 64, pos = 0; float g = 1.f, relA = 0.999f, attA = 0.1f;
     };
 
+    std::vector<juce::MemoryBlock> regenStack; bool prepared = false;
+    bool renderKickBuffer(const ExportOptions& o, juce::AudioBuffer<float>& out, int& total);
+    juce::int64 noteSamples = (juce::int64) 1 << 40;   // muestras desde el ultimo note-on (hilo de audio)
     double sr = 44100.0;
     int maxBlock = 512, currentProgram = 0;
     hk::UtilityCore master;
     Limiter limiter;
     float dcX[2] {}, dcY[2] {};
-    hk::Ptr mGain, mPan, mWidth, mMid, mSide, mMono, mLimit, mCeil;
+    hk::Ptr mGain, mPan, mWidth, mMid, mSide, mMono, mLimit, mCeil, iOn, iIn, iEff, iCurve, iClip, iOut;
     hk::FxContext fxCtx;
     juce::AudioFormatManager formats;
 

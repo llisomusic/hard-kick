@@ -38,6 +38,8 @@ HardKickProcessor::HardKickProcessor()
     mGain = hk::getP(apvts, "m_gain"); mPan = hk::getP(apvts, "m_pan"); mWidth = hk::getP(apvts, "m_width");
     mMid = hk::getP(apvts, "m_mid"); mSide = hk::getP(apvts, "m_side"); mMono = hk::getP(apvts, "m_mono");
     mLimit = hk::getP(apvts, "m_limit"); mCeil = hk::getP(apvts, "m_ceil");
+    iOn = hk::getP(apvts, "m_infl_on"); iIn = hk::getP(apvts, "m_infl_in"); iEff = hk::getP(apvts, "m_infl_eff"); iCurve = hk::getP(apvts, "m_infl_curve");
+    iClip = hk::getP(apvts, "m_infl_clip"); iOut = hk::getP(apvts, "m_infl_out");
     for (auto& s : scope) s.store(0.f);
     for (auto& s : scopeSide) s.store(0.f);
     formats.registerBasicFormats();
@@ -47,7 +49,7 @@ HardKickProcessor::~HardKickProcessor() = default;
 
 void HardKickProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
-    sr = sampleRate;
+    sr = sampleRate; prepared = true;
     maxBlock = std::max(64, samplesPerBlock);
     engine.prepare(sampleRate, maxBlock);
     fx.prepare(sampleRate, maxBlock);
@@ -64,6 +66,8 @@ void HardKickProcessor::doReset()
 
 void HardKickProcessor::renderBlock(float* L, float* R, int n, bool writeScope)
 {
+    fxCtx.noteTime = (double) noteSamples / sr;
+    noteSamples += n;
     fx.process(L, R, n, fxCtx);
 
     master.gainDb = mGain(); master.pan = mPan(); master.width = mWidth();
@@ -76,6 +80,23 @@ void HardKickProcessor::renderBlock(float* L, float* R, int n, bool writeScope)
         const float xl = L[i], xr = R[i];
         dcY[0] = xl - dcX[0] + 0.9995f * dcY[0]; dcX[0] = xl; L[i] = dcY[0];
         dcY[1] = xr - dcX[1] + 0.9995f * dcY[1]; dcX[1] = xr; R[i] = dcY[1];
+    }
+    if (iOn.b())   // Inflator: soft clipper que "hincha" el nivel manteniendo los picos
+    {
+        const float inG = hk::dbToGain(iIn()), eff = iEff() * 0.01f, cv = iCurve() * 0.02f, outG = hk::dbToGain(iOut());
+        const float g = 1.f + 0.9f * eff, norm = 1.f / std::max(0.05f, hk::fastTanh(g));
+        const bool clip = iClip.b();
+        float* ch[2] = { L, R };
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < n; ++i)
+            {
+                const float x = ch[c][i] * inG;
+                const float k = x >= 0.f ? (1.f + 0.5f * cv) : (1.f - 0.5f * cv);
+                const float wet = hk::fastTanh(x * g * k) * norm / std::max(0.4f, k);
+                float y = (x + (wet - x) * std::min(1.f, eff * 1.6f)) * outG;
+                if (clip) y = std::max(-1.f, std::min(1.f, y));
+                ch[c][i] = y;
+            }
     }
     if (mLimit.b()) limiter.process(L, R, n, hk::dbToGain(mCeil()));
 
@@ -110,7 +131,7 @@ void HardKickProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         const int evPos = std::min(n, std::max(pos, meta.samplePosition));
         if (evPos > pos) { engine.render(L + pos, R + pos, evPos - pos); pos = evPos; }
         const auto msg = meta.getMessage();
-        if (msg.isNoteOn()) engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity());
+        if (msg.isNoteOn()) { engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity()); noteSamples = -(juce::int64) evPos; }
         else if (msg.isNoteOff()) engine.noteOff(msg.getNoteNumber());
         else if (msg.isAllNotesOff() || msg.isAllSoundOff()) engine.allNotesOff();
     }
@@ -173,6 +194,7 @@ void HardKickProcessor::setParamReal(const juce::String& id, float v)
 
 void HardKickProcessor::resetToDefaults()
 {
+    presetInfo = {};
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*>(p)) r->setValueNotifyingHost(r->getDefaultValue());
     shared.pitchCurve.setDefault(true);
@@ -184,7 +206,7 @@ void HardKickProcessor::resetToDefaults()
 
 juce::StringArray HardKickProcessor::factoryPresetNames()
 {
-    return { "Init Kick", "Raw Hardstyle Kick", "Euphoric Kick", "Gated Punch Kick", "Rawstyle Screech Kick", "Long Tail Harmonic Kick", "Asym Crunch Kick", "Hybrid Reverb Kick", "Punch Shaper Kick", "Lo-Fi Crunch Kick" };
+    return { "Init Kick", "Raw Hardstyle Kick", "Euphoric Kick", "Gated Punch Kick", "Rawstyle Screech Kick", "Long Tail Harmonic Kick", "Asym Crunch Kick", "Hybrid Reverb Kick", "Punch Shaper Kick", "Lo-Fi Crunch Kick", "Melodic Drop Kick", "Old School 2010 Kick", "Reverse Bass Kick" };
 }
 
 void HardKickProcessor::applyFactoryPreset(int idx)
@@ -192,6 +214,7 @@ void HardKickProcessor::applyFactoryPreset(int idx)
     resetToDefaults();
     currentProgram = idx;
     presetName = factoryPresetNames()[juce::jlimit(0, factoryPresetNames().size() - 1, idx)];
+    presetInfo = { factoryPresetDesc(idx), idx == 0 ? juce::String() : "Any (set Root)", idx == 0 ? juce::String() : "150-160", "Factory" };
     auto S = [this](const char* id, float v) { setParamReal(id, v); };
     auto add = [this](int type, std::initializer_list<std::pair<int, float>> ps)
     { auto u = fx.add(type); for (auto& pr : ps) u->set(pr.first, pr.second); return u; };
@@ -284,10 +307,72 @@ void HardKickProcessor::applyFactoryPreset(int idx)
             add(hk::FX_EQ, { { 3, 2.f }, { 15, -2.f } });
             add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.3f } });
             break;
+        case 10: // Melodic Drop Kick: tonal, sub pesado y cola larga de armonicos (estilo kick de drop euforico)
+            S("g_root", 31); S("pe_amt", 36); S("pe_time", 80); S("a_dec", 1100); S("a_curve", -0.2f); S("a_rel", 300);
+            S("o1_level", 0.85f); S("o2_on", 1); S("o2_level", 0.22f); S("o2_oct", 1); S("o2_pos", 0.3f); S("o2_w1m", hk::W_FM); S("o2_w1a", 0.12f);
+            S("s_on", 1); S("s_level", 0.4f); S("s_oct", -1); S("t_level", 0.2f); S("t_freq", 3200); S("t_type", 3);
+            add(hk::FX_Dist, { { 0, 0 }, { 1, 10 } });
+            { auto u = add(hk::FX_Conv, { { 0, 0.28f }, { 1, 6 }, { 2, 5 }, { 3, 3.2f }, { 4, 0.45f }, { 5, 140 } }); u->envOn.store(true); u->envTime.store(1400.f); }
+            add(hk::FX_Hyper, { { 3, 0.25f }, { 4, 0.3f }, { 6, 0.4f } });
+            add(hk::FX_Clip, { { 0, 2 }, { 1, -1.0f } });
+            break;
+        case 11: // Old School 2010 Kick: raw, saturado, caida de pitch rapida y anillo corto
+            S("g_root", 33); S("pe_amt", 60); S("pe_time", 170); S("a_dec", 340); S("a_curve", -0.4f);
+            S("o1_level", 0.9f); S("o2_on", 1); S("o2_level", 0.28f); S("o2_pos", 0.5f); S("o2_w1m", hk::W_Fold); S("o2_w1a", 0.3f);
+            S("t_level", 0.3f); S("t_freq", 4200); S("n_on", 1); S("n_level", 0.08f); S("n_dec", 60); S("n_hp", 2500);
+            add(hk::FX_Dist, { { 0, 1 }, { 1, 22 } });
+            add(hk::FX_Conv, { { 0, 0.16f }, { 2, 8 }, { 3, 0.9f }, { 4, 0.4f } });
+            add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f } });
+            break;
+        case 12: // Reverse Bass Kick: kick corto con cola inversa que crece
+            S("g_root", 33); S("pe_amt", 20); S("pe_time", 70); S("a_dec", 650); S("a_curve", -0.25f);
+            S("o1_level", 0.85f); S("s_on", 1); S("s_level", 0.35f); S("s_oct", -1);
+            add(hk::FX_Dist, { { 0, 0 }, { 1, 8 } });
+            add(hk::FX_Conv, { { 0, 0.55f }, { 2, 9 }, { 3, 1.1f }, { 4, 0.3f }, { 5, 80 } });
+            add(hk::FX_Clip, { { 0, 2 }, { 1, -1.0f } });
+            break;
         default: break;
     }
 }
 
+juce::File HardKickProcessor::presetsRoot()
+{
+    auto d = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("Presets");
+    d.createDirectory();
+    return d;
+}
+HardKickProcessor::PresetInfo HardKickProcessor::readPresetInfo(const juce::File& f)
+{
+    PresetInfo pi;
+    juce::MemoryBlock mb;
+    if (!f.loadFileAsData(mb)) return pi;
+    if (auto xml = getXmlFromBinary(mb.getData(), (int) mb.getSize()))
+        if (auto* e = xml->getChildByName("EXTRA"))
+        {
+            pi.desc = e->getStringAttribute("desc"); pi.note = e->getStringAttribute("pnote"); pi.bpm = e->getStringAttribute("bpm");
+        }
+    return pi;
+}
+juce::String HardKickProcessor::factoryPresetDesc(int idx)
+{
+    switch (idx)
+    {
+        case 0: return "Clean starting point. Sine body + pitch envelope.";
+        case 1: return "Classic raw hardstyle kick. Tight punch, mid-long body.";
+        case 2: return "Euphoric kick with a long melodic tail. Tune the root to your track key.";
+        case 3: return "Short gated punch for fast, aggressive sections.";
+        case 4: return "Rawstyle kick with screech layer and heavy distortion.";
+        case 5: return "Long harmonic tail, great for reverse-bass rhythm. Needs space in the mix.";
+        case 6: return "Asymmetric distortion crunch, lots of upper harmonics.";
+        case 7: return "Kick with a curve-controlled reverb punch (only the start gets the reverb).";
+        case 8: return "Snappy punch shaped by the shaper FX.";
+        case 9: return "Lo-fi crunchy kick, bit-reduced character.";
+        case 10: return "Melodic drop kick with a tonal tail. Works best on the root note of the drop.";
+        case 11: return "Old-school 2010 hardstyle kick, short and hard.";
+        case 12: return "Kick for reverse-bass style tracks, with a reversed swell tail.";
+    }
+    return {};
+}
 bool HardKickProcessor::savePreset(const juce::File& f)
 {
     juce::MemoryBlock mb; getStateInformation(mb);
@@ -299,6 +384,8 @@ bool HardKickProcessor::loadPreset(const juce::File& f)
     if (!f.loadFileAsData(mb)) return false;
     setStateInformation(mb.getData(), (int) mb.getSize());
     presetName = f.getFileNameWithoutExtension();
+    auto par = f.getParentDirectory();
+    presetInfo.folder = (par == presetsRoot()) ? juce::String() : par.getFileName();
     return true;
 }
 
@@ -312,6 +399,8 @@ void HardKickProcessor::getStateInformation(juce::MemoryBlock& dest)
     for (int i = 0; i < 4; ++i) extra.setProperty("sample" + juce::String(i), shared.samplePath[i], nullptr);
     for (int i = 0; i < 3; ++i) extra.setProperty("wt" + juce::String(i), shared.wtPath[i], nullptr);
     extra.setProperty("preset", presetName, nullptr);
+    extra.setProperty("desc", presetInfo.desc, nullptr); extra.setProperty("pnote", presetInfo.note, nullptr);
+    extra.setProperty("bpm", presetInfo.bpm, nullptr); extra.setProperty("folder", presetInfo.folder, nullptr);
     root.appendChild(extra, nullptr);
     root.appendChild(fx.toValueTree(), nullptr);
     if (auto xml = root.createXml()) copyXmlToBinary(*xml, dest);
@@ -343,49 +432,259 @@ void HardKickProcessor::setStateInformation(const void* data, int size)
             if (path.isNotEmpty()) loadWavetable(i, juce::File(path)); else clearWavetable(i);
         }
         presetName = extra.getProperty("preset", "Init Kick").toString();
+        presetInfo = { extra.getProperty("desc").toString(), extra.getProperty("pnote").toString(), extra.getProperty("bpm").toString(), extra.getProperty("folder").toString() };
     }
     if (fxt.isValid()) fx.fromValueTree(fxt); else fx.clear();
 }
 
 // ====================================================================== export offline
-bool HardKickProcessor::exportKick(const juce::File& file, float seconds, int note)
+int HardKickProcessor::assignMod(int src, int dst, float amt)
 {
-    const int total = (int) (seconds * (float) sr);
-    if (total <= 0) return false;
+    if (src <= 0 || dst <= 0) return -1;
+    auto rawv = [this](const juce::String& id) { return (float) *apvts.getRawParameterValue(id); };
+    int slot = -1;
+    for (int i = 0; i < hk::kNumMod && slot < 0; ++i)
+        if ((int) rawv("mm" + juce::String(i + 1) + "_src") == src && (int) rawv("mm" + juce::String(i + 1) + "_dst") == dst) slot = i;
+    if (slot < 0)
+        for (int i = 0; i < hk::kNumMod && slot < 0; ++i)
+            if ((int) rawv("mm" + juce::String(i + 1) + "_src") == 0 || (int) rawv("mm" + juce::String(i + 1) + "_dst") == 0) slot = i;
+    if (slot < 0) return -1;
+    const juce::String b = "mm" + juce::String(slot + 1) + "_";
+    setParamReal(b + "src", (float) src); setParamReal(b + "dst", (float) dst);
+    if (std::abs(rawv(b + "amt")) < 0.001f || (int) rawv(b + "src") != src) setParamReal(b + "amt", amt);
+    return slot;
+}
+
+void HardKickProcessor::removeMod(int slot)
+{
+    if (slot < 0 || slot >= hk::kNumMod) return;
+    const juce::String b = "mm" + juce::String(slot + 1) + "_";
+    setParamReal(b + "src", 0.f); setParamReal(b + "dst", 0.f); setParamReal(b + "amt", 0.f);
+}
+
+bool HardKickProcessor::renderKickBuffer(const ExportOptions& o, juce::AudioBuffer<float>& out, int& total)
+{
+    const int note = o.note >= 0 ? o.note : (int) *apvts.getRawParameterValue("g_root");
+    const bool autoLen = o.lengthSec <= 0.f;
+    const int maxTotal = (int) ((autoLen ? o.maxSec : o.lengthSec) * (float) sr);
+    if (maxTotal <= 0) return false;
+    if (!prepared) prepareToPlay(sr, 512);   // p.ej. Standalone sin dispositivo de audio
     suspendProcessing(true);
     doReset();
-    juce::AudioBuffer<float> out(2, total);
-    out.clear();
-    int pos = 0;
-    bool first = true;
-    while (pos < total)
+    out.setSize(2, maxTotal); out.clear();
+    int pos = 0, silentRun = 0, lastLoud = 0;
+    const int holdAt = (int) (o.holdMs * 0.001f * (float) sr);
+    bool noteOn = false, noteOffDone = false;
+    while (pos < maxTotal)
     {
-        const int c = std::min(256, total - pos);
-        if (first) { engine.noteOn(note, 1.f); first = false; }
+        const int c = std::min(256, maxTotal - pos);
+        if (!noteOn) { engine.noteOn(note, 1.f); noteSamples = 0; noteOn = true; }
+        if (!noteOffDone && pos >= holdAt) { engine.noteOff(note); noteOffDone = true; }
         float* L = out.getWritePointer(0) + pos;
         float* R = out.getWritePointer(1) + pos;
         engine.render(L, R, c);
         renderBlock(L, R, c, false);
+        float pk = 0.f; for (int i = 0; i < c; ++i) pk = std::max(pk, std::max(std::abs(L[i]), std::abs(R[i])));
+        if (pk > 3.0e-4f) { silentRun = 0; lastLoud = pos + c; } else silentRun += c;
         pos += c;
+        if (autoLen && noteOffDone && silentRun > (int) (0.3 * sr)) break;
     }
     doReset();
+    noteSamples = (juce::int64) 1 << 40;
     suspendProcessing(false);
 
-    // fundido final de 5 ms y normalización de seguridad
-    const int fade = std::min(total, (int) (0.005 * sr));
-    for (int c = 0; c < 2; ++c)
-        for (int i = 0; i < fade; ++i) out.getWritePointer(c)[total - 1 - i] *= (float) i / (float) fade;
-    const float pk = out.getMagnitude(0, total);
-    if (pk > 1.f) out.applyGain(0.99f / pk);
+    total = autoLen ? std::min(pos, lastLoud + (int) (0.03 * sr)) : maxTotal;
+    total = std::max(total, (int) (0.05 * sr));
+    if (o.removeDc)
+        for (int c = 0; c < 2; ++c)
+        {
+            float* d = out.getWritePointer(c); float x1 = 0.f, y1 = 0.f; const float rr = 1.f - 6.2831853f * 8.f / (float) sr;
+            for (int i = 0; i < total; ++i) { const float x = d[i]; const float y = x - x1 + rr * y1; x1 = x; y1 = y; d[i] = y; }
+        }
+    if (o.fadeMs > 0.f)
+    {
+        const int fade = std::min(total, std::max(8, (int) (o.fadeMs * 0.001f * (float) sr)));
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < fade; ++i) out.getWritePointer(c)[total - 1 - i] *= (float) i / (float) fade;
+    }
+    return true;
+}
+
+HardKickProcessor::ExportResult HardKickProcessor::exportKick(const juce::File& file, const ExportOptions& o)
+{
+    ExportResult res;
+    juce::AudioBuffer<float> out; int total = 0;
+    if (!renderKickBuffer(o, out, total)) { res.error = "Invalid length"; return res; }
+    float pk = out.getMagnitude(0, total);
+    if (o.normalize && pk > 1.0e-6f) { out.applyGain(juce::Decibels::decibelsToGain(o.normDb) / pk); pk = out.getMagnitude(0, total); }
+    else if (pk > 0.9999f) { out.applyGain(0.9999f / pk); pk = out.getMagnitude(0, total); }
+    res.peakDb = juce::Decibels::gainToDecibels(pk, -100.f);
+    res.seconds = (float) total / (float) sr;
+
+    juce::AudioBuffer<float> mono(1, total);
+    if (o.mono) { for (int i = 0; i < total; ++i) mono.setSample(0, i, 0.5f * (out.getSample(0, i) + out.getSample(1, i))); }
+    juce::AudioBuffer<float>& src = o.mono ? mono : out;
+    if (o.bits == 16)   // dither TPDF
+    {
+        juce::Random rnd(7);
+        for (int c = 0; c < src.getNumChannels(); ++c)
+            for (int i = 0; i < total; ++i) src.getWritePointer(c)[i] += (rnd.nextFloat() - rnd.nextFloat()) / 32768.f;
+    }
 
     file.deleteFile();
     std::unique_ptr<juce::FileOutputStream> fos(file.createOutputStream());
-    if (fos == nullptr) return false;
+    if (fos == nullptr) { res.error = "Could not create " + file.getFullPathName(); return res; }
     juce::WavAudioFormat wav;
-    std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(fos.get(), sr, 2, 24, {}, 0));
-    if (w == nullptr) return false;
+    std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(fos.get(), sr, (unsigned) src.getNumChannels(), o.bits == 32 ? 32 : (o.bits == 16 ? 16 : 24), {}, 0));
+    if (w == nullptr) { res.error = "Could not create the WAV writer"; return res; }
     fos.release();
-    return w->writeFromAudioSampleBuffer(out, 0, total);
+    res.ok = w->writeFromAudioSampleBuffer(src, 0, total);
+    if (!res.ok) res.error = "Write failed";
+    return res;
+}
+
+void HardKickProcessor::regenerate(float amount)
+{
+    juce::MemoryBlock mb; getStateInformation(mb);
+    regenStack.push_back(mb); if (regenStack.size() > 40) regenStack.erase(regenStack.begin());
+    static juce::Random rnd;
+    auto gauss = [&] { float s = 0.f; for (int i = 0; i < 4; ++i) s += rnd.nextFloat(); return (s - 2.f) * 1.7f; };
+    auto mutate = [&](juce::RangedAudioParameter* p, float amt)
+    { if (p != nullptr) p->setValueNotifyingHost(juce::jlimit(0.f, 1.f, p->getValue() + gauss() * amt)); };
+    for (int o = 1; o <= hk::kNumOsc; ++o)
+    {
+        const juce::String s = "o" + juce::String(o) + "_";
+        if (*apvts.getRawParameterValue(s + "on") < 0.5f || (int) *apvts.getRawParameterValue(s + "mode") != 0) continue;
+        mutate(apvts.getParameter(s + "pos"), amount * 2.2f);
+        for (const char* id : { "det", "blend", "w1a", "w2a", "spread" }) mutate(apvts.getParameter(s + id), amount * 1.2f);
+        if (rnd.nextFloat() < amount * 1.5f)
+        {
+            static const int modes[] = { hk::W_Off, hk::W_FM, hk::W_BendP, hk::W_Sync, hk::W_Mirror, hk::W_Fold, hk::W_Twist, hk::W_Skew };
+            const int slot = rnd.nextBool() ? 1 : 2;
+            setParamReal(s + "w" + juce::String(slot) + "m", (float) modes[rnd.nextInt(8)]);
+            if (*apvts.getRawParameterValue(s + "w" + juce::String(slot) + "m") > 0.5f && *apvts.getRawParameterValue(s + "w" + juce::String(slot) + "a") < 0.1f)
+                setParamReal(s + "w" + juce::String(slot) + "a", 0.15f + rnd.nextFloat() * 0.35f);
+        }
+    }
+    for (const char* id : { "pe_amt", "pe_time", "a_dec", "t_freq", "t_dec", "t_drive", "t_drop", "n_hp", "n_lp", "n_dec", "f1_cut", "f1_res", "f2_cut", "f2_res" })
+        mutate(apvts.getParameter(id), amount * 0.8f);
+    for (auto& u : fx.snapshot())
+    {
+        const auto& info = hk::fxParams(u->type);
+        for (size_t i = 0; i < info.size() && i < (size_t) hk::kFxParams; ++i)
+        {
+            const auto& pi = info[i];
+            if (pi.kind != 0 || u->type == hk::FX_EQ) continue;
+            if (pi.name.containsIgnoreCase("gain") || pi.name.containsIgnoreCase("out") || pi.name.containsIgnoreCase("ceil") || pi.name.containsIgnoreCase("thresh")) continue;
+            const float range = pi.mx - pi.mn; if (range <= 0.f) continue;
+            u->set((int) i, juce::jlimit(pi.mn, pi.mx, u->get((int) i) + gauss() * amount * 0.7f * range));
+        }
+    }
+    fx.revision.fetch_add(1);
+}
+
+bool HardKickProcessor::undoRegenerate()
+{
+    if (regenStack.empty()) return false;
+    auto mb = regenStack.back(); regenStack.pop_back();
+    setStateInformation(mb.getData(), (int) mb.getSize());
+    return true;
+}
+
+// Analisis del kick: duracion, pico, LUFS (ITU-R BS.1770 con filtro K) y nota fundamental de la cola
+HardKickProcessor::KickAnalysis HardKickProcessor::analyseKick()
+{
+    KickAnalysis a;
+    ExportOptions o; o.lengthSec = 0.f; o.maxSec = 40.f; o.normalize = false; o.removeDc = false; o.fadeMs = 0.f;
+    juce::AudioBuffer<float> buf; int total = 0;
+    if (!renderKickBuffer(o, buf, total)) return a;
+    const float pk = buf.getMagnitude(0, total);
+    a.peakDb = juce::Decibels::gainToDecibels(pk, -100.f);
+    if (pk < 1.0e-5f) return a;
+    // duracion: ultimo instante por encima de -60 dB respecto al pico
+    int last = 0; const float thr = pk * 0.001f;
+    for (int i = total - 1; i >= 0; --i) if (std::max(std::abs(buf.getSample(0, i)), std::abs(buf.getSample(1, i))) > thr) { last = i; break; }
+    a.seconds = (float) last / (float) sr;
+
+    // LUFS
+    {
+        const double fs = sr;
+        auto shelf = [&](double& b0, double& b1, double& b2, double& a1, double& a2)
+        {
+            const double f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;
+            const double K = std::tan(juce::MathConstants<double>::pi * f0 / fs), Vh = std::pow(10.0, G / 20.0), Vb = std::pow(Vh, 0.4996667741545416);
+            const double a0 = 1.0 + K / Q + K * K;
+            b0 = (Vh + Vb * K / Q + K * K) / a0; b1 = 2.0 * (K * K - Vh) / a0; b2 = (Vh - Vb * K / Q + K * K) / a0; a1 = 2.0 * (K * K - 1.0) / a0; a2 = (1.0 - K / Q + K * K) / a0;
+        };
+        auto hp = [&](double& a1, double& a2)
+        {
+            const double f0 = 38.13547087602444, Q = 0.5003270373238773; const double K = std::tan(juce::MathConstants<double>::pi * f0 / fs);
+            a1 = 2.0 * (K * K - 1.0) / (1.0 + K / Q + K * K); a2 = (1.0 - K / Q + K * K) / (1.0 + K / Q + K * K);
+        };
+        double sb0, sb1, sb2, sa1, sa2, ha1, ha2; shelf(sb0, sb1, sb2, sa1, sa2); hp(ha1, ha2);
+        std::vector<double> e((size_t) total, 0.0);
+        for (int c = 0; c < 2; ++c)
+        {
+            double z1 = 0, z2 = 0, h1 = 0, h2 = 0; const float* d = buf.getReadPointer(c);
+            for (int i = 0; i < total; ++i)
+            {
+                const double x = d[i]; const double y = sb0 * x + z1; z1 = sb1 * x - sa1 * y + z2; z2 = sb2 * x - sa2 * y;
+                const double w = y - ha1 * h1 - ha2 * h2; const double o2 = w - 2.0 * h1 + h2; h2 = h1; h1 = w;
+                e[(size_t) i] += o2 * o2;
+            }
+        }
+        const int blk = (int) (0.4 * fs), hop = (int) (0.1 * fs);
+        std::vector<double> ms;
+        for (int st = 0; st < std::max(1, total - 0); st += hop)
+        {
+            double sum = 0; for (int i = st; i < st + blk && i < total; ++i) sum += e[(size_t) i];
+            ms.push_back(sum / (double) blk);
+            if (st + blk >= total) break;
+        }
+        double mx = 0; for (double m : ms) mx = std::max(mx, m);
+        a.lufsM = (float) (-0.691 + 10.0 * std::log10(std::max(1.0e-12, mx)));
+        double acc = 0; int cnt = 0;
+        for (double m : ms) if (-0.691 + 10.0 * std::log10(std::max(1.0e-12, m)) > -70.0) { acc += m; ++cnt; }
+        a.lufsI = cnt > 0 ? (float) (-0.691 + 10.0 * std::log10(std::max(1.0e-12, acc / cnt))) : -100.f;
+    }
+
+    // nota fundamental: ventana del cuerpo (despues de la caida de pitch)
+    {
+        const float peMs = *apvts.getRawParameterValue("pe_time");
+        int start = (int) ((std::max(60.f, peMs * 1.4f) * 0.001f) * (float) sr);
+        const int win = (int) (0.18 * sr);
+        if (start + win > last) start = std::max(0, last - win);
+        const int N = 1 << 16; std::vector<float> fftBuf((size_t) N * 2, 0.f);
+        const int len = std::min(win, total - start);
+        for (int i = 0; i < len; ++i)
+        {
+            const float w = 0.5f - 0.5f * std::cos(6.2831853f * (float) i / (float) std::max(1, len - 1));
+            fftBuf[(size_t) i] = 0.5f * (buf.getSample(0, start + i) + buf.getSample(1, start + i)) * w;
+        }
+        juce::dsp::FFT fft(16); fft.performFrequencyOnlyForwardTransform(fftBuf.data());
+        const float binHz = (float) sr / (float) N;
+        const int lo = (int) (25.f / binHz), hi = (int) (400.f / binHz);
+        int pkBin = lo; float pv = 0.f;
+        for (int i = lo; i < hi; ++i) if (fftBuf[(size_t) i] > pv) { pv = fftBuf[(size_t) i]; pkBin = i; }
+        if (pv > 0.f)
+        {
+            const float y0 = fftBuf[(size_t) pkBin - 1], y1 = fftBuf[(size_t) pkBin], y2 = fftBuf[(size_t) pkBin + 1];
+            const float den = y0 - 2.f * y1 + y2; const float off = std::abs(den) > 1.0e-9f ? 0.5f * (y0 - y2) / den : 0.f;
+            a.f0 = ((float) pkBin + off) * binHz;
+            const float midi = 69.f + 12.f * std::log2(a.f0 / 440.f); const int n = (int) std::lround(midi);
+            a.cents = (midi - (float) n) * 100.f;
+            static const char* nn[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+            a.note = juce::String(nn[((n % 12) + 12) % 12]) + juce::String(n / 12 - 1);
+        }
+    }
+    a.valid = true;
+    return a;
+}
+
+bool HardKickProcessor::exportKick(const juce::File& file, float seconds, int note)
+{
+    ExportOptions o; o.lengthSec = seconds; o.note = note; o.holdMs = seconds * 1000.f; o.normalize = false;
+    return exportKick(file, o).ok;
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new HardKickProcessor(); }

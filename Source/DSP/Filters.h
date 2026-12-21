@@ -46,6 +46,7 @@ public:
             s1[c].reset(); s2[c].reset();
             for (auto& f : fm[c]) f.reset();
             for (auto& v : lad[c]) v = 0.f;
+            p1[c] = apFbS[c] = rph[c] = 0.f; for (auto& v : apS[c]) v = 0.f;
             combPos[c] = 0;
         }
         for (auto& b : comb) std::fill(b.begin(), b.end(), 0.f);
@@ -61,6 +62,9 @@ public:
         g = std::tan(3.14159265f * fc / sr);
         a1 = 1.f / (1.f + g * (g + k)); a2 = g * a1; a3 = g * a2;
         drive = driveAmt;
+        g1 = 1.f - std::exp(-6.2831853f * fc / sr);
+        { const float tg = std::tan(3.14159265f * std::min(fc, 0.45f * sr) / sr); apA = (tg - 1.f) / (tg + 1.f); apFb = res * 0.9f; }
+        rInc = fc / sr;
         dg = 1.f + driveAmt * 9.f;
         dgInv = 1.f / fastTanh(dg);
 
@@ -131,11 +135,27 @@ public:
                 for (int i = 0; i < 4; ++i) { lad[c][i] += lg * (u - fastTanh(lad[c][i])); u = lad[c][i]; }
                 return lad[c][3] * (1.f + lk * 0.18f) / (1.f + drive * 0.8f);
             }
+            case FT_LP6: p1[c] += g1 * (x - p1[c]); return p1[c];
+            case FT_HP6: p1[c] += g1 * (x - p1[c]); return x - p1[c];
+            case FT_Phaser:
+            {
+                float y = x + apFb * apFbS[c];
+                for (int i = 0; i < 4; ++i) { const float o = apA * y + apS[c][i]; apS[c][i] = y - apA * o; y = o; }
+                apFbS[c] = y;
+                return 0.5f * (x + y);
+            }
+            case FT_Ring:
+            {
+                rph[c] += rInc; if (rph[c] >= 1.f) rph[c] -= 1.f;
+                const float m = std::sin(6.2831853f * rph[c]);
+                return x * (1.f - resv * 0.5f * 0.f) * m * 1.4f;
+            }
             default: return x;
         }
     }
 
 private:
+    float g1 = 0.f, apA = 0.f, apFb = 0.f, rInc = 0.f, p1[2] {}, apS[2][4] {}, apFbS[2] {}, rph[2] {};
     static constexpr int kCombMax = 4096;
     float sr = 44100.f, fc = 1000.f, resv = 0.f, k = 1.f, g = 0.f, a1 = 0.f, a2 = 0.f, a3 = 0.f;
     float drive = 0.f, dg = 1.f, dgInv = 1.f, lg = 0.f, lk = 0.f, combDelay = 100.f, combFb = 0.f;

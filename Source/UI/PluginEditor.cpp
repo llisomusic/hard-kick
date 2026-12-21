@@ -1,51 +1,129 @@
 #include "PluginEditor.h"
 #include "Pages.h"
 #include "FxPage.h"
+#include "PresetBrowser.h"
 
 namespace hkui
 {
-struct MasterPanel : Panel
+struct UtilityPanel : Panel
 {
-    std::vector<Component*> knobs; Toggle* limit; MeterView* meter; ScopeView* scope; Knob* ceil;
-    explicit MasterPanel(HardKickProcessor& p) : Panel("MASTER  /  UTILITY")
+    std::vector<Component*> knobs;
+    explicit UtilityPanel(HardKickProcessor& p) : Panel("UTILITY")
     {
         auto& a = p.apvts;
         knobs = { &add<Knob>(a, "m_gain", "Volume", " dB"), &add<Knob>(a, "m_pan", "Pan"), &add<Knob>(a, "m_width", "Width"),
                   &add<Knob>(a, "m_mid", "Mid", " dB"), &add<Knob>(a, "m_side", "Side", " dB"), &add<Knob>(a, "m_mono", "Mono below", " Hz") };
-        limit = &add<Toggle>(a, "m_limit", "LIMITER");
+    }
+    void resized() override { grid(body(), 3, knobs, 4); }
+};
+
+struct LimiterPanel : Panel
+{
+    Toggle* limit; MeterView* meter; Knob* ceil;
+    explicit LimiterPanel(HardKickProcessor& p) : Panel("LIMITER  (last stage)")
+    {
+        auto& a = p.apvts;
+        limit = &add<Toggle>(a, "m_limit", "LIMITER ON");
         ceil = &add<Knob>(a, "m_ceil", "Ceiling", " dB");
         meter = &add<MeterView>(p);
-        scope = &add<ScopeView>(p);
     }
     void resized() override
     {
         auto r = body();
-        meter->setBounds(r.removeFromRight(26).reduced(2));
-        scope->setBounds(r.removeFromRight((int) (r.getWidth() * 0.34f)).reduced(3));
-        auto lim = r.removeFromRight(120);
-        limit->setBounds(lim.removeFromTop(26).reduced(4, 2)); ceil->setBounds(lim);
-        grid(r, 6, knobs, 2);
+        meter->setBounds(r.removeFromRight(30).reduced(2));
+        limit->setBounds(r.removeFromTop(30).reduced(4, 3)); ceil->setBounds(r);
     }
 };
 
-struct ScopePage : Component
+struct InflatorPanel : Panel
 {
-    ScopeView scope; SpectrumView spec; TextButton mB { "MID" }, sB { "SIDE" }, bB { "MID + SIDE" };
-    explicit ScopePage(HardKickProcessor& p) : scope(p), spec(p)
+    Toggle* on; Toggle* clip; std::vector<Component*> knobs;
+    explicit InflatorPanel(HardKickProcessor& p) : Panel("INFLATOR  (soft clipper: louder, thicker kick)")
     {
+        auto& a = p.apvts;
+        on = &add<Toggle>(a, "m_infl_on", "INFLATOR ON"); clip = &add<Toggle>(a, "m_infl_clip", "CLIP 0 dB");
+        knobs = { &add<Knob>(a, "m_infl_in", "Input", " dB"), &add<Knob>(a, "m_infl_eff", "Effect", " %"), &add<Knob>(a, "m_infl_curve", "Curve"), &add<Knob>(a, "m_infl_out", "Output", " dB") };
+    }
+    void resized() override
+    {
+        auto r = body(); auto top = r.removeFromTop(30);
+        on->setBounds(top.removeFromLeft(top.getWidth() / 2).reduced(3, 2)); clip->setBounds(top.reduced(3, 2));
+        grid(r, 4, knobs, 2);
+    }
+};
+
+struct KickInfoPanel : Panel
+{
+    HardKickProcessor& proc; TextButton btn { "ANALYZE" }; Label key, freq, len, peak, lufsI, lufsM; Label cap[6];
+    explicit KickInfoPanel(HardKickProcessor& p) : Panel("KICK ANALYSIS"), proc(p)
+    {
+        addAndMakeVisible(btn);
+        const char* names[] = { "KEY", "FREQUENCY", "LENGTH", "PEAK", "LUFS (INTEGRATED)", "LUFS (MAX 400 ms)" };
+        Label* v[] = { &key, &freq, &len, &peak, &lufsI, &lufsM };
+        for (int i = 0; i < 6; ++i)
+        {
+            addAndMakeVisible(*v[i]); addAndMakeVisible(cap[i]);
+            v[i]->setFont(Font(FontOptions(24.f, Font::bold))); v[i]->setColour(Label::textColourId, col::accent2); v[i]->setJustificationType(Justification::centred); v[i]->setText("-", dontSendNotification);
+            cap[i].setText(names[i], dontSendNotification); cap[i].setFont(Font(FontOptions(10.f, Font::bold))); cap[i].setColour(Label::textColourId, col::dim); cap[i].setJustificationType(Justification::centred);
+        }
+        btn.onClick = [this] { analyse(); };
+    }
+    void analyse()
+    {
+        const auto a = proc.analyseKick();
+        if (!a.valid) { for (auto* l : { &key, &freq, &len, &peak, &lufsI, &lufsM }) l->setText("-", dontSendNotification); return; }
+        key.setText(a.note.isEmpty() ? "-" : a.note + (a.cents >= 0 ? " +" : " ") + String((int) std::lround(a.cents)) + "c", dontSendNotification);
+        freq.setText(String(a.f0, 1) + " Hz", dontSendNotification);
+        len.setText(String(a.seconds, 2) + " s", dontSendNotification);
+        peak.setText(String(a.peakDb, 1) + " dB", dontSendNotification);
+        lufsI.setText(String(a.lufsI, 1), dontSendNotification);
+        lufsM.setText(String(a.lufsM, 1), dontSendNotification);
+    }
+    void resized() override
+    {
+        auto r = body(); btn.setBounds(r.removeFromRight(110).reduced(4, 10));
+        Label* v[] = { &key, &freq, &len, &peak, &lufsI, &lufsM };
+        const int w = r.getWidth() / 6;
+        for (int i = 0; i < 6; ++i) { auto c = Rectangle<int>(r.getX() + i * w, r.getY(), w, r.getHeight()); cap[i].setBounds(c.removeFromTop(16)); v[i]->setBounds(c); }
+    }
+};
+
+struct MasterPage : Component
+{
+    UtilityPanel util; InflatorPanel infl; LimiterPanel lim; KickInfoPanel info;
+    ScopeView scope; SpectrumView spec; TextButton mB { "MID" }, sB { "SIDE" }, bB { "MID + SIDE" };
+    Panel scopeP { "OSCILLOSCOPE" }, specP { "SPECTRUM" };
+    bool analysed = false;
+    explicit MasterPage(HardKickProcessor& p) : util(p), infl(p), lim(p), info(p), scope(p), spec(p)
+    {
+        addAndMakeVisible(util); addAndMakeVisible(infl); addAndMakeVisible(lim); addAndMakeVisible(info); addAndMakeVisible(scopeP); addAndMakeVisible(specP);
         addAndMakeVisible(scope); addAndMakeVisible(spec);
         spec.mode = 2;
         int k = 0; for (auto* b : { &mB, &sB, &bB })
         { b->setClickingTogglesState(true); b->setRadioGroupId(777); addAndMakeVisible(*b); const int mode = k++; b->onClick = [this, mode] { spec.mode = mode; }; }
         bB.setToggleState(true, dontSendNotification);
     }
+    void visibilityChanged() override
+    {
+        if (isVisible() && !analysed) { analysed = true; MessageManager::callAsync([sp = SafePointer<MasterPage>(this)] { if (sp != nullptr) sp->info.analyse(); }); }
+    }
     void resized() override
     {
-        auto r = getLocalBounds().reduced(8);
-        scope.setBounds(r.removeFromTop((int) (r.getHeight() * 0.58f)).reduced(0, 4));
-        auto bar = r.removeFromTop(26);
+        auto r = getLocalBounds().reduced(4);
+        auto left = r.removeFromLeft(400);
+        const int h = left.getHeight();
+        util.setBounds(left.removeFromTop((int) (h * 0.32f)).reduced(3));
+        infl.setBounds(left.removeFromTop((int) (h * 0.30f)).reduced(3));
+        lim.setBounds(left.reduced(3));
+        info.setBounds(r.removeFromTop(86).reduced(3));
+        auto top = r.removeFromTop((int) (r.getHeight() * 0.5f)).reduced(3);
+        scopeP.setBounds(top); scope.setBounds(top.reduced(6).withTrimmedTop(20));
+        auto bot = r.reduced(3);
+        specP.setBounds(bot);
+        auto inner = bot.reduced(6).withTrimmedTop(20);
+        auto bar = inner.removeFromTop(26);
         mB.setBounds(bar.removeFromLeft(70).reduced(2)); sB.setBounds(bar.removeFromLeft(70).reduced(2)); bB.setBounds(bar.removeFromLeft(110).reduced(2));
-        spec.setBounds(r.reduced(0, 4));
+        spec.setBounds(inner);
     }
 };
 
@@ -60,16 +138,17 @@ struct IntroOverlay : Component
     IntroOverlay()
     {
         steps = {
-            { "Welcome to HardKick", "A synthesizer built for crafting hardstyle kicks.\nWorkflow: design the sound (SOUND), shape pitch and amplitude (ENV), filter (FILTER), modulate (MOD), process with FX, then export.\nThis tour takes less than a minute.", 0, {} },
-            { "1. Top bar", "Pick a factory preset, save or load your own, and press KICK to hear the sound without MIDI.\nExport WAV renders the kick to a 24-bit file ready for your DAW.", 0, { 0.f, 0.f, 1.f, 0.07f } },
-            { "2. Oscillators", "Three wavetable or sampler oscillators. Each has two Warp slots (FM, Sync, Bend, Fold...), unison with detune and blend, INV (polarity), PE Stretch and your own wavetables (Import WT...). The preview shows warp and unison changes live.", 0, { 0.f, 0.07f, 1.f, 0.51f } },
-            { "3. Noise, Transient and Sub", "Extra kick layers: Noise for air and grit, Transient for the attack click (or your own sample) and Sub for the low-end body. On the right, the amplitude envelope (AMP ENV).", 0, { 0.f, 0.575f, 1.f, 0.245f } },
-            { "4. Envelopes and Pitch", "The pitch curve defines the classic kick drop: double-click to add or remove points and drag the squares to bend it. ENV 1-3 below are modulation envelopes.", 1, { 0.f, 0.07f, 0.62f, 0.42f } },
-            { "5. Filters", "Two filters, in series or parallel. Every source (OSC 1-3, Noise, Transient, Sub) can be routed to either one with the buttons at the bottom.", 2, { 0.f, 0.07f, 1.f, 0.7f } },
-            { "6. Modulation", "8 LFOs, 4 macros and a 16-slot matrix: choose a source, a destination and an amount to make any parameter move on its own.", 3, { 0.f, 0.07f, 1.f, 0.7f } },
-            { "7. Effects", "Unlimited FX chain: add, drag to reorder, B = bypass. Includes 22 distortion modes, clipper, OTT, compressors, reverbs, convolver, delays, an 8-band visual EQ and more. Right-click any FX knob to assign it to an FX Auto slot for DAW automation.", 4, { 0.f, 0.07f, 0.26f, 0.7f } },
-            { "8. Scope", "Oscilloscope and spectrum of the kick you just played. Use it to check the waveform, the attack and the harmonics.", 5, { 0.f, 0.07f, 1.f, 0.7f } },
-            { "9. Master", "Volume, pan, width, mid/side, mono-below and a limiter with ceiling. The keyboard at the bottom lets you test notes. Done! You can replay this tour with the ? button.", 0, { 0.f, 0.78f, 1.f, 0.22f } } };
+            { "Welcome to HardKick", "A synthesizer built for crafting hardstyle kicks.\nTabs: MAIN (sound design), ENV (pitch and volume curves), LFO, FX, MASTER (final level, analysis) and MATRIX (advanced routing).\nThis tour takes less than a minute.", 0, {} },
+            { "1. Top bar", "Pick a preset (listed alphabetically), save or load your own, and press KICK to hear the sound without MIDI.\nVOL is the master volume. Export WAV opens the export options.", 0, { 0.f, 0.f, 1.f, 0.06f } },
+            { "2. Modulation bar", "Drag any source (LFO, ENV, MACRO, VEL...) onto any knob to modulate it, like in Serum. A coloured ring appears: drag the ring up/down to change the amount, double-click it to remove. Right-click a knob to type a value.", 0, { 0.f, 0.055f, 1.f, 0.04f } },
+            { "3. Oscillators", "Position, Unison, Detune and Pan on top; Octave, Semi, Fine and Level below. Drag on the waveform to change Position. Warp slots only show an amount knob when they are active. Press + on any visual to enlarge it.", 0, { 0.f, 0.1f, 0.75f, 0.45f } },
+            { "4. Start time", "Drag the bars to choose when each sound begins (in milliseconds). Double-click a bar to reset it.", 0, { 0.f, 0.56f, 1.f, 0.1f } },
+            { "5. Sub, Transient and Filters", "Sub for low end. Transient for the click: drag the lines on its waveform. Two filters: switch on the sources you want to send to each one.", 0, { 0.f, 0.67f, 1.f, 0.33f } },
+            { "6. Envelopes and Pitch", "The pitch curve defines the classic kick drop: double-click to add or remove points and drag the squares to bend it. AMP ENVELOPE shapes the volume; ENV 1-3 are modulation envelopes.", 1, { 0.f, 0.07f, 1.f, 0.5f } },
+            { "7. LFOs", "Eight LFOs, all visible. Pick a shape, set the rate (or BPM sync) and drag the LFO chip from the modulation bar onto any knob. Macros are on the right.", 2, { 0.f, 0.07f, 1.f, 0.9f } },
+            { "8. Effects", "Unlimited FX chain, listed alphabetically in the Add menu: drag to reorder, B = bypass. Distortion (with Zero Square), OTT, compressors, reverbs, convolver with kick tails, delays, Hyper / Dimension, 8-band EQ and more. Turn on ENV in any FX to draw when it is active after the note starts.", 3, { 0.f, 0.07f, 0.26f, 0.9f } },
+            { "9. Master", "Utility, Inflator (soft clipper to get louder), limiter (off by default), oscilloscope, Mid/Side spectrum and kick analysis: note, LUFS, peak and length.", 4, { 0.f, 0.07f, 1.f, 0.9f } },
+            { "10. Matrix", "Everything you drag onto a knob also shows up here, where you can fine-tune sources, destinations and amounts. Done! Replay this tour with the ? button.", 5, { 0.f, 0.07f, 1.f, 0.9f } } };
         for (auto* b : { &prev, &next, &skip }) addAndMakeVisible(*b);
         prev.onClick = [this] { go(cur - 1); };
         next.onClick = [this] { if (cur + 1 >= (int) steps.size()) setVisible(false); else go(cur + 1); };
@@ -124,39 +203,46 @@ struct IntroOverlay : Component
     }
 };
 
-class MainView : public Component, public Timer
+class MainView : public Component, public Timer, public DragAndDropContainer
 {
 public:
     explicit MainView(HardKickProcessor& p)
-        : proc(p), sound(p), env(p), filter(p), mod(p), fxPage(p), scopePg(p), master(p), keys(p.keyState, MidiKeyboardComponent::horizontalKeyboard)
+        : proc(p), sound(p), env(p), lfoPg(p), mod(p), fxPage(p), masterPg(p), modBar(p), keys(p.keyState, MidiKeyboardComponent::horizontalKeyboard)
     {
         setLookAndFeel(&lnf);
         titleLbl.setText("HARDKICK", dontSendNotification);
         titleLbl.setFont(Font(FontOptions(22.f, Font::bold))); titleLbl.setColour(Label::textColourId, col::accent);
         addAndMakeVisible(titleLbl);
 
-        for (int i = 0; i < HardKickProcessor::factoryPresetNames().size(); ++i) presetBox.addItem(HardKickProcessor::factoryPresetNames()[i], i + 1);
-        presetBox.onChange = [this] { const int i = presetBox.getSelectedItemIndex(); if (i >= 0) proc.applyFactoryPreset(i); };
+        presetOrder = sortedOrder(HardKickProcessor::factoryPresetNames());
+        for (int i : presetOrder) presetBox.addItem(HardKickProcessor::factoryPresetNames()[i], i + 1);
+        presetBox.onChange = [this] { const int i = presetBox.getSelectedId() - 1; if (i >= 0) proc.applyFactoryPreset(i); };
         addAndMakeVisible(presetBox);
         prevBtn.onClick = [this] { stepPreset(-1); }; nextBtn.onClick = [this] { stepPreset(1); };
-        saveBtn.onClick = [this] { savePreset(); }; loadBtn.onClick = [this] { loadPreset(); };
+        saveBtn.onClick = [this] { openBrowser(); }; loadBtn.onClick = [this] { openBrowser(); };
+        saveBtn.setTooltip("Open the preset browser: save into your own folders, add info (note, BPM, description)");
         exportBtn.onClick = [this] { exportWav(); };
-        for (auto* b : { &prevBtn, &nextBtn, &saveBtn, &loadBtn, &exportBtn, &kickBtn }) addAndMakeVisible(*b);
+        for (auto* b : { &prevBtn, &nextBtn, &saveBtn, &loadBtn, &exportBtn, &kickBtn, &regenBtn, &undoBtn }) addAndMakeVisible(*b);
+        regenBtn.setTooltip("Keeps a copy of your sound and creates a similar variation. UNDO goes back."); undoBtn.setEnabled(false);
+        regenBtn.onClick = [this] { proc.regenerate(0.18f); undoBtn.setEnabled(true); };
+        undoBtn.onClick = [this] { proc.undoRegenerate(); undoBtn.setEnabled(proc.regenDepth() > 0); };
         kickBtn.onStateChange = [this]
         {
             if (kickBtn.isDown() && playing < 0) { playing = (int) rawParam(proc.apvts, "g_root"); proc.keyState.noteOn(1, playing, 1.f); }
             else if (!kickBtn.isDown() && playing >= 0) { proc.keyState.noteOff(1, playing, 0.f); playing = -1; }
         };
 
-        const char* names[] = { "SOUND", "ENV", "FILTER", "MOD", "FX", "SCOPE" };
-        Component* pg[] = { &sound, &env, &filter, &mod, &fxPage, &scopePg };
+        const char* names[] = { "MAIN", "ENV", "LFO", "FX", "MASTER", "MATRIX" };
+        Component* pg[] = { &sound, &env, &lfoPg, &fxPage, &masterPg, &mod };
         for (int i = 0; i < 6; ++i)
         {
             tabs[i].setButtonText(names[i]); tabs[i].setClickingTogglesState(true); tabs[i].setRadioGroupId(4242);
             tabs[i].onClick = [this, i] { showTab(i); };
             addAndMakeVisible(tabs[i]); addChildComponent(*pg[i]); pages[i] = pg[i];
         }
-        addAndMakeVisible(master);
+        addAndMakeVisible(modBar);
+        volLbl.setText("VOL", dontSendNotification); volLbl.setColour(Label::textColourId, col::dim); volLbl.setFont(Font(FontOptions(11.f, Font::bold))); addAndMakeVisible(volLbl);
+        vol.setSliderStyle(Slider::LinearHorizontal); vol.setTextBoxStyle(Slider::TextBoxRight, false, 52, 18); volAtt = std::make_unique<APVTS::SliderAttachment>(p.apvts, "m_gain", vol); vol.setTextBoxStyle(Slider::NoTextBox, false, 0, 0); vol.setPopupDisplayEnabled(true, true, nullptr); vol.setNumDecimalPlacesToDisplay(1); vol.setTextValueSuffix(" dB"); addAndMakeVisible(vol);
         addAndMakeVisible(helpBtn); addChildComponent(intro);
         helpBtn.onClick = [this] { intro.start(); };
         intro.onTab = [this](int t) { tabs[t].setToggleState(true, dontSendNotification); showTab(t); };
@@ -178,9 +264,21 @@ public:
 
     void stepPreset(int d)
     {
-        const int n = presetBox.getNumItems();
-        if (n > 0) proc.applyFactoryPreset((((presetBox.getSelectedItemIndex() < 0 ? 0 : presetBox.getSelectedItemIndex()) + d) % n + n) % n);
-        presetBox.setSelectedItemIndex(proc.getCurrentProgram(), dontSendNotification);
+        const int n = (int) presetOrder.size(); if (n == 0) return;
+        int pos = 0; for (int k = 0; k < n; ++k) if (presetOrder[(size_t) k] == proc.getCurrentProgram()) pos = k;
+        proc.applyFactoryPreset(presetOrder[(size_t) (((pos + d) % n + n) % n)]);
+        presetBox.setSelectedId(proc.getCurrentProgram() + 1, dontSendNotification);
+    }
+
+    void openBrowser()
+    {
+        auto* b = new PresetBrowser(proc);
+        Component::SafePointer<MainView> sp(this);
+        b->onPresetLoaded = [sp] { if (sp != nullptr) { sp->presetBox.setSelectedId(sp->proc.getCurrentProgram() + 1, dontSendNotification); sp->repaint(); } };
+        DialogWindow::LaunchOptions o;
+        o.content.setOwned(b); o.dialogTitle = "HardKick Presets"; o.dialogBackgroundColour = col::bg;
+        o.escapeKeyTriggersCloseButton = true; o.useNativeTitleBar = true; o.resizable = false;
+        o.launchAsync();
     }
 
     void savePreset()
@@ -207,20 +305,53 @@ public:
 
     void exportWav()
     {
+        auto* w = new AlertWindow("Export WAV", "Render the current kick to an audio file.", MessageBoxIconType::NoIcon);
+        w->addTextEditor("len", expOpts.lengthSec > 0.f ? String(expOpts.lengthSec * 1000.f, 0) : "auto", "Length in ms  (auto = detects the end of the tail)");
+        w->addTextEditor("hold", String(expOpts.holdMs, 0), "Note length in ms  (release and FX tail come after)");
+        w->addComboBox("bits", { "16-bit", "24-bit", "32-bit float" }, "Bit depth");
+        w->addComboBox("norm", { "Off", "-0.1 dB", "-0.3 dB", "-1 dB", "-3 dB" }, "Normalize peak to");
+        w->addComboBox("ch", { "Stereo", "Mono" }, "Channels");
+        w->addTextEditor("fade", String(expOpts.fadeMs, 0), "Final fade-out in ms");
+        w->addComboBox("dc", { "Remove DC offset", "Keep as is" }, "DC");
+        w->getComboBoxComponent("bits")->setSelectedItemIndex(expOpts.bits == 16 ? 0 : (expOpts.bits == 24 ? 1 : 2));
+        const float nd[] = { 0.f, -0.1f, -0.3f, -1.f, -3.f };
+        int ni = 0; if (expOpts.normalize) for (int i = 1; i < 5; ++i) if (std::abs(nd[i] - expOpts.normDb) < 0.01f) ni = i;
+        w->getComboBoxComponent("norm")->setSelectedItemIndex(ni);
+        w->getComboBoxComponent("ch")->setSelectedItemIndex(expOpts.mono ? 1 : 0);
+        w->getComboBoxComponent("dc")->setSelectedItemIndex(expOpts.removeDc ? 0 : 1);
+        w->addButton("Export...", 1, KeyPress(KeyPress::returnKey)); w->addButton("Cancel", 0, KeyPress(KeyPress::escapeKey));
+        Component::SafePointer<MainView> sp(this);
+        w->enterModalState(true, ModalCallbackFunction::create([sp, w](int r)
+        {
+            if (sp == nullptr || r != 1) return;
+            auto& o = sp->expOpts;
+            const String ls = w->getTextEditorContents("len").trim();
+            o.lengthSec = ls.equalsIgnoreCase("auto") || ls.isEmpty() ? 0.f : jlimit(0.05f, 30.f, ls.getFloatValue() * 0.001f);
+            o.holdMs = jlimit(20.f, 20000.f, w->getTextEditorContents("hold").getFloatValue());
+            o.fadeMs = jlimit(0.f, 2000.f, w->getTextEditorContents("fade").getFloatValue());
+            const int bi = w->getComboBoxComponent("bits")->getSelectedItemIndex(); o.bits = bi == 0 ? 16 : (bi == 1 ? 24 : 32);
+            const float nd2[] = { 0.f, -0.1f, -0.3f, -1.f, -3.f }; const int ni2 = w->getComboBoxComponent("norm")->getSelectedItemIndex();
+            o.normalize = ni2 > 0; o.normDb = nd2[jlimit(0, 4, ni2)];
+            o.mono = w->getComboBoxComponent("ch")->getSelectedItemIndex() == 1;
+            o.removeDc = w->getComboBoxComponent("dc")->getSelectedItemIndex() == 0;
+            sp->pickExportFile();
+        }), true);
+    }
+
+    void pickExportFile()
+    {
         chooser = std::make_unique<FileChooser>("Export kick as WAV", File::getSpecialLocation(File::userDocumentsDirectory).getChildFile(proc.presetName + ".wav"), "*.wav");
         Component::SafePointer<MainView> sp(this);
         chooser->launchAsync(FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting,
                              [sp](const FileChooser& fc)
                              {
                                  if (sp == nullptr || fc.getResult() == File()) return;
-                                 auto& a = sp->proc.apvts;
-                                 float secs = (rawParam(a, "a_att") + rawParam(a, "a_hold") + rawParam(a, "a_dec") + rawParam(a, "a_rel")) / 1000.f * 1.15f + 0.15f;
-                                 if (!sp->proc.fx.snapshot().empty()) secs += 0.5f;
-                                 secs = jlimit(0.4f, 8.f, secs);
                                  auto f = fc.getResult().withFileExtension("wav");
-                                 const bool ok = sp->proc.exportKick(f, secs, (int) rawParam(a, "g_root"));
-                                 AlertWindow::showMessageBoxAsync(ok ? MessageBoxIconType::InfoIcon : MessageBoxIconType::WarningIcon, "Export WAV",
-                                                                  ok ? "Saved " + f.getFullPathName() + String("  (") + String(secs, 2) + " s, 24-bit)" : "Could not write " + f.getFullPathName());
+                                 const auto res = sp->proc.exportKick(f, sp->expOpts);
+                                 AlertWindow::showMessageBoxAsync(res.ok ? MessageBoxIconType::InfoIcon : MessageBoxIconType::WarningIcon, "Export WAV",
+                                                                  res.ok ? "Saved " + f.getFullPathName() + "\n" + String(res.seconds, 2) + " s, " + String(sp->expOpts.bits) + "-bit, "
+                                                                           + (sp->expOpts.mono ? "mono" : "stereo") + ", peak " + String(res.peakDb, 1) + " dB"
+                                                                         : "Could not export: " + res.error);
                              });
     }
 
@@ -240,21 +371,23 @@ public:
     {
         auto r = getLocalBounds();
         auto bar = r.removeFromTop(48).reduced(8, 7);
-        titleLbl.setBounds(bar.removeFromLeft(130));
-        prevBtn.setBounds(bar.removeFromLeft(28)); presetBox.setBounds(bar.removeFromLeft(230).reduced(2, 0)); nextBtn.setBounds(bar.removeFromLeft(28));
+        titleLbl.setBounds(bar.removeFromLeft(118));
+        prevBtn.setBounds(bar.removeFromLeft(26)); presetBox.setBounds(bar.removeFromLeft(190).reduced(2, 0)); nextBtn.setBounds(bar.removeFromLeft(26));
         bar.removeFromLeft(6);
-        saveBtn.setBounds(bar.removeFromLeft(58).reduced(2, 0)); loadBtn.setBounds(bar.removeFromLeft(58).reduced(2, 0));
+        saveBtn.setBounds(bar.removeFromLeft(50).reduced(2, 0)); loadBtn.setBounds(bar.removeFromLeft(50).reduced(2, 0));
+        regenBtn.setBounds(bar.removeFromLeft(100).reduced(2, 0)); undoBtn.setBounds(bar.removeFromLeft(56).reduced(2, 0));
         exportBtn.setBounds(bar.removeFromRight(110).reduced(2, 0));
+        vol.setBounds(bar.removeFromRight(110).reduced(2, 0)); volLbl.setBounds(bar.removeFromRight(28));
         helpBtn.setBounds(bar.removeFromRight(32).reduced(2, 0));
         kickBtn.setBounds(bar.removeFromRight(80).reduced(2, 0));
         bar.removeFromRight(10);
-        const int tw = jmin(96, bar.getWidth() / 6);
+        const int tw = jmin(88, bar.getWidth() / 6);
         const int total = tw * 6;
         auto tb = bar.withSizeKeepingCentre(total, bar.getHeight());
         for (int i = 0; i < 6; ++i) tabs[i].setBounds(tb.removeFromLeft(tw).reduced(2, 0));
 
-        keys.setBounds(r.removeFromBottom(46));
-        master.setBounds(r.removeFromBottom(132).reduced(6, 3));
+        keys.setBounds(r.removeFromBottom(40));
+        modBar.setBounds(r.removeFromTop(30));
         for (auto* p : pages) p->setBounds(r);
         intro.setBounds(getLocalBounds());
     }
@@ -264,12 +397,13 @@ private:
     IntroOverlay intro; TextButton helpBtn { "?" };
     HardKickProcessor& proc;
     Label titleLbl;
-    ComboBox presetBox;
-    TextButton prevBtn { "<" }, nextBtn { ">" }, saveBtn { "Save" }, loadBtn { "Load" }, exportBtn { "Export WAV" }, kickBtn { "KICK" };
+    ComboBox presetBox; std::vector<int> presetOrder;
+    TextButton prevBtn { "<" }, nextBtn { ">" }, saveBtn { "Save" }, loadBtn { "Presets" }, exportBtn { "Export WAV" }, kickBtn { "KICK" }, regenBtn { "REGENERATE" }, undoBtn { "UNDO" };
     TextButton tabs[6];
-    SoundPage sound; EnvPage env; FilterPage filter; ModPage mod; FxPage fxPage; ScopePage scopePg;
+    SoundPage sound; EnvPage env; LfoPage lfoPg; ModPage mod; FxPage fxPage; MasterPage masterPg; ModBar modBar;
+    Slider vol; Label volLbl; std::unique_ptr<APVTS::SliderAttachment> volAtt;
+    HardKickProcessor::ExportOptions expOpts;
     Component* pages[6] {};
-    MasterPanel master;
     MidiKeyboardComponent keys;
     std::unique_ptr<FileChooser> chooser;
     int playing = -1;
@@ -281,8 +415,8 @@ HardKickEditor::HardKickEditor(HardKickProcessor& p) : AudioProcessorEditor(&p),
     view = std::make_unique<hkui::MainView>(p);
     addAndMakeVisible(*view);
     setResizable(true, true);
-    setResizeLimits(1100, 740, 2400, 1400);
-    setSize(1360, 880);
+    setResizeLimits(1100, 760, 2400, 1500);
+    setSize(1400, 940);
 }
 
 HardKickEditor::~HardKickEditor() = default;

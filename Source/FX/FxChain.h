@@ -1,6 +1,7 @@
 #pragma once
 #include "../Params.h"
 #include "../DSP/Filters.h"
+#include "../DSP/Curve.h"
 #include <memory>
 #include <atomic>
 
@@ -10,7 +11,7 @@ constexpr int kFxParams = 64;
 constexpr int kEqBands = 8;
 constexpr int kEqOutIdx = 48;
 
-enum FxType { FX_Dist, FX_Clip, FX_Comp, FX_OTT, FX_Reverb, FX_Punch, FX_Delay, FX_Chorus, FX_Flanger, FX_Phaser, FX_Filter, FX_EQ, FX_Util, FX_Conv, FX_Shaper, FX_Decim, FX_Gate, FX_Limiter, FX_Trem, FX_Ring, FX_MS, FX_Count };
+enum FxType { FX_Dist, FX_Clip, FX_Comp, FX_OTT, FX_Reverb, FX_Punch, FX_Delay, FX_Chorus, FX_Flanger, FX_Phaser, FX_Filter, FX_EQ, FX_Util, FX_Conv, FX_Shaper, FX_Decim, FX_Gate, FX_Limiter, FX_Trem, FX_Ring, FX_MS, FX_Hyper, FX_Count };
 
 struct FxParamInfo
 {
@@ -25,7 +26,7 @@ const juce::String& fxName(int type);
 const std::vector<FxParamInfo>& fxParams(int type);
 inline float dbToGain(float db) noexcept { return std::pow(10.f, db * 0.05f); }
 
-struct FxContext { double bpm = 140.0; };
+struct FxContext { double bpm = 140.0; double noteTime = 0.0; };   // noteTime: segundos desde el ultimo note-on (inicio del bloque)
 
 class FxUnit
 {
@@ -39,6 +40,10 @@ public:
 
     float get(int i) const noexcept { return p[i].load(std::memory_order_relaxed); }
     void set(int i, float v) noexcept { p[i].store(v, std::memory_order_relaxed); }
+    // Mix Envelope: curva (tiempo desde la nota) que mezcla seco/efecto, p.ej. para un Reverb Punch que solo suena al inicio
+    std::atomic<bool> envOn { false };
+    std::atomic<float> envTime { 400.f };   // ms que abarca la curva
+    hk::CurveData envCurve;
     juce::String extra;                       // estado de texto extra (p.ej. ruta de IR); solo hilo UI
     virtual void restoreExtra() {}
     virtual bool loadFile(const juce::File&) { return false; }
@@ -82,6 +87,7 @@ public:
     void clear();
     std::atomic<int> revision { 0 };
     const std::atomic<float>* autoSrc[8] {};
+    std::vector<float> envDry[2];
 
 private:
     void publish(std::shared_ptr<Vec> v);

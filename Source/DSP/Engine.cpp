@@ -23,10 +23,10 @@ void EngineParams::bind(juce::AudioProcessorValueTreeState& a)
         s.blend = getP(a, p + "blend"); s.spread = getP(a, p + "spread");
         s.w1m = getP(a, p + "w1m"); s.w1a = getP(a, p + "w1a"); s.w2m = getP(a, p + "w2m"); s.w2a = getP(a, p + "w2a");
         s.pe = getP(a, p + "pe"); s.track = getP(a, p + "track"); s.pol = getP(a, p + "pol"); s.stretch = getP(a, p + "stretch"); s.fmsrc = getP(a, p + "fmsrc"); s.fmratio = getP(a, p + "fmratio");
-        s.sstart = getP(a, p + "sstart"); s.sloop = getP(a, p + "sloop"); s.sroot = getP(a, p + "sroot"); s.strack = getP(a, p + "strack");
+        s.sstart = getP(a, p + "sstart"); s.sloop = getP(a, p + "sloop"); s.sroot = getP(a, p + "sroot"); s.strack = getP(a, p + "strack"); s.delay = getP(a, p + "delay");
     }
     nOn = getP(a, "n_on"); nType = getP(a, "n_type"); nLevel = getP(a, "n_level"); nAtt = getP(a, "n_att");
-    nDec = getP(a, "n_dec"); nHp = getP(a, "n_hp"); nLp = getP(a, "n_lp"); nWidth = getP(a, "n_width");
+    nDec = getP(a, "n_dec"); nHp = getP(a, "n_hp"); nLp = getP(a, "n_lp"); nWidth = getP(a, "n_width"); nDelay = getP(a, "n_delay"); sDelay = getP(a, "s_delay");
     tOn = getP(a, "t_on"); tType = getP(a, "t_type"); tLevel = getP(a, "t_level"); tFreq = getP(a, "t_freq");
     tDec = getP(a, "t_dec"); tPan = getP(a, "t_pan"); tSstart = getP(a, "t_sstart");
     tDrop = getP(a, "t_drop"); tDrive = getP(a, "t_drive"); tHp = getP(a, "t_hp"); tAtt = getP(a, "t_att"); tDelay = getP(a, "t_delay");
@@ -334,6 +334,7 @@ private:
         ms[S_PitchEnv] = pitchEnvValue;
         ms[S_AmpEnv] = ampEnv.level;
 
+        for (int k = 1; k < S_Count; ++k) shared->liveSrc[k].store(ms[k], std::memory_order_relaxed);
         std::fill(std::begin(dm), std::end(dm), 0.f);
         for (int i = 0; i < kNumMod; ++i)
         {
@@ -464,8 +465,10 @@ private:
             if (!r.on) { prevOut[o] = 0.f; continue; }
             const auto& sp = P->osc[o];
             float fl = 0.f, fr = 0.f;
+            const float dly = sp.delay() * 0.001f;
+            if (t < dly) { prevOut[o] = 0.f; continue; }   // el oscilador aun no ha empezado
             float pv = peVal;
-            if (peOn && r.stretch != 1.f) pv = shared->pitchCurve.lookup(std::min(1.f, t / (peTimeS * r.stretch)));
+            if (peOn && (r.stretch != 1.f || dly > 0.f)) pv = shared->pitchCurve.lookup(std::min(1.f, (t - dly) / (peTimeS * r.stretch)));
             const float semis = r.semis + peAmt * pv * r.peFollow;
             if (r.mode == 0)
             {
@@ -534,7 +537,7 @@ private:
         for (int o = 0; o < kNumOsc; ++o) prevOut[o] = oscMono[o];
 
         // noise
-        if (nLevel > 0.f)
+        if (nLevel > 0.f && t >= P->nDelay() * 0.001f)
         {
             nT += invSr;
             const float att = nAttS > 0.f ? std::min(1.f, nT / nAttS) : 1.f;
@@ -595,7 +598,7 @@ private:
         }
 
         // sub
-        if (subLevel > 0.f)
+        if (subLevel > 0.f && t >= P->sDelay() * 0.001f)
         {
             const float f = subHz * std::exp2(((float) subOct * 12.f + peSemis * subPe) / 12.f);
             subPh = frac(subPh + f * invSr);
@@ -606,7 +609,7 @@ private:
                 case 2: y = fastTanh(3.f * std::sin(kTwoPi * subPh)); break;
                 default: y = std::sin(kTwoPi * subPh); break;
             }
-            const float env = subDecS < 4.9f ? std::exp(-t / std::max(0.005f, subDecS)) : 1.f;
+            const float env = subDecS < 29.9f ? std::exp(-(t - P->sDelay() * 0.001f) / std::max(0.005f, subDecS)) : 1.f;
             src[5][0] = src[5][1] = y * subLevel * env;
         }
 

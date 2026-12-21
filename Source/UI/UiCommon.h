@@ -100,24 +100,91 @@ public:
     Font getPopupMenuFont() override { return Font(FontOptions(13.f)); }
 };
 
+// ------------------------------------------------------------------------ modulacion estilo Serum
+inline Colour srcColour(int src)
+{
+    if (src >= hk::S_Lfo1 && src < hk::S_Lfo1 + hk::kNumLfo) return Colour(0xffff7be0);
+    if (src >= hk::S_Env1 && src < hk::S_Env1 + hk::kNumEnv) return Colour(0xff4de3d0);
+    if (src >= hk::S_Macro1 && src < hk::S_Macro1 + hk::kNumMacro) return Colour(0xffffb84d);
+    return Colour(0xffa8e05f);
+}
+
+inline int dstForParam(const String& id)
+{
+    using namespace hk;
+    if (id.length() > 3 && id[0] == 'o' && CharacterFunctions::isDigit(id[1]) && id[2] == '_')
+    {
+        const int o = id.substring(1, 2).getIntValue() - 1; if (o < 0 || o >= kNumOsc) return 0;
+        const String k = id.substring(3); const int base = D_OscBase + o * OD_N;
+        if (k == "pos") return base + OD_Pos;
+        if (k == "w1a") return base + OD_W1;
+        if (k == "w2a") return base + OD_W2;
+        if (k == "level") return base + OD_Level;
+        if (k == "det") return base + OD_Detune;
+        if (k == "blend") return base + OD_Blend;
+        if (k == "pan") return base + OD_Pan;
+        if (k == "semi" || k == "fine" || k == "oct") return base + OD_Pitch;
+        return 0;
+    }
+    if (id == "n_level") return D_Noise; if (id == "t_level") return D_Trans; if (id == "s_level") return D_Sub;
+    if (id == "f1_cut") return D_F1Cut; if (id == "f1_res") return D_F1Res; if (id == "f1_drive") return D_F1Drive; if (id == "f1_mix") return D_F1Mix;
+    if (id == "f2_cut") return D_F2Cut; if (id == "f2_res") return D_F2Res; if (id == "f2_drive") return D_F2Drive; if (id == "f2_mix") return D_F2Mix;
+    if (id == "pe_amt") return D_PEAmt; if (id == "pe_time") return D_PETime; if (id == "g_tune") return D_Tune;
+    return 0;
+}
+
 // ------------------------------------------------------------------------ widgets de parámetro
-struct Knob : Component
+struct Knob : Component, DragAndDropTarget, Timer
 {
     Slider s { Slider::RotaryHorizontalVerticalDrag, Slider::TextBoxBelow };
     Label cap;
     std::unique_ptr<APVTS::SliderAttachment> att;
+    HardKickProcessor* proc = nullptr; int dst = 0; bool hovering = false, hover = false; String name;
+    void mouseEnter(const MouseEvent&) override { hover = true; cap.setText(s.getTextFromValue(s.getValue()), dontSendNotification); cap.setColour(Label::textColourId, col::accent2); }
+    void mouseExit(const MouseEvent&) override { hover = false; cap.setText(name, dontSendNotification); cap.setColour(Label::textColourId, col::dim); }
+    struct ModInfo { int slot, src; float amt; };
+    std::vector<ModInfo> mods;
+    struct Ring : Component
+    {
+        Knob& k; int dragSlot = -1; float startAmt = 0.f; Rectangle<float> area;
+        explicit Ring(Knob& kk) : k(kk) {}
+        bool hitTest(int x, int y) override
+        {
+            if (k.mods.empty()) return false;
+            const auto c = k.knobArea().getCentre(); const float rad = k.knobRadius();
+            const float d = c.getDistanceFrom(Point<float>((float) x, (float) y));
+            return d >= rad - 9.f && d <= rad + 4.f;
+        }
+        void mouseDown(const MouseEvent& e) override
+        {
+            if (k.mods.empty()) return;
+            if (e.mods.isPopupMenu()) { k.showModMenu(); return; }
+            dragSlot = k.mods.back().slot; startAmt = k.mods.back().amt;
+        }
+        void mouseDrag(const MouseEvent& e) override
+        {
+            if (dragSlot < 0 || k.proc == nullptr) return;
+            const float v = jlimit(-1.f, 1.f, startAmt - (float) e.getDistanceFromDragStartY() / 120.f);
+            k.proc->setParamReal("mm" + String(dragSlot + 1) + "_amt", v);
+            k.refreshMods(); k.repaint();
+        }
+        void mouseUp(const MouseEvent&) override { dragSlot = -1; }
+        void mouseDoubleClick(const MouseEvent&) override { if (! k.mods.empty() && k.proc != nullptr) { k.proc->removeMod(k.mods.back().slot); k.refreshMods(); k.repaint(); } }
+        MouseCursor getMouseCursor() override { return MouseCursor::UpDownResizeCursor; }
+    } ring { *this };
 
     Knob(APVTS& a, const String& id, const String& caption, const String& suffix = {})
     {
-        addAndMakeVisible(s); addAndMakeVisible(cap);
+        addAndMakeVisible(s); addAndMakeVisible(cap); addAndMakeVisible(ring);
         cap.setText(caption, dontSendNotification);
         cap.setJustificationType(Justification::centred);
         cap.setFont(Font(FontOptions(11.f)));
         cap.setColour(Label::textColourId, col::dim);
         cap.setInterceptsMouseClicks(false, false);
-        s.setTextBoxStyle(Slider::TextBoxBelow, false, 62, 14);
+        s.setTextBoxStyle(Slider::NoTextBox, false, 0, 0);
         s.setRotaryParameters(MathConstants<float>::pi * 1.25f, MathConstants<float>::pi * 2.75f, true);
         att = std::make_unique<APVTS::SliderAttachment>(a, id, s);
+        name = caption;
         const double span = s.getMaximum() - s.getMinimum();
         int dec = span >= 200.0 ? 0 : (span >= 20.0 ? 1 : 2);
         if (dynamic_cast<AudioParameterInt*>(a.getParameter(id)) != nullptr) dec = 0;
@@ -125,17 +192,133 @@ struct Knob : Component
         s.valueFromTextFunction = [](const String& t) { return t.getDoubleValue(); };
         s.updateText();
         s.setPopupDisplayEnabled(true, true, nullptr);
+        s.addMouseListener(this, false);
+        s.onValueChange = [this] { if (hover) cap.setText(s.getTextFromValue(s.getValue()), dontSendNotification); };
+        dst = dstForParam(id);
+        proc = dynamic_cast<HardKickProcessor*>(&a.processor);
+        if (dst > 0 && proc != nullptr) { refreshMods(); startTimerHz(15); }
     }
-    void resized() override { auto r = getLocalBounds(); cap.setBounds(r.removeFromTop(13)); s.setBounds(r); }
+
+    Rectangle<float> knobArea() const
+    {
+        return s.getBounds().toFloat().reduced(2.f);
+    }
+    float knobRadius() const { auto r = knobArea(); return jmin(r.getWidth(), r.getHeight()) * 0.5f - 3.f; }
+
+    void refreshMods()
+    {
+        if (proc == nullptr) return;
+        std::vector<ModInfo> n;
+        for (int i = 0; i < hk::kNumMod; ++i)
+        {
+            const String b = "mm" + String(i + 1) + "_";
+            if ((int) rawv(b + "dst") == dst && (int) rawv(b + "src") > 0) n.push_back({ i, (int) rawv(b + "src"), rawv(b + "amt") });
+        }
+        bool same = n.size() == mods.size();
+        for (size_t i = 0; same && i < n.size(); ++i) same = n[i].slot == mods[i].slot && n[i].src == mods[i].src && std::abs(n[i].amt - mods[i].amt) < 1.0e-4f;
+        if (!same) mods = std::move(n);
+    }
+    float rawv(const String& id) const { return *proc->apvts.getRawParameterValue(id); }
+
+    void timerCallback() override { if (isShowing()) { refreshMods(); if (!mods.empty()) repaint(); } }
+
+    void showModMenu()
+    {
+        PopupMenu m;
+        m.addItem(1, "Enter value...");
+        m.addItem(2, "Reset to default");
+        if (!mods.empty()) m.addSeparator();
+        for (auto& mi : mods)
+        {
+            m.addItem(1000 + mi.slot, "Remove  " + hk::srcNames()[mi.src] + "  (" + String((int) std::lround(mi.amt * 100.f)) + "%)");
+            m.addItem(2000 + mi.slot, "Invert  " + hk::srcNames()[mi.src]);
+        }
+        Component::SafePointer<Knob> sp(this);
+        m.showMenuAsync(PopupMenu::Options().withTargetComponent(this), [sp](int r)
+        {
+            if (sp == nullptr || r <= 0) return;
+            if (r == 1)
+            {
+                auto* w = new AlertWindow(sp->name, "Type a value", MessageBoxIconType::NoIcon);
+                w->addTextEditor("v", sp->s.getTextFromValue(sp->s.getValue()));
+                w->addButton("OK", 1, KeyPress(KeyPress::returnKey)); w->addButton("Cancel", 0, KeyPress(KeyPress::escapeKey));
+                w->enterModalState(true, ModalCallbackFunction::create([sp, w](int rr) { if (sp != nullptr && rr == 1) sp->s.setValue(sp->s.getValueFromText(w->getTextEditorContents("v")), sendNotificationSync); }), true);
+                return;
+            }
+            if (r == 2) { sp->s.setValue(sp->s.getDoubleClickReturnValue(), sendNotificationSync); return; }
+            if (sp->proc == nullptr) return;
+            if (r >= 2000) sp->proc->setParamReal("mm" + String(r - 2000 + 1) + "_amt", -sp->rawv("mm" + String(r - 2000 + 1) + "_amt"));
+            else sp->proc->removeMod(r - 1000);
+            sp->refreshMods(); sp->repaint();
+        });
+    }
+
+    void paintOverChildren(Graphics& g) override
+    {
+        if (dst <= 0) return;
+        const auto c = knobArea().getCentre(); const float rad = knobRadius();
+        const float a0 = MathConstants<float>::pi * 1.25f, a1 = MathConstants<float>::pi * 2.75f;
+        const float pos = (float) s.valueToProportionOfLength(s.getValue());
+        float rr = rad - 3.f;
+        for (auto& mi : mods)
+        {
+            const auto cl = srcColour(mi.src);
+            const float p2 = jlimit(0.f, 1.f, pos + mi.amt);
+            Path arc; arc.addCentredArc(c.x, c.y, rr, rr, 0.f, a0 + jmin(pos, p2) * (a1 - a0), a0 + jmax(pos, p2) * (a1 - a0), true);
+            g.setColour(cl.withAlpha(0.28f)); g.strokePath(arc, PathStrokeType(5.f, PathStrokeType::curved, PathStrokeType::rounded));
+            g.setColour(cl); g.strokePath(arc, PathStrokeType(2.4f, PathStrokeType::curved, PathStrokeType::rounded));
+            const float live = proc != nullptr ? proc->shared.liveSrc[mi.src].load(std::memory_order_relaxed) : 0.f;
+            const float pl = jlimit(0.f, 1.f, pos + live * mi.amt); const float an = a0 + pl * (a1 - a0);
+            g.setColour(Colours::white); g.fillEllipse(c.x + std::sin(an) * rr - 2.5f, c.y - std::cos(an) * rr - 2.5f, 5.f, 5.f);
+            rr -= 3.f;
+        }
+        if (hovering) { g.setColour(col::accent2.withAlpha(0.9f)); g.drawRoundedRectangle(getLocalBounds().toFloat().reduced(1.f), 5.f, 2.f); g.setColour(col::accent.withAlpha(0.12f)); g.fillRoundedRectangle(getLocalBounds().toFloat().reduced(1.f), 5.f); }
+    }
+
+    bool isInterestedInDragSource(const SourceDetails& d) override { return dst > 0 && proc != nullptr && d.description.toString().startsWith("mod:"); }
+    void itemDragEnter(const SourceDetails&) override { hovering = true; repaint(); }
+    void itemDragExit(const SourceDetails&) override { hovering = false; repaint(); }
+    void itemDropped(const SourceDetails& d) override
+    {
+        hovering = false;
+        const int src = d.description.toString().substring(4).getIntValue();
+        if (proc != nullptr && proc->assignMod(src, dst, 0.5f) < 0)
+            AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, "Modulation", "All 16 modulation slots are in use.");
+        refreshMods(); repaint();
+    }
+
+    void mouseDown(const MouseEvent& e) override { if (e.mods.isPopupMenu()) showModMenu(); }
+    void mouseDoubleClick(const MouseEvent&) override {}
+    void resized() override { auto r = getLocalBounds(); cap.setBounds(r.removeFromBottom(14)); s.setBounds(r); ring.setBounds(r); }
 };
+
+// Orden alfabetico de listas de opciones (se conserva la numeracion interna: el id del item es indice+1).
+// "Off"/"None" siempre primero; listas numericas (divisiones, 2x/4x...) no se ordenan.
+inline std::vector<int> sortedOrder(const StringArray& names)
+{
+    std::vector<int> o; for (int i = 0; i < names.size(); ++i) o.push_back(i);
+    int digits = 0; for (auto& n : names) if (n.isNotEmpty() && CharacterFunctions::isDigit(n[0])) ++digits;
+    if (digits * 2 >= names.size()) return o;
+    std::stable_sort(o.begin(), o.end(), [&](int a, int b)
+    {
+        const bool fa = names[a].equalsIgnoreCase("Off") || names[a].equalsIgnoreCase("None"), fb = names[b].equalsIgnoreCase("Off") || names[b].equalsIgnoreCase("None");
+        if (fa != fb) return fa;
+        return names[a].compareNatural(names[b], false) < 0;
+    });
+    return o;
+}
+inline void fillSorted(ComboBox& c, const StringArray& names) { for (int i : sortedOrder(names)) c.addItem(names[i], i + 1); }
 
 struct Combo : ComboBox
 {
-    std::unique_ptr<APVTS::ComboBoxAttachment> att;
+    std::unique_ptr<ParameterAttachment> att;
     Combo(APVTS& a, const String& id)
     {
-        if (auto* p = dynamic_cast<AudioParameterChoice*>(a.getParameter(id))) addItemList(p->choices, 1);
-        att = std::make_unique<APVTS::ComboBoxAttachment>(a, id, *this);
+        auto* par = a.getParameter(id);
+        if (auto* p = dynamic_cast<AudioParameterChoice*>(par)) fillSorted(*this, p->choices);
+        att = std::make_unique<ParameterAttachment>(*par, [this](float v) { setSelectedId((int) std::lround(v) + 1, dontSendNotification); });
+        att->sendInitialUpdate();
+        onChange = [this] { att->setValueAsCompleteGesture((float) (getSelectedId() - 1)); };
     }
 };
 
