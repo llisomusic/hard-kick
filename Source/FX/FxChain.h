@@ -41,6 +41,7 @@ public:
     float get(int i) const noexcept { return p[i].load(std::memory_order_relaxed); }
     void set(int i, float v) noexcept { p[i].store(v, std::memory_order_relaxed); }
     // Mix Envelope: curva (tiempo desde la nota) que mezcla seco/efecto, p.ej. para un Reverb Punch que solo suena al inicio
+    std::atomic<int> srcMask { 63 };        // fuentes que entran en este efecto: bit0..5 = Osc1, Osc2, Osc3, Noise, Transient, Sub
     std::atomic<bool> envOn { false };
     std::atomic<float> envTime { 400.f };   // ms que abarca la curva
     hk::CurveData envCurve;
@@ -75,7 +76,8 @@ public:
     FxChain();
     void prepare(double sampleRate, int maxBlock);
     void reset();
-    void process(float* L, float* R, int n, const FxContext& cx); // audio thread
+    void process(float* L, float* R, int n, const FxContext& cx, float* const* stemL = nullptr, float* const* stemR = nullptr); // audio thread
+    int splitMask();   // fuentes excluidas de algun efecto activo (audio thread)
 
     // hilo de UI
     std::shared_ptr<FxUnit> add(int type, int index = -1);
@@ -90,6 +92,8 @@ public:
     std::vector<float> envDry[2];
 
 private:
+    void applyAutomation(FxUnit* u);
+    void runUnit(FxUnit* u, float* L, float* R, int c, int offset, const FxContext& cx);
     void publish(std::shared_ptr<Vec> v);
     double sr = 44100.0; int maxBlock = 512;
     std::shared_ptr<const Vec> current;

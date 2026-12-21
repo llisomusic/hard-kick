@@ -568,7 +568,7 @@ struct EnvEditor : Component, Timer
     float key = -1.f; int drag = -1; float kPx = 1.f; Colour colour = col::accent;
     float v(int i) const { return *apvts.getRawParameterValue(ids[i]); }
     EnvEditor(APVTS& a, StringArray i) : apvts(a), ids(std::move(i)) { startTimerHz(20); }
-    void timerCallback() override { float k = 0.f; for (int i = 0; i < 6; ++i) k += v(i) * (float) (i + 1); if (std::abs(k - key) > 1.0e-4f) { key = k; repaint(); } }
+    void timerCallback() override { float k = 0.f; for (int i = 0; i < ids.size(); ++i) k += v(i) * (float) (i + 1); if (std::abs(k - key) > 1.0e-4f) { key = k; repaint(); } }
     static float susMs(float a, float h, float d) { return jmax(30.f, 0.25f * (a + h + d)); }
     Rectangle<float> area() const { return getLocalBounds().toFloat().reduced(14.f, 18.f); }
     float autoScale() const
@@ -609,7 +609,8 @@ struct EnvEditor : Component, Timer
         auto dot = [&](Point<float> pt, bool sq, int id) { const float d2 = drag == id ? 12.f : 9.f; g.setColour(Colours::white); if (sq) g.fillRect(Rectangle<float>(d2, d2).withCentre(pt)); else g.fillEllipse(Rectangle<float>(d2, d2).withCentre(pt)); g.setColour(colour); g.drawEllipse(Rectangle<float>(d2 + 4.f, d2 + 4.f).withCentre(pt), 1.f); };
         dot(n.a, false, 0); dot(n.h, false, 1); dot(n.d, false, 2); dot(n.r, false, 4); dot(n.c, true, 5);
         g.setColour(col::dim); g.setFont(Font(FontOptions(10.f)));
-        auto fmt = [](float ms) { return ms >= 1000.f ? String(ms / 1000.f, 2) + " s" : String(ms, ms < 10.f ? 1 : 0) + " ms"; };
+        const int lenIdx = ids.size() > 6 ? (int) v(6) : 0; const double lb = hk::envLenBeats(lenIdx);
+        auto fmt = [lb](float ms) { if (lb > 0.0) return String((double) ms / 1000.0 * lb, 2) + " bt"; return ms >= 1000.f ? String(ms / 1000.f, 2) + " s" : String(ms, ms < 10.f ? 1 : 0) + " ms"; };
         g.drawText("ATK " + fmt(A) + "     HOLD " + fmt(H) + "     DEC " + fmt(D) + "     SUS " + String((int) (S * 100.f)) + "%     REL " + fmt(R), getLocalBounds().reduced(8, 2), Justification::bottomLeft);
         g.drawText("drag the dots  -  square dot: curve  -  double-click: reset", getLocalBounds().reduced(8, 2), Justification::topRight);
     }
@@ -711,7 +712,7 @@ struct LfoPreview : Component, Timer
     }
     void timerCallback() override
     {
-        const float k = *apvts.getRawParameterValue("l" + String(idx + 1) + "_shape");
+        const float k = *apvts.getRawParameterValue("l" + String(idx + 1) + "_shape") + 10.f * *apvts.getRawParameterValue("l" + String(idx + 1) + "_uni");
         if (k != key) { key = k; repaint(); }
     }
     void paint(Graphics& g) override
@@ -719,7 +720,7 @@ struct LfoPreview : Component, Timer
         auto r = getLocalBounds().toFloat().reduced(3.f);
         g.setColour(col::panel2); g.fillRoundedRectangle(getLocalBounds().toFloat(), 4.f);
         g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), r.getX(), r.getRight());
-        const int shape = (int) *apvts.getRawParameterValue("l" + String(idx + 1) + "_shape");
+        const int shape = (int) *apvts.getRawParameterValue("l" + String(idx + 1) + "_shape"); const bool uniOn = *apvts.getRawParameterValue("l" + String(idx + 1) + "_uni") > 0.5f;
         Path p;
         const int w = (int) r.getWidth();
         for (int x = 0; x <= w; ++x)
@@ -736,7 +737,8 @@ struct LfoPreview : Component, Timer
                 case 5: y = std::sin(ph * 40.f) * std::cos(ph * 13.f); y = (y > 0.f ? 0.6f : -0.3f); break;
                 default: y = shared.lfoCurve[(size_t) idx].lookup(ph) * 2.f - 1.f; break;
             }
-            const float py = r.getCentreY() - y * r.getHeight() * 0.45f;
+            if (uniOn) y = y * 0.5f + 0.5f;
+            const float py = uniOn ? r.getBottom() - 4.f - y * (r.getHeight() - 8.f) : r.getCentreY() - y * r.getHeight() * 0.45f;
             if (x == 0) p.startNewSubPath(r.getX() + (float) x, py); else p.lineTo(r.getX() + (float) x, py);
         }
         g.setColour(col::accent2); g.strokePath(p, PathStrokeType(1.8f));

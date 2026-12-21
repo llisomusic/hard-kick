@@ -53,6 +53,8 @@ void HardKickProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     maxBlock = std::max(64, samplesPerBlock);
     engine.prepare(sampleRate, maxBlock);
     fx.prepare(sampleRate, maxBlock);
+    stemCap = std::max(maxBlock, 16384);
+    for (auto& a : stemBuf) for (auto& v : a) v.assign((size_t) stemCap, 0.f);
     for (int i = 0; i < 8; ++i) fx.autoSrc[i] = apvts.getRawParameterValue("fxa" + juce::String(i + 1));
     master.prepare(sampleRate);
     limiter.prepare(sampleRate);
@@ -64,11 +66,11 @@ void HardKickProcessor::doReset()
     dcX[0] = dcX[1] = dcY[0] = dcY[1] = 0.f;
 }
 
-void HardKickProcessor::renderBlock(float* L, float* R, int n, bool writeScope)
+void HardKickProcessor::renderBlock(float* L, float* R, int n, bool writeScope, float* const* stL, float* const* stR)
 {
     fxCtx.noteTime = (double) noteSamples / sr;
     noteSamples += n;
-    fx.process(L, R, n, fxCtx);
+    fx.process(L, R, n, fxCtx, stL, stR);
 
     master.gainDb = mGain(); master.pan = mPan(); master.width = mWidth();
     master.midDb = mMid(); master.sideDb = mSide(); master.monoBelow = mMono();
@@ -126,18 +128,23 @@ void HardKickProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     float* L = buffer.getWritePointer(0);
     float* R = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : buffer.getWritePointer(0);
 
+    const int sMask = fx.splitMask();
+    const bool useStems = sMask != 0 && n <= stemCap;
+    engine.setSplitMask(useStems ? sMask : 0);
+    float* sL[7]; float* sR[7];
     int pos = 0;
     for (const auto meta : midi)
     {
         const int evPos = std::min(n, std::max(pos, meta.samplePosition));
-        if (evPos > pos) { engine.render(L + pos, R + pos, evPos - pos); pos = evPos; }
+        if (evPos > pos) { stemPtrs(pos, useStems, sL, sR); engine.render(L + pos, R + pos, evPos - pos, useStems ? sL : nullptr, useStems ? sR : nullptr); pos = evPos; }
         const auto msg = meta.getMessage();
         if (msg.isNoteOn()) { engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity()); noteSamples = -(juce::int64) evPos; }
         else if (msg.isNoteOff()) engine.noteOff(msg.getNoteNumber());
         else if (msg.isAllNotesOff() || msg.isAllSoundOff()) engine.allNotesOff();
     }
-    if (pos < n) engine.render(L + pos, R + pos, n - pos);
-    renderBlock(L, R, n, true);
+    if (pos < n) { stemPtrs(pos, useStems, sL, sR); engine.render(L + pos, R + pos, n - pos, useStems ? sL : nullptr, useStems ? sR : nullptr); }
+    stemPtrs(0, useStems, sL, sR);
+    renderBlock(L, R, n, true, useStems ? sL : nullptr, useStems ? sR : nullptr);
 }
 
 juce::AudioProcessorEditor* HardKickProcessor::createEditor()
@@ -517,8 +524,12 @@ bool HardKickProcessor::renderKickBuffer(const ExportOptions& o, juce::AudioBuff
         if (!noteOffDone && pos >= holdAt) { engine.noteOff(note); noteOffDone = true; }
         float* L = out.getWritePointer(0) + pos;
         float* R = out.getWritePointer(1) + pos;
-        engine.render(L, R, c);
-        renderBlock(L, R, c, false);
+        const int sMask = fx.splitMask();
+        const bool useStems = sMask != 0 && c <= stemCap;
+        engine.setSplitMask(useStems ? sMask : 0);
+        float* sL[7]; float* sR[7]; stemPtrs(0, useStems, sL, sR);
+        engine.render(L, R, c, useStems ? sL : nullptr, useStems ? sR : nullptr);
+        renderBlock(L, R, c, false, useStems ? sL : nullptr, useStems ? sR : nullptr);
         float pk = 0.f; for (int i = 0; i < c; ++i) pk = std::max(pk, std::max(std::abs(L[i]), std::abs(R[i])));
         if (pk > 3.0e-4f) { silentRun = 0; lastLoud = pos + c; } else silentRun += c;
         pos += c;

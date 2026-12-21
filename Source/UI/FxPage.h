@@ -253,6 +253,7 @@ struct FxParamsView : Component
     Label bandLabel;
     TextButton irBtn { "Load IR..." }; std::unique_ptr<FileChooser> irChooser; Label irLbl;
     TextButton envBtn { "ENVELOPE: draw when this effect is active after the note starts" }; Slider envTime { Slider::LinearHorizontal, Slider::TextBoxRight }; CurveEditor* envEd = nullptr; Label envLbl;
+    TextButton srcBtn[6]; Label srcLbl;
 
     template <typename T, typename... A> T* make(A&&... a)
     { auto p = std::make_unique<T>(std::forward<A>(a)...); T* r = p.get(); addAndMakeVisible(*p); comps.push_back(std::move(p)); return r; }
@@ -265,6 +266,18 @@ struct FxParamsView : Component
         envEd->xLabel = [this](float v) { return String((int) std::lround(v * unit->envTime.load())) + " ms"; };
         envEd->yLabel = [](float v) { return String((int) std::lround(v * 100.f)) + " % effect"; };
         addAndMakeVisible(envBtn); addAndMakeVisible(envTime); addAndMakeVisible(envLbl);
+        {
+            static const char* nm[6] = { "OSC 1", "OSC 2", "OSC 3", "NOISE", "TRANSIENT", "SUB" };
+            addAndMakeVisible(srcLbl); srcLbl.setText("SOURCES that enter this effect:", dontSendNotification); srcLbl.setColour(Label::textColourId, col::text);
+            for (int i = 0; i < 6; ++i)
+            {
+                auto& b = srcBtn[i]; addAndMakeVisible(b); b.setButtonText(nm[i]); b.setClickingTogglesState(true);
+                b.setToggleState(((unit->srcMask.load() >> i) & 1) != 0, dontSendNotification);
+                b.setColour(TextButton::buttonOnColourId, col::accent); b.setColour(TextButton::textColourOnId, Colours::white);
+                b.setTooltip("Off = this source skips the effect and goes straight to the output (e.g. keep the Transient out of a distortion)");
+                b.onClick = [this, i] { int m = unit->srcMask.load(); m = srcBtn[i].getToggleState() ? (m | (1 << i)) : (m & ~(1 << i)); unit->srcMask.store(m & 63); };
+            }
+        }
         envBtn.setClickingTogglesState(true); envBtn.setToggleState(unit->envOn.load(), dontSendNotification);
         envTime.setRange(20.0, 5000.0, 1.0); envTime.setSkewFactorFromMidPoint(400.0); envTime.setValue(unit->envTime.load(), dontSendNotification);
         envTime.setTextValueSuffix(" ms"); envTime.setTextBoxStyle(Slider::TextBoxRight, false, 70, 18);
@@ -345,6 +358,11 @@ struct FxParamsView : Component
         auto r = getLocalBounds();
         {
             const bool on = unit->envOn.load();
+            {
+                auto sr_ = r.removeFromBottom(28).reduced(6, 2);
+                srcLbl.setBounds(sr_.removeFromLeft(210));
+                for (int i = 0; i < 6; ++i) srcBtn[i].setBounds(sr_.removeFromLeft(i == 4 ? 96 : 70).reduced(2, 0));
+            }
             auto strip = r.removeFromBottom(on ? 150 : 28).reduced(6, 2);
             auto head = strip.removeFromTop(24);
             envBtn.setBounds(head.removeFromLeft(jmin(420, head.getWidth() / 2)));

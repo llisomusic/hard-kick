@@ -56,15 +56,15 @@ struct Shared
 
 struct OscP { Ptr on, mode, pos, oct, semi, fine, level, pan, phase, rand, uni, det, blend, spread, w1m, w1a, w2m, w2a, pe, track, fmsrc, fmratio, sstart, sloop, sroot, strack, pol, stretch, delay; };
 struct FilterP { Ptr on, type, cut, res, drive, mix, ktrack; Ptr src[6]; };
-struct EnvP { Ptr a, h, d, s, r, curve; };
-struct LfoP { Ptr shape, rate, sync, div, mode, phase, fade, smooth, rmode, ms; };
+struct EnvP { Ptr a, h, d, s, r, curve, len; };
+struct LfoP { Ptr shape, rate, sync, div, mode, phase, fade, smooth, rmode, ms, uni; };
 struct ModP { Ptr src, dst, amt; };
 
 struct EngineParams
 {
     Ptr mono, oneshot, keytrack, root, tune, velsens;
     Ptr peOn, peAmt, peTime;
-    Ptr aAtt, aHold, aDec, aSus, aRel, aCurve;
+    Ptr aAtt, aHold, aDec, aSus, aRel, aCurve, aLen;
     OscP osc[kNumOsc];
     Ptr nOn, nType, nLevel, nAtt, nDec, nHp, nLp, nWidth, nDelay, sDelay;
     Ptr tOn, tType, tLevel, tFreq, tDec, tPan, tSstart, tDrop, tDrive, tLpf, tAtt, tDelay, tMono;
@@ -84,6 +84,8 @@ struct VoiceCtx
     double sr = 44100.0, bpm = 140.0;
     std::shared_ptr<const SampleData> samples[4];
     std::shared_ptr<const CustomWT> wts[3];
+    int splitMask = 0;                      // fuentes (bits 0..5) que viajan en flujo propio
+    float* stemL[7] {}; float* stemR[7] {}; // salidas por flujo (0 = resto, 1..6 = fuente s-1)
 };
 
 class Voice;
@@ -98,7 +100,8 @@ public:
     void noteOn(int note, float vel);
     void noteOff(int note);
     void allNotesOff();
-    void render(float* L, float* R, int n);
+    void render(float* L, float* R, int n, float* const* stemL = nullptr, float* const* stemR = nullptr);
+    void setSplitMask(int m) { ctx.splitMask = m & 63; }
     void setBpm(double b) { ctx.bpm = b > 1.0 ? b : 140.0; }
     bool isActive() const;
     float getPitchEnvValue() const;

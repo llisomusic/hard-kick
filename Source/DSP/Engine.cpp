@@ -11,7 +11,7 @@ void EngineParams::bind(juce::AudioProcessorValueTreeState& a)
     root = getP(a, "g_root"); tune = getP(a, "g_tune"); velsens = getP(a, "g_velsens");
     peOn = getP(a, "pe_on"); peAmt = getP(a, "pe_amt"); peTime = getP(a, "pe_time");
     aAtt = getP(a, "a_att"); aHold = getP(a, "a_hold"); aDec = getP(a, "a_dec");
-    aSus = getP(a, "a_sus"); aRel = getP(a, "a_rel"); aCurve = getP(a, "a_curve");
+    aSus = getP(a, "a_sus"); aRel = getP(a, "a_rel"); aCurve = getP(a, "a_curve"); aLen = getP(a, "a_len");
 
     for (int o = 0; o < kNumOsc; ++o)
     {
@@ -47,13 +47,13 @@ void EngineParams::bind(juce::AudioProcessorValueTreeState& a)
     for (int e = 0; e < kNumEnv; ++e)
     {
         const String p = "e" + String(e + 1) + "_";
-        env[e] = { getP(a, p + "a"), getP(a, p + "h"), getP(a, p + "d"), getP(a, p + "s"), getP(a, p + "r"), getP(a, p + "curve") };
+        env[e] = { getP(a, p + "a"), getP(a, p + "h"), getP(a, p + "d"), getP(a, p + "s"), getP(a, p + "r"), getP(a, p + "curve"), getP(a, p + "len") };
     }
     for (int l = 0; l < kNumLfo; ++l)
     {
         const String p = "l" + String(l + 1) + "_";
         lfo[l] = { getP(a, p + "shape"), getP(a, p + "rate"), getP(a, p + "sync"), getP(a, p + "div"),
-                   getP(a, p + "mode"), getP(a, p + "phase"), getP(a, p + "fade"), getP(a, p + "smooth"), getP(a, p + "rmode"), getP(a, p + "ms") };
+                   getP(a, p + "mode"), getP(a, p + "phase"), getP(a, p + "fade"), getP(a, p + "smooth"), getP(a, p + "rmode"), getP(a, p + "ms"), getP(a, p + "uni") };
     }
     for (int m = 0; m < kNumMacro; ++m) mac[m] = getP(a, "mac" + String(m + 1));
     for (int i = 0; i < kNumMod; ++i)
@@ -78,9 +78,11 @@ struct Env
     float p = 0.f, level = 0.f, relFrom = 0.f;
     float a = 0.f, h = 0.f, d = 0.1f, s = 0.f, r = 0.1f, c = 0.f;
 
-    void set(const EnvP& e, bool ampLike)
+    void set(const EnvP& e, bool ampLike, double bpm)
     {
-        a = e.a() * 0.001f; h = e.h() * 0.001f; d = e.d() * 0.001f; s = e.s(); r = e.r() * 0.001f; c = e.curve();
+        const double lb = envLenBeats(e.len.i());
+        const float k = lb > 0.0 ? (float) (lb * 60.0 / std::max(20.0, bpm)) : 1.f;   // en sync: 1000 = longitud completa
+        a = e.a() * 0.001f * k; h = e.h() * 0.001f * k; d = e.d() * 0.001f * k; s = e.s(); r = e.r() * 0.001f * k; c = e.curve();
         (void) ampLike;
     }
     void trigger()
@@ -169,7 +171,7 @@ public:
     void init(const EngineParams* p, Shared* s, double sampleRate)
     {
         P = p; shared = s; sr = (float) sampleRate; invSr = 1.f / sr;
-        for (auto& f : filt) f.prepare(sampleRate);
+        for (auto& st : fl) for (auto& f : st) f.prepare(sampleRate);
         rng.setSeed(juce::Random::getSystemRandom().nextInt64());
         killNow();
     }
@@ -182,16 +184,16 @@ public:
         noteHz = 440.f * std::exp2(((float) n - 69.f) / 12.f);
         rootHz = 440.f * std::exp2(((float) P->root() - 69.f) / 12.f);
         randVal = rng.nextFloat() * 2.f - 1.f;
-        ampEnv.set({ P->aAtt, P->aHold, P->aDec, P->aSus, P->aRel, P->aCurve }, true);
+        ampEnv.set({ P->aAtt, P->aHold, P->aDec, P->aSus, P->aRel, P->aCurve, P->aLen }, true, cx.bpm);
         ampEnv.trigger();
-        for (int e = 0; e < kNumEnv; ++e) { menv[e].set(P->env[e], false); menv[e].trigger(); }
+        for (int e = 0; e < kNumEnv; ++e) { menv[e].set(P->env[e], false, cx.bpm); menv[e].trigger(); }
         for (int l = 0; l < kNumLfo; ++l)
         {
             auto& s = lfo[l];
             if (P->lfo[l].mode.i() != 1 || !s.started) { s.phase = 0.f; s.started = true; }
             s.done = false; s.fade = 0.f; s.out = 0.f; s.sh = rng.nextFloat() * 2.f - 1.f;
         }
-        for (auto& f : filt) f.reset();
+        for (auto& st : fl) for (auto& f : st) f.reset();
         for (int o = 0; o < kNumOsc; ++o)
         {
             auto& s = P->osc[o];
@@ -229,6 +231,7 @@ public:
                 float l = 0.f, r = 0.f;
                 renderSample(l, r, cx);
                 outL[done + i] += l; outR[done + i] += r;
+                if (cx.stemL[0] != nullptr) for (int k = 0; k < 7; ++k) { cx.stemL[k][done + i] += stem[k][0]; cx.stemR[k][done + i] += stem[k][1]; }
                 if (!active) break;
             }
             done += c;
@@ -273,7 +276,9 @@ private:
     int peOn = 1;
     float dtCtl = 0.f;
 
-    StereoFilter filt[2];
+    StereoFilter fl[7][2];   // [flujo][filtro]; flujo 0 = resto, 1..6 = fuente separada (para el ruteo por efecto)
+    float stem[7][2] {};
+    int splitMask = 0;
     bool fOn[2] {};
     float fMix[2] { 1.f, 1.f };
     bool fSerial = true;
@@ -282,9 +287,10 @@ private:
     // ---------------------------------------------------------- per-chunk control update
     void updateChunk(int c, const VoiceCtx& cx)
     {
+        splitMask = cx.splitMask & 63;
         dtCtl = (float) c * invSr;
-        ampEnv.set({ P->aAtt, P->aHold, P->aDec, P->aSus, P->aRel, P->aCurve }, true);
-        for (int e = 0; e < kNumEnv; ++e) { menv[e].set(P->env[e], false); envOut[e] = menv[e].tick(dtCtl); }
+        ampEnv.set({ P->aAtt, P->aHold, P->aDec, P->aSus, P->aRel, P->aCurve, P->aLen }, true, cx.bpm);
+        for (int e = 0; e < kNumEnv; ++e) { menv[e].set(P->env[e], false, cx.bpm); envOut[e] = menv[e].tick(dtCtl); }
 
         // LFOs
         for (int l = 0; l < kNumLfo; ++l)
@@ -323,6 +329,7 @@ private:
                 case 5: v = s.sh; break;
                 default: v = shared->lfoCurve[l].lookup(pp) * 2.f - 1.f; break;
             }
+            if (lp.uni.b()) v = v * 0.5f + 0.5f;
             const float fadeMs = lp.fade();
             if (fadeMs > 0.f) { s.fade = std::min(1.f, s.fade + dtCtl * 1000.f / fadeMs); v *= s.fade; }
             const float sm = lp.smooth();
@@ -427,7 +434,7 @@ private:
             const float res = juce::jlimit(0.f, 1.f, fp.res() + dm[dstBase + 1]);
             const float drive = juce::jlimit(0.f, 1.f, fp.drive() + dm[dstBase + 2]);
             fMix[f] = juce::jlimit(0.f, 1.f, fp.mix() + dm[dstBase + 3]);
-            filt[f].setParams(fp.type.i(), cut, res, drive);
+            for (int k = 0; k < 7; ++k) if (k == 0 || ((splitMask >> (k - 1)) & 1)) fl[k][f].setParams(fp.type.i(), cut, res, drive);
             for (int s = 0; s < 6; ++s) fSrc[f][s] = fp.src[s].b();
         }
         recalc = false;
@@ -637,45 +644,52 @@ private:
             src[5][0] = src[5][1] = y * subLevel * env;
         }
 
-        // ruteo a filtros
-        float b1[2] {}, b2[2] {}, dry[2] {};
-        for (int s = 0; s < 6; ++s)
-        {
-            const bool to1 = fOn[0] && fSrc[0][s], to2 = fOn[1] && fSrc[1][s];
-            for (int c = 0; c < 2; ++c)
-            {
-                if (to1) b1[c] += src[s][c];
-                if (to2) b2[c] += src[s][c];
-                if (!to1 && !to2) dry[c] += src[s][c];
-            }
-        }
-        float oL = dry[0], oR = dry[1];
-        if (fSerial)
-        {
-            float yl = b1[0], yr = b1[1];
-            if (fOn[0]) { float fl = yl, fr = yr; filt[0].process(fl, fr); yl += (fl - yl) * fMix[0]; yr += (fr - yr) * fMix[0]; }
-            if (fOn[1])
-            {
-                float il = yl + b2[0], ir = yr + b2[1];
-                float fl = il, fr = ir; filt[1].process(fl, fr);
-                yl = il + (fl - il) * fMix[1]; yr = ir + (fr - ir) * fMix[1];
-            }
-            oL += yl; oR += yr;
-        }
-        else
-        {
-            if (fOn[0]) { float fl = b1[0], fr = b1[1]; filt[0].process(fl, fr); oL += b1[0] + (fl - b1[0]) * fMix[0]; oR += b1[1] + (fr - b1[1]) * fMix[0]; }
-            if (fOn[1]) { float fl = b2[0], fr = b2[1]; filt[1].process(fl, fr); oL += b2[0] + (fl - b2[0]) * fMix[1]; oR += b2[1] + (fr - b2[1]) * fMix[1]; }
-        }
-
-        // envolvente de amplitud (por muestra)
+        // ruteo a filtros (un flujo por fuente separada + un flujo "resto")
         const float env = ampEnv.tick(invSr);
         if (P->oneshot.b() && ampEnv.st == Env::Sus) ampEnv.release();
         const float g = env * voiceLevel * velGain;
         const float pang = (voicePan + 1.f) * 0.7853982f;
-        outL = oL * g * std::cos(pang) * 1.41421356f;
-        outR = oR * g * std::sin(pang) * 1.41421356f;
-        if (!std::isfinite(outL) || !std::isfinite(outR)) { outL = outR = 0.f; killNow(); return; }
+        const float gl = g * std::cos(pang) * 1.41421356f, gr = g * std::sin(pang) * 1.41421356f;
+        outL = outR = 0.f;
+        for (int k = 0; k < 7; ++k)
+        {
+            if (k > 0 && !((splitMask >> (k - 1)) & 1)) { stem[k][0] = stem[k][1] = 0.f; continue; }
+            const int sel = k == 0 ? (~splitMask & 63) : (1 << (k - 1));
+            auto* ff = fl[k];
+            float b1[2] {}, b2[2] {}, dry[2] {};
+            for (int s = 0; s < 6; ++s)
+            {
+                if (!((sel >> s) & 1)) continue;
+                const bool to1 = fOn[0] && fSrc[0][s], to2 = fOn[1] && fSrc[1][s];
+                for (int c = 0; c < 2; ++c)
+                {
+                    if (to1) b1[c] += src[s][c];
+                    if (to2) b2[c] += src[s][c];
+                    if (!to1 && !to2) dry[c] += src[s][c];
+                }
+            }
+            float oL = dry[0], oR = dry[1];
+            if (fSerial)
+            {
+                float yl = b1[0], yr = b1[1];
+                if (fOn[0]) { float fl_ = yl, fr = yr; ff[0].process(fl_, fr); yl += (fl_ - yl) * fMix[0]; yr += (fr - yr) * fMix[0]; }
+                if (fOn[1])
+                {
+                    float il = yl + b2[0], ir = yr + b2[1];
+                    float fl_ = il, fr = ir; ff[1].process(fl_, fr);
+                    yl = il + (fl_ - il) * fMix[1]; yr = ir + (fr - ir) * fMix[1];
+                }
+                oL += yl; oR += yr;
+            }
+            else
+            {
+                if (fOn[0]) { float fl_ = b1[0], fr = b1[1]; ff[0].process(fl_, fr); oL += b1[0] + (fl_ - b1[0]) * fMix[0]; oR += b1[1] + (fr - b1[1]) * fMix[0]; }
+                if (fOn[1]) { float fl_ = b2[0], fr = b2[1]; ff[1].process(fl_, fr); oL += b2[0] + (fl_ - b2[0]) * fMix[1]; oR += b2[1] + (fr - b2[1]) * fMix[1]; }
+            }
+            stem[k][0] = oL * gl; stem[k][1] = oR * gr;
+            outL += stem[k][0]; outR += stem[k][1];
+        }
+        if (!std::isfinite(outL) || !std::isfinite(outR)) { outL = outR = 0.f; for (auto& s2 : stem) s2[0] = s2[1] = 0.f; killNow(); return; }
 
         t += invSr;
         if (ampEnv.st == Env::Idle) active = false;
@@ -726,10 +740,15 @@ void Engine::noteOff(int note)
 
 void Engine::allNotesOff() { for (auto& v : voices) v->release(false); }
 
-void Engine::render(float* L, float* R, int n)
+void Engine::render(float* L, float* R, int n, float* const* stL, float* const* stR)
 {
     std::fill(L, L + n, 0.f);
     std::fill(R, R + n, 0.f);
+    for (int k = 0; k < 7; ++k)
+    {
+        ctx.stemL[k] = stL != nullptr ? stL[k] : nullptr; ctx.stemR[k] = stR != nullptr ? stR[k] : nullptr;
+        if (stL != nullptr) { std::fill(stL[k], stL[k] + n, 0.f); std::fill(stR[k], stR[k] + n, 0.f); }
+    }
     for (auto& v : voices) if (v->active) v->process(L, R, n, ctx);
 }
 

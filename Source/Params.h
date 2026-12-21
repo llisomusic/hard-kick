@@ -26,6 +26,8 @@ inline const juce::StringArray& lfoShapeNames() { static const juce::StringArray
 inline const juce::StringArray& lfoRateModeNames() { static const juce::StringArray s { "Hz", "Milliseconds", "Sync", "Triplet", "Dotted" }; return s; }
 inline const juce::StringArray& lfoDivNames() { static const juce::StringArray s { "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars", "8 bars" }; return s; }
 inline double lfoDivBeats(int i) { static const double b[] { 0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0 }; return b[juce::jlimit(0, 9, i)]; }
+inline const juce::StringArray& envLenNames() { static const juce::StringArray s { "Free (ms)", "1 beat", "2 beats", "1 bar", "2 bars", "4 bars", "8 bars" }; return s; }
+inline double envLenBeats(int i) { static const double b[] { 0.0, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0 }; return b[juce::jlimit(0, 6, i)]; }
 inline const juce::StringArray& lfoModeNames()  { static const juce::StringArray s { "Trigger", "Free", "One-shot" }; return s; }
 inline const juce::StringArray& divNames()
 { static const juce::StringArray s { "1/32", "1/16T", "1/16", "1/8T", "1/8", "1/4T", "1/4", "1/2", "1 bar", "2 bars", "4 bars" }; return s; }
@@ -121,12 +123,13 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     F("pe_time", "PitchEnv Time", 5.f, 2000.f, 160.f, 200.f);
 
     // amp envelope
-    F("a_att", "Amp Attack", 0.f, 500.f, 0.5f, 20.f);
+    F("a_att", "Amp Attack", 0.f, 2000.f, 0.5f, 20.f);
     F("a_hold", "Amp Hold", 0.f, 2000.f, 0.f, 100.f);
     F("a_dec", "Amp Decay", 1.f, 30000.f, 420.f, 600.f);
     F("a_sus", "Amp Sustain", 0.f, 1.f, 0.f);
     F("a_rel", "Amp Release", 1.f, 30000.f, 60.f, 400.f);
     F("a_curve", "Amp Curve", -1.f, 1.f, -0.45f);
+    C("a_len", "Amp Env Length", envLenNames(), 0);
 
     // oscillators
     const float defLevel[] = { 0.7f, 0.f, 0.f };
@@ -227,6 +230,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         F(p + "s", n + "Sustain", 0.f, 1.f, 0.f);
         F(p + "r", n + "Release", 1.f, 30000.f, 100.f, 500.f);
         F(p + "curve", n + "Curve", -1.f, 1.f, -0.4f);
+        C(p + "len", n + "Length", envLenNames(), 0);
     }
 
     // LFOs
@@ -240,6 +244,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         C(p + "rmode", n + "Rate Mode", lfoRateModeNames(), 0);
         F(p + "ms", n + "Time", 1.f, 5000.f, 250.f, 300.f);
         C(p + "mode", n + "Mode", lfoModeNames(), 0);
+        B(p + "uni", n + "Unipolar", false);
         F(p + "phase", n + "Phase", 0.f, 1.f, 0.f);
         F(p + "fade", n + "Fade In", 0.f, 5000.f, 0.f, 300.f);
         F(p + "smooth", n + "Smooth", 0.f, 500.f, 0.f, 50.f);

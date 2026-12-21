@@ -207,7 +207,7 @@ class MainView : public Component, public Timer, public DragAndDropContainer
 {
 public:
     explicit MainView(HardKickProcessor& p)
-        : proc(p), sound(p), env(p), lfoPg(p), mod(p), fxPage(p), masterPg(p), mixPg(p), strip(p), keys(p.keyState, MidiKeyboardComponent::horizontalKeyboard)
+        : proc(p), sound(p), env(p), lfoPg(p), mod(p), fxPage(p), masterPg(p), mixPg(p), globalPg(p), strip(p), keys(p.keyState, MidiKeyboardComponent::horizontalKeyboard)
     {
         setLookAndFeel(&lnf);
         titleLbl.setText("HARDKICK", dontSendNotification);

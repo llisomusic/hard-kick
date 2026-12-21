@@ -258,6 +258,27 @@ int main()
         p.fx.clear(); p.setParamReal("fxa1", 0.f);
     }
 
+    // ------------------------------------------------------------ ruteo por fuente (Sources de cada efecto)
+    {
+        p.resetToDefaults(); p.fx.clear(); p.setParamReal("m_limit", 0.f); p.doReset();
+        auto a = renderKick(p, sr, 36, 0.3);
+        auto u = p.fx.add(hk::FX_Util); u->assign[0].store(1); p.setParamReal("fxa1", 0.f);   // silencia todo lo que entra
+        p.doReset(); auto muted = renderKick(p, sr, 36, 0.3);
+        u->srcMask.store(0); p.doReset(); auto none = renderKick(p, sr, 36, 0.3);
+        u->srcMask.store(63 & ~(1 << 4)); p.doReset(); auto noTr = renderKick(p, sr, 36, 0.3);
+        double ea = 0, em = 0, en = 0, et = 0, df = 0;
+        for (size_t i = 0; i < a.size(); ++i) { ea += a[i] * a[i]; em += muted[i] * muted[i]; en += none[i] * none[i]; et += noTr[i] * noTr[i]; df += (a[i] - none[i]) * (a[i] - none[i]); }
+        std::printf("Sources: sin FX %.4f, todo silenciado %.6f, ninguna fuente entra %.4f (dif %.6f), sin transient %.4f\n", ea, em, en, df, et);
+        CHECK(em < ea * 0.1, "Util en silencio no silencia");
+        CHECK(df < ea * 1e-3, "Con mascara 0 el audio deberia pasar intacto");
+        CHECK(et < ea * 0.1, "Excluir una fuente: el resto deberia seguir silenciado por el efecto");
+        p.fx.clear(); p.setParamReal("fxa1", 0.f);
+        auto v = p.fx.add(hk::FX_Dist); v->srcMask.store(0x1B);
+        juce::MemoryBlock mb; p.getStateInformation(mb); p.fx.clear(); p.setStateInformation(mb.getData(), (int) mb.getSize());
+        auto sn = p.fx.snapshot(); CHECK(sn.size() == 1 && sn[0]->srcMask.load() == 0x1B, "srcMask no se restaura");
+        p.fx.clear();
+    }
+
     // ------------------------------------------------------------ tipos de Delay / Reverb / OTT
     {
         struct T { int fx, idx, n; const char* nm; } ts[] = { { hk::FX_Delay, 8, 5, "Delay" }, { hk::FX_Reverb, 7, 6, "Reverb" }, { hk::FX_OTT, 10, 5, "OTT" } };

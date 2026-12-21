@@ -387,18 +387,41 @@ struct GlobalPanel : Panel
 struct EnvSet : Panel
 {
     std::unique_ptr<EnvEditor> editor; std::vector<Component*> knobs; std::unique_ptr<DragHandle> handle;
+    HardKickProcessor& proc; StringArray ids; TextButton presetBtn { "PRESETS v" }; Combo* lenCombo = nullptr;
     bool compact = false;
-    EnvSet(HardKickProcessor& p, const String& title, const StringArray& ids, int src, Colour c, bool compactMode = false) : Panel(title), compact(compactMode)
+    struct EP { const char* name; int len; float a, h, d, s, r, c; };
+    static const std::vector<EP>& presets()
+    {
+        static const std::vector<EP> v {
+            { "Duck - Sidechain 1 beat", 1, 400, 0, 1, 1, 50, -0.3f }, { "Duck - Sidechain 2 beats", 2, 400, 0, 1, 1, 50, -0.3f }, { "Duck - Sidechain 1 bar", 3, 400, 0, 1, 1, 50, -0.3f },
+            { "Gate 100 ms", 0, 0.5f, 100, 2, 0, 5, 0.f }, { "Init (decay)", 0, 0.5f, 0, 420, 0, 60, -0.45f }, { "Long Decay", 0, 0.5f, 0, 1500, 0, 100, -0.4f },
+            { "Pad Swell", 0, 600, 0, 1, 1, 800, 0.f }, { "Pluck", 0, 0.5f, 0, 180, 0, 40, -0.6f },
+            { "Reverse Swell - 1 bar", 3, 950, 0, 1, 1, 30, 0.f }, { "Reverse Swell - 2 bars", 4, 950, 0, 1, 1, 30, 0.f }, { "Reverse Swell - 4 bars", 5, 950, 0, 1, 1, 30, 0.f },
+            { "Reverse Swell - 8 bars", 6, 950, 0, 1, 1, 30, 0.f }, { "Reverse Swell - 300 ms", 0, 300, 0, 1, 1, 20, 0.f }, { "Short Punch", 0, 0.5f, 0, 90, 0, 30, -0.5f } };
+        return v;
+    }
+    EnvSet(HardKickProcessor& p, const String& title, const StringArray& idList, int src, Colour c, bool compactMode = false) : Panel(title), proc(p), ids(idList), compact(compactMode)
     {
         editor = std::make_unique<EnvEditor>(p.apvts, ids); editor->colour = c; addAndMakeVisible(*editor);
-        const char* names[] = { "Attack", "Hold", "Decay", "Sustain", "Release", "Curve" }; const char* suf[] = { " ms", " ms", " ms", "", " ms", "" };
-        for (int i = 0; i < 6; ++i) knobs.push_back(&add<Knob>(p.apvts, ids[i], names[i], suf[i]));
+        const char* names[] = { "Attack", "Hold", "Decay", "Sustain", "Release", "Curve" };
+        for (int i = 0; i < 6; ++i) knobs.push_back(&add<Knob>(p.apvts, ids[i], names[i], ""));
         handle = std::make_unique<DragHandle>(p, src); addAndMakeVisible(*handle); accent = c;
+        if (ids.size() > 6)
+        {
+            lenCombo = &add<Combo>(p.apvts, ids[6]); lenCombo->setTooltip("Envelope length: Free = milliseconds. Bars/beats follow the host tempo (1000 = the whole length)");
+        }
+    }
+    void apply(const EP& e)
+    {
+        auto S = [this](int i, float real) { if (auto* pr = proc.apvts.getParameter(ids[i])) { pr->beginChangeGesture(); pr->setValueNotifyingHost(pr->convertTo0to1(real)); pr->endChangeGesture(); } };
+        S(6, (float) e.len); S(0, e.a); S(1, e.h); S(2, e.d); S(3, e.s); S(4, e.r); S(5, e.c);
     }
     void resized() override
     {
         handle->setBounds(getWidth() - 24, 2, 16, 16); handle->setVisible(!compact);
-        auto r = body(); auto kn = r.removeFromBottom(compact ? 64 : jlimit(90, 120, r.getHeight() / 4));
+        auto r = body();
+        if (lenCombo != nullptr) { auto top = r.removeFromTop(24); lenCombo->setBounds(top.removeFromLeft(130).reduced(1)); r.removeFromTop(2); }
+        auto kn = r.removeFromBottom(compact ? 64 : jlimit(90, 120, r.getHeight() / 4));
         editor->setBounds(r.reduced(2)); grid(kn, 6, knobs, 1);
     }
 };
@@ -411,8 +434,8 @@ struct EnvPage : Component
     explicit EnvPage(HardKickProcessor& p) : pitch(p), global(p)
     {
         const char* ti[] = { "AMP ENVELOPE", "ENV 1", "ENV 2", "ENV 3" };
-        const StringArray ids[] = { { "a_att", "a_hold", "a_dec", "a_sus", "a_rel", "a_curve" }, { "e1_a", "e1_h", "e1_d", "e1_s", "e1_r", "e1_curve" },
-                                    { "e2_a", "e2_h", "e2_d", "e2_s", "e2_r", "e2_curve" }, { "e3_a", "e3_h", "e3_d", "e3_s", "e3_r", "e3_curve" } };
+        const StringArray ids[] = { { "a_att", "a_hold", "a_dec", "a_sus", "a_rel", "a_curve", "a_len" }, { "e1_a", "e1_h", "e1_d", "e1_s", "e1_r", "e1_curve", "e1_len" },
+                                    { "e2_a", "e2_h", "e2_d", "e2_s", "e2_r", "e2_curve", "e2_len" }, { "e3_a", "e3_h", "e3_d", "e3_s", "e3_r", "e3_curve", "e3_len" } };
         const int srcs[] = { hk::S_AmpEnv, hk::S_Env1, hk::S_Env1 + 1, hk::S_Env1 + 2 };
         for (int i = 0; i < 4; ++i)
         {
@@ -503,7 +526,7 @@ struct FilterPage : Component
 // ====================================================================== MOD
 struct LfoCtl : Component, Timer
 {
-    APVTS& a; int idx; Combo *shape, *div, *mode, *rmode; Knob *rate, *msK, *phase, *fade, *smooth;
+    APVTS& a; int idx; Combo *shape, *div, *mode, *rmode; Knob *rate, *msK, *phase, *fade, *smooth; TextButton* presetBtn; Toggle* uniBtn; HardKickProcessor& procRef;
     LfoPreview* prev; CurveEditor* curve;
     std::vector<std::unique_ptr<Component>> owned;
     int lastShape = -1, lastRm = -1;
@@ -511,7 +534,7 @@ struct LfoCtl : Component, Timer
     template <typename T, typename... A> T& add(A&&... args)
     { auto p = std::make_unique<T>(std::forward<A>(args)...); T& r = *p; addAndMakeVisible(r); owned.push_back(std::move(p)); return r; }
 
-    LfoCtl(HardKickProcessor& p, int i) : a(p.apvts), idx(i)
+    LfoCtl(HardKickProcessor& p, int i) : a(p.apvts), idx(i), procRef(p)
     {
         const String s = "l" + String(i + 1) + "_";
         shape = &add<Combo>(a, s + "shape"); mode = &add<Combo>(a, s + "mode"); div = &add<Combo>(a, s + "div");
@@ -520,7 +543,45 @@ struct LfoCtl : Component, Timer
         prev = &add<LfoPreview>(a, i, p.shared);
         curve = &add<CurveEditor>(&p.shared.lfoCurve[(size_t) i]);
         curve->colour = col::accent2;
+        presetBtn = &add<TextButton>("SHAPES v"); uniBtn = &add<Toggle>(a, s + "uni", "0..1");
+        uniBtn->setTooltip("Unipolar: the LFO goes from 0 to 1 instead of -1 to 1 (use it for ramps, sidechain, swells)");
+        presetBtn->onClick = [this] { showShapes(); };
         startTimerHz(10);
+    }
+    struct LP { const char* name; const char* pts; int rmode, div, mode; };
+    static const std::vector<LP>& shapes()
+    {
+        // pts: "x y curvatura;"  -  rmode: 2 Sync, 3 Triplet, 4 Dotted  -  div: 4 = 1/4 (1 beat), 3 = 1/8, 6 = 1 bar ... 9 = 8 bars  -  mode: 0 Trigger, 2 One-shot
+        static const std::vector<LP> v {
+            { "Duck - Sidechain 1/4", "0 0 -0.55;0.5 1 0;1 1 0;", 2, 4, 0 }, { "Duck - Sidechain 1/2", "0 0 -0.55;0.5 1 0;1 1 0;", 2, 5, 0 },
+            { "Duck - Sidechain 1 bar", "0 0 -0.55;0.5 1 0;1 1 0;", 2, 6, 0 }, { "Duck - Sidechain 1/8", "0 0 -0.55;0.5 1 0;1 1 0;", 2, 3, 0 },
+            { "Gate - 1/8 pulses", "0 1 0;0.45 1 0;0.46 0 0;1 0 0;", 2, 3, 0 }, { "Gate - Triplet 1/8", "0 1 0;0.45 1 0;0.46 0 0;1 0 0;", 3, 3, 0 },
+            { "Pluck - Fast decay", "0 1 -0.75;1 0 0;", 2, 4, 0 }, { "Ramp Down - 1 bar", "0 1 0;1 0 0;", 2, 6, 2 },
+            { "Ramp Up - 1 bar", "0 0 0;1 1 0;", 2, 6, 2 }, { "Reverse Ramp - 1 bar", "0 0 0.5;1 1 0;", 2, 6, 2 }, { "Reverse Ramp - 2 bars", "0 0 0.5;1 1 0;", 2, 7, 2 },
+            { "Reverse Ramp - 4 bars", "0 0 0.5;1 1 0;", 2, 8, 2 }, { "Reverse Ramp - 8 bars", "0 0 0.5;1 1 0;", 2, 9, 2 }, { "Reverse Ramp - 1/4", "0 0 0.5;1 1 0;", 2, 4, 2 },
+            { "Stairs Up - 4 steps", "0 0.25 0;0.249 0.25 0;0.25 0.5 0;0.499 0.5 0;0.5 0.75 0;0.749 0.75 0;0.75 1 0;1 1 0;", 2, 6, 2 },
+            { "Triangle Pump - 1/4", "0 0 0;0.5 1 0;1 0 0;", 2, 4, 0 } };
+        return v;
+    }
+    void showShapes()
+    {
+        PopupMenu m; StringArray nm; for (auto& x : shapes()) nm.add(x.name);
+        for (int i : sortedOrder(nm)) m.addItem(i + 1, nm[i]);
+        SafePointer<LfoCtl> sp(this);
+        m.showMenuAsync(PopupMenu::Options().withTargetComponent(presetBtn), [sp](int r) { if (sp != nullptr && r > 0) sp->applyShape(shapes()[(size_t) r - 1]); });
+    }
+    void applyShape(const LP& s)
+    {
+        const String pf = "l" + String(idx + 1) + "_";
+        procRef.shared.lfoCurve[(size_t) idx].fromString(s.pts);
+        procRef.setParamReal(pf + "shape", 6.f); procRef.setParamReal(pf + "rmode", (float) s.rmode); procRef.setParamReal(pf + "div", (float) s.div);
+        procRef.setParamReal(pf + "mode", (float) s.mode); procRef.setParamReal(pf + "uni", 1.f);
+        curve->repaint(); lastShape = -1;
+    }
+    void placeOverlay()
+    {
+        auto b = curve->getBounds(); presetBtn->setBounds(b.getX() + 6, b.getY() + 4, 86, 20); uniBtn->setBounds(b.getRight() - 56, b.getY() + 4, 50, 20);
+        presetBtn->toFront(false); uniBtn->toFront(false);
     }
     void timerCallback() override
     {
@@ -541,7 +602,7 @@ struct LfoCtl : Component, Timer
             shape->setBounds(left.removeFromTop(24).reduced(1)); mode->setBounds(left.removeFromTop(24).reduced(1)); rmode->setBounds(left.removeFromTop(24).reduced(1));
             auto rk = left.removeFromLeft(left.getWidth() / 2); rate->setBounds(rk); msK->setBounds(rk); div->setBounds(left.withSizeKeepingCentre(left.getWidth(), 26));
             auto mid = r.removeFromLeft(60); grid(mid, 1, { phase, fade, smooth }, 2);
-            prev->setBounds(r.reduced(2)); curve->setBounds(r.reduced(2));
+            prev->setBounds(r.reduced(2)); curve->setBounds(r.reduced(2)); placeOverlay();
             return;
         }
         if (r.getWidth() > 650)   // modo alargado: controles a la izquierda, visual grande a la derecha
@@ -553,7 +614,7 @@ struct LfoCtl : Component, Timer
             auto rk = row.removeFromLeft(row.getWidth() / 3); rate->setBounds(rk); msK->setBounds(rk);
             rmode->setBounds(row.removeFromTop(row.getHeight() / 2).reduced(3, 6)); div->setBounds(row.reduced(3, 6));
             grid(left, 3, { phase, fade, smooth }, 1);
-            prev->setBounds(r.reduced(2)); curve->setBounds(r.reduced(2));
+            prev->setBounds(r.reduced(2)); curve->setBounds(r.reduced(2)); placeOverlay();
             return;
         }
         auto top = r.removeFromTop(26);
@@ -565,7 +626,7 @@ struct LfoCtl : Component, Timer
         rmode->setBounds(sc.removeFromTop(30).reduced(3, 3)); div->setBounds(sc.removeFromTop(30).reduced(3, 3));
         grid(row, 3, { phase, fade, smooth }, 2);
         auto vis = r.reduced(2);
-        prev->setBounds(vis); curve->setBounds(vis);
+        prev->setBounds(vis); curve->setBounds(vis); placeOverlay();
     }
 };
 
@@ -864,16 +925,15 @@ struct MiniStrip : Component, Timer
     std::unique_ptr<DragHandle> hEnv[5];
     std::vector<std::unique_ptr<LfoCtl>> lfoCtl; std::vector<std::unique_ptr<TextButton>> lfoTab; std::vector<std::unique_ptr<DragHandle>> hLfo;
     TextButton lfoAdd { "+" }; int lfoCur = -1, lastMask = -1;
-    std::unique_ptr<DragHandle> hVel, hKey, hRnd;
     struct Macro { std::unique_ptr<Knob> k; std::unique_ptr<DragHandle> h; Label name; };
     Macro mac[4];
-    static constexpr int kMacW = 176, kSrcW = 76;
+    static constexpr int kMacW = 176, kSrcW = 0;
 
     explicit MiniStrip(HardKickProcessor& p) : proc(p)
     {
         const char* ti[] = { "AMP", "ENV 1", "ENV 2", "ENV 3", "PITCH" };
-        const StringArray ids[] = { { "a_att", "a_hold", "a_dec", "a_sus", "a_rel", "a_curve" }, { "e1_a", "e1_h", "e1_d", "e1_s", "e1_r", "e1_curve" },
-                                    { "e2_a", "e2_h", "e2_d", "e2_s", "e2_r", "e2_curve" }, { "e3_a", "e3_h", "e3_d", "e3_s", "e3_r", "e3_curve" } };
+        const StringArray ids[] = { { "a_att", "a_hold", "a_dec", "a_sus", "a_rel", "a_curve", "a_len" }, { "e1_a", "e1_h", "e1_d", "e1_s", "e1_r", "e1_curve", "e1_len" },
+                                    { "e2_a", "e2_h", "e2_d", "e2_s", "e2_r", "e2_curve", "e2_len" }, { "e3_a", "e3_h", "e3_d", "e3_s", "e3_r", "e3_curve", "e3_len" } };
         const int srcs[] = { hk::S_AmpEnv, hk::S_Env1, hk::S_Env1 + 1, hk::S_Env1 + 2, hk::S_PitchEnv };
         for (int i = 0; i < 5; ++i)
         {
@@ -897,8 +957,6 @@ struct MiniStrip : Component, Timer
         lfoAdd.setTooltip("Add an LFO");
         lfoAdd.onClick = [this] { for (int i = 0; i < hk::kNumLfo; ++i) if (!proc.lfoVisible(i)) { proc.setLfoVisible(i, true); selectLfo(i); break; } rebuild(); };
         addAndMakeVisible(lfoAdd);
-        hVel = std::make_unique<DragHandle>(p, hk::S_Vel, "VEL"); hKey = std::make_unique<DragHandle>(p, hk::S_Key, "KEY"); hRnd = std::make_unique<DragHandle>(p, hk::S_Rand, "RND");
-        for (auto* h : { hVel.get(), hKey.get(), hRnd.get() }) addAndMakeVisible(*h);
         for (int i = 0; i < 4; ++i)
         {
             auto& m = mac[i];
@@ -969,14 +1027,11 @@ struct MiniStrip : Component, Timer
             mac[i].name.setBounds(c.removeFromBottom(16)); mac[i].h->setBounds(c.removeFromTop(16).withSizeKeepingCentre(16, 16));
             mac[i].k->setBounds(c);
         }
-        auto sr = getLocalBounds().removeFromRight(kSrcW).reduced(6, 6); const int h = sr.getHeight() / 3;
-        hVel->setBounds(sr.removeFromTop(h).reduced(0, 3)); hKey->setBounds(sr.removeFromTop(h).reduced(0, 3)); hRnd->setBounds(sr.reduced(0, 3));
     }
     void paint(Graphics& g) override
     {
         g.setColour(col::panel);
         g.fillRoundedRectangle(getLocalBounds().removeFromLeft(kMacW).reduced(3).toFloat(), 3.f);
-        g.fillRoundedRectangle(getLocalBounds().removeFromRight(kSrcW).reduced(3).toFloat(), 3.f);
         g.fillRoundedRectangle(envArea().toFloat(), 3.f); g.fillRoundedRectangle(lfoArea().toFloat(), 3.f);
         if (lfoCur < 0) { g.setColour(col::dim); g.setFont(Font(FontOptions(12.f))); g.drawText("No LFOs yet: press + to add one", lfoArea().withTrimmedTop(30), Justification::centred); }
     }
@@ -1036,10 +1091,13 @@ struct GlobalPage : Component
 {
     Panel panel { "GLOBAL" };
     TextButton panic { "PANIC  -  stop all sound" }, tour { "Replay introduction tour" }, folder { "Open presets folder" }, sz[4];
-    Label szLbl, note;
+    Label szLbl, note, srcLbl; std::unique_ptr<DragHandle> hVel, hKey, hRnd;
     std::function<void()> onPanic, onTour; std::function<void(int)> onSize;
-    GlobalPage()
+    explicit GlobalPage(HardKickProcessor& p)
     {
+        hVel = std::make_unique<DragHandle>(p, hk::S_Vel, "VELOCITY"); hKey = std::make_unique<DragHandle>(p, hk::S_Key, "KEY"); hRnd = std::make_unique<DragHandle>(p, hk::S_Rand, "RANDOM");
+        for (auto* h : { hVel.get(), hKey.get(), hRnd.get() }) panel.addAndMakeVisible(*h);
+        srcLbl.setText("EXTRA MODULATION SOURCES  (drag onto any knob)", dontSendNotification); srcLbl.setColour(Label::textColourId, col::dim); panel.addAndMakeVisible(srcLbl);
         addAndMakeVisible(panel);
         const char* n[] = { "Small  1100x760", "Medium  1400x940", "Large  1700x1100", "Extra large  2000x1250" };
         for (int i = 0; i < 4; ++i) { sz[i].setButtonText(n[i]); panel.addAndMakeVisible(sz[i]); sz[i].onClick = [this, i] { if (onSize) onSize(i); }; }
@@ -1060,6 +1118,8 @@ struct GlobalPage : Component
         auto row = r.removeFromTop(36); for (int i = 0; i < 4; ++i) sz[i].setBounds(row.removeFromLeft(190).reduced(2));
         r.removeFromTop(24);
         auto row2 = r.removeFromTop(36); tour.setBounds(row2.removeFromLeft(220).reduced(2)); folder.setBounds(row2.removeFromLeft(220).reduced(2));
+        r.removeFromTop(24); srcLbl.setBounds(r.removeFromTop(20));
+        auto row3 = r.removeFromTop(36); hVel->setBounds(row3.removeFromLeft(140).reduced(2)); hKey->setBounds(row3.removeFromLeft(140).reduced(2)); hRnd->setBounds(row3.removeFromLeft(140).reduced(2));
         r.removeFromTop(24); note.setBounds(r.removeFromTop(24));
     }
 };

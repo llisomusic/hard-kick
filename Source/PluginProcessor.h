@@ -86,6 +86,9 @@ public:
     hk::Shared shared;
     hk::Engine engine;
     hk::FxChain fx;
+    std::vector<float> stemBuf[2][7];   // flujos por fuente (ruteo por efecto)
+    int stemCap = 0;
+    void stemPtrs(int pos, bool use, float** L, float** R) { for (int k = 0; k < 7; ++k) { L[k] = use ? stemBuf[0][k].data() + pos : nullptr; R[k] = use ? stemBuf[1][k].data() + pos : nullptr; } }
     juce::MidiKeyboardState keyState;
     std::atomic<bool> panicReq { false };   // detener todo el sonido (voces, colas de FX)
     void panic() { keyState.allNotesOff(0); panicReq = true; }
@@ -99,7 +102,7 @@ public:
     std::atomic<float> peakL { 0.f }, peakR { 0.f };
 
     // Procesa un bloque (motor -> FX -> master). Usado por processBlock y por el export offline.
-    void renderBlock(float* L, float* R, int n, bool writeScope);
+    void renderBlock(float* L, float* R, int n, bool writeScope, float* const* stL = nullptr, float* const* stR = nullptr);
     void doReset();
 
 private:

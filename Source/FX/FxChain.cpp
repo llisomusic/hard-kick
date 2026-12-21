@@ -1195,7 +1195,61 @@ void FxChain::prepare(double s, int mb)
 
 void FxChain::reset() { for (auto& u : snapshot()) u->reset(); }
 
-void FxChain::process(float* L, float* R, int n, const FxContext& cx)
+int FxChain::splitMask()
+{
+    {
+        const juce::SpinLock::ScopedTryLockType l(lock);
+        if (l.isLocked()) cached = current;
+    }
+    int m = 0;
+    if (cached != nullptr)
+        for (auto& u : *cached) if (!u->bypass.load(std::memory_order_relaxed)) m |= ~u->srcMask.load(std::memory_order_relaxed) & 63;
+    return m;
+}
+
+void FxChain::applyAutomation(FxUnit* u)
+{
+    const auto& info = fxParams(u->type);
+    for (size_t i = 0; i < info.size(); ++i)
+    {
+        const int a = u->assign[i].load(std::memory_order_relaxed);
+        if (a < 1 || a > 8 || autoSrc[a - 1] == nullptr) continue;
+        const float v = juce::jlimit(0.f, 1.f, autoSrc[a - 1]->load(std::memory_order_relaxed));
+        const auto& pi = info[i];
+        float out;
+        if (pi.kind == 1) out = std::round(v * (float) std::max(1, pi.choices.size() - 1));
+        else if (pi.kind == 2) out = v > 0.5f ? 1.f : 0.f;
+        else
+        {
+            float x = v;
+            if (pi.centre > pi.mn && pi.centre < pi.mx)
+            { const float sk = std::log(0.5f) / std::log((pi.centre - pi.mn) / (pi.mx - pi.mn)); x = std::pow(v, 1.f / sk); }
+            out = pi.mn + (pi.mx - pi.mn) * x;
+        }
+        u->set((int) i, out);
+    }
+}
+
+void FxChain::runUnit(FxUnit* u, float* L, float* R, int c, int offset, const FxContext& cx)
+{
+    if (u->envOn.load(std::memory_order_relaxed) && (int) envDry[0].size() >= c)
+    {
+        std::copy(L, L + c, envDry[0].begin()); std::copy(R, R + c, envDry[1].begin());
+        u->process(L, R, c, cx);
+        const double spanS = std::max(0.01, (double) u->envTime.load() * 0.001);
+        for (int i = 0; i < c; ++i)
+        {
+            const float m = u->envCurve.lookup((float) ((cx.noteTime + (double) (offset + i) / sr) / spanS));
+            L[i] = envDry[0][(size_t) i] + (L[i] - envDry[0][(size_t) i]) * m;
+            R[i] = envDry[1][(size_t) i] + (R[i] - envDry[1][(size_t) i]) * m;
+        }
+    }
+    else u->process(L, R, c, cx);
+}
+
+// stems (opcional): flujo 0 = resto, 1..6 = fuente separada. Cada efecto procesa solo los flujos de su mascara "Sources";
+// los flujos que procesa se fusionan en uno (asi el efecto conserva un unico estado).
+void FxChain::process(float* L, float* R, int n, const FxContext& cx, float* const* stL, float* const* stR)
 {
     {
         const juce::SpinLock::ScopedTryLockType l(lock);
@@ -1206,41 +1260,43 @@ void FxChain::process(float* L, float* R, int n, const FxContext& cx)
     while (done < n)
     {
         const int c = std::min(maxBlock, n - done);
-        for (auto& u : *cached)
+        if (stL == nullptr)
         {
-            if (u->bypass.load(std::memory_order_relaxed)) continue;
-            const auto& info = fxParams(u->type);
-            for (size_t i = 0; i < info.size(); ++i)
+            for (auto& u : *cached)
             {
-                const int a = u->assign[i].load(std::memory_order_relaxed);
-                if (a < 1 || a > 8 || autoSrc[a - 1] == nullptr) continue;
-                const float v = juce::jlimit(0.f, 1.f, autoSrc[a - 1]->load(std::memory_order_relaxed));
-                const auto& pi = info[i];
-                float out;
-                if (pi.kind == 1) out = std::round(v * (float) std::max(1, pi.choices.size() - 1));
-                else if (pi.kind == 2) out = v > 0.5f ? 1.f : 0.f;
-                else
-                {
-                    float x = v;
-                    if (pi.centre > pi.mn && pi.centre < pi.mx)
-                    { const float sk = std::log(0.5f) / std::log((pi.centre - pi.mn) / (pi.mx - pi.mn)); x = std::pow(v, 1.f / sk); }
-                    out = pi.mn + (pi.mx - pi.mn) * x;
-                }
-                u->set((int) i, out);
+                if (u->bypass.load(std::memory_order_relaxed)) continue;
+                applyAutomation(u.get());
+                runUnit(u.get(), L + done, R + done, c, done, cx);
             }
-            if (u->envOn.load(std::memory_order_relaxed) && (int) envDry[0].size() >= c)
+        }
+        else
+        {
+            int grp[7]; for (int k = 0; k < 7; ++k) grp[k] = k;
+            for (auto& u : *cached)
             {
-                std::copy(L + done, L + done + c, envDry[0].begin()); std::copy(R + done, R + done + c, envDry[1].begin());
-                u->process(L + done, R + done, c, cx);
-                const double spanS = std::max(0.01, (double) u->envTime.load() * 0.001);
-                for (int i = 0; i < c; ++i)
+                if (u->bypass.load(std::memory_order_relaxed)) continue;
+                applyAutomation(u.get());
+                const int m = u->srcMask.load(std::memory_order_relaxed);
+                int target = grp[0];
+                for (int s = 0; s < 6; ++s)
                 {
-                    const float m = u->envCurve.lookup((float) ((cx.noteTime + (double) (done + i) / sr) / spanS));
-                    L[done + i] = envDry[0][(size_t) i] + (L[done + i] - envDry[0][(size_t) i]) * m;
-                    R[done + i] = envDry[1][(size_t) i] + (R[done + i] - envDry[1][(size_t) i]) * m;
+                    if (!((m >> s) & 1)) continue;
+                    const int g = grp[s + 1];
+                    if (g == target) continue;
+                    const int keep = std::min(g, target), gone = std::max(g, target);
+                    for (int i = 0; i < c; ++i) { stL[keep][done + i] += stL[gone][done + i]; stR[keep][done + i] += stR[gone][done + i]; stL[gone][done + i] = 0.f; stR[gone][done + i] = 0.f; }
+                    for (int k = 0; k < 7; ++k) if (grp[k] == gone) grp[k] = keep;
+                    target = keep;
                 }
+                runUnit(u.get(), stL[target] + done, stR[target] + done, c, done, cx);
             }
-            else u->process(L + done, R + done, c, cx);
+            for (int i = 0; i < c; ++i) { L[done + i] = 0.f; R[done + i] = 0.f; }
+            bool used[7] {};
+            for (int k = 0; k < 7; ++k)
+            {
+                const int g = grp[k]; if (used[g]) continue; used[g] = true;
+                for (int i = 0; i < c; ++i) { L[done + i] += stL[g][done + i]; R[done + i] += stR[g][done + i]; }
+            }
         }
         done += c;
     }
@@ -1298,6 +1354,7 @@ juce::ValueTree FxChain::toValueTree() const
         n.setProperty("params", s, nullptr);
         { juce::String as; bool any = false; for (int i = 0; i < cnt; ++i) { const int a = u->assign[i].load(); as << a << " "; any |= a != 0; } if (any) n.setProperty("assign", as, nullptr); }
         if (u->extra.isNotEmpty()) n.setProperty("extra", u->extra, nullptr);
+        if (u->srcMask.load() != 63) n.setProperty("srcMask", u->srcMask.load(), nullptr);
         if (u->envOn.load()) { n.setProperty("envOn", true, nullptr); n.setProperty("envTime", u->envTime.load(), nullptr); n.setProperty("envCurve", u->envCurve.toString(), nullptr); }
         t.appendChild(n, nullptr);
     }
@@ -1318,6 +1375,7 @@ void FxChain::fromValueTree(const juce::ValueTree& t)
         for (int i = 0; i < toks.size() && i < kFxParams; ++i) u->set(i, toks[i].getFloatValue());
         { const auto at = juce::StringArray::fromTokens(n.getProperty("assign").toString(), " ", ""); for (int i = 0; i < at.size() && i < kFxParams; ++i) u->assign[i].store(at[i].getIntValue()); }
         u->extra = n.getProperty("extra").toString(); u->restoreExtra();
+        if (n.hasProperty("srcMask")) u->srcMask.store((int) n.getProperty("srcMask") & 63);
         if ((bool) n.getProperty("envOn")) { u->envOn.store(true); u->envTime.store((float) n.getProperty("envTime")); u->envCurve.fromString(n.getProperty("envCurve").toString()); }
         v->push_back(u);
     }
