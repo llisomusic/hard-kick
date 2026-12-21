@@ -601,7 +601,7 @@ void HardKickProcessor::regenerate(float amount)
                 setParamReal(s + "w" + juce::String(slot) + "a", 0.15f + rnd.nextFloat() * 0.35f);
         }
     }
-    for (const char* id : { "pe_amt", "pe_time", "a_dec", "t_freq", "t_dec", "t_drive", "t_drop", "n_hp", "n_lp", "n_dec", "f1_cut", "f1_res", "f2_cut", "f2_res" })
+    for (const char* id : { "pe_amt", "pe_time", "a_dec", "t_freq", "t_dec", "t_drive", "n_hp", "n_lp", "n_dec", "f1_cut", "f1_res", "f2_cut", "f2_res" })
         mutate(apvts.getParameter(id), amount * 0.8f);
     for (auto& u : fx.snapshot())
     {

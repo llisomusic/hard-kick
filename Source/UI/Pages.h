@@ -222,8 +222,7 @@ struct TransientPanel : Panel
         prev = &add<Expandable>([&a, sh = &p.shared] { return std::make_unique<TransientPreview>(a, sh); });
         knobs = { &add<Knob>(a, "t_level", "Level"), &add<Knob>(a, "t_freq", "Freq", " Hz"), &add<Knob>(a, "t_dec", "Decay", " ms"),
                   &add<Knob>(a, "t_pan", "Pan"), &add<Knob>(a, "t_sstart", "Smp Start"),
-                  &add<Knob>(a, "t_drop", "Pitch Drop", " st"), &add<Knob>(a, "t_drive", "Drive"), &add<Knob>(a, "t_hp", "HP", " Hz"),
-                  &add<Knob>(a, "t_att", "Attack", " ms"), &add<Knob>(a, "t_delay", "Delay", " ms") };
+                  &add<Knob>(a, "t_drive", "Drive"), &add<Knob>(a, "t_lp", "Low Pass", " Hz"), &add<Knob>(a, "t_att", "Attack", " ms"), &add<Toggle>(a, "t_mono", "MONO") };
         load = &add<TextButton>("Sample..."); clear = &add<TextButton>("X");
         sname = &add<Label>(); sname->setColour(Label::textColourId, col::accent2); sname->setFont(Font(FontOptions(11.f)));
         load->onClick = [this]
@@ -384,31 +383,53 @@ struct GlobalPanel : Panel
     }
 };
 
+// Un envolvente grande (editor con nodos + knobs) para la pestana ENV
+struct EnvSet : Panel
+{
+    std::unique_ptr<EnvEditor> editor; std::vector<Component*> knobs; std::unique_ptr<DragHandle> handle;
+    EnvSet(HardKickProcessor& p, const String& title, const StringArray& ids, int src, Colour c) : Panel(title)
+    {
+        editor = std::make_unique<EnvEditor>(p.apvts, ids); editor->colour = c; addAndMakeVisible(*editor);
+        const char* names[] = { "Attack", "Hold", "Decay", "Sustain", "Release", "Curve" }; const char* suf[] = { " ms", " ms", " ms", "", " ms", "" };
+        for (int i = 0; i < 6; ++i) knobs.push_back(&add<Knob>(p.apvts, ids[i], names[i], suf[i]));
+        handle = std::make_unique<DragHandle>(p, src); addAndMakeVisible(*handle); accent = c;
+    }
+    void resized() override
+    {
+        handle->setBounds(getWidth() - 24, 2, 16, 16);
+        auto r = body(); auto kn = r.removeFromBottom(jlimit(90, 120, r.getHeight() / 4));
+        editor->setBounds(r.reduced(2)); grid(kn, 6, knobs, 1);
+    }
+};
+
+// Pestana ENV (estilo Serum): AMP / ENV 1-3 en pestanas con editor grande; a la derecha el pitch y la voz
 struct EnvPage : Component
 {
-    PitchEnvPanel pitch; EnvPanel amp; GlobalPanel global; EnvPanel e1, e2, e3;
-    explicit EnvPage(HardKickProcessor& p)
-        : pitch(p),
-          amp(p, "AMP ENVELOPE", { "a_att", "a_hold", "a_dec", "a_sus", "a_rel", "a_curve" }, true),
-          global(p),
-          e1(p, "ENV 1", { "e1_a", "e1_h", "e1_d", "e1_s", "e1_r", "e1_curve" }, false),
-          e2(p, "ENV 2", { "e2_a", "e2_h", "e2_d", "e2_s", "e2_r", "e2_curve" }, false),
-          e3(p, "ENV 3", { "e3_a", "e3_h", "e3_d", "e3_s", "e3_r", "e3_curve" }, false)
+    PitchEnvPanel pitch; GlobalPanel global;
+    std::vector<std::unique_ptr<EnvSet>> sets; TextButton tabs[4]; int cur = 0;
+    explicit EnvPage(HardKickProcessor& p) : pitch(p), global(p)
     {
-        for (auto* c : std::vector<Component*> { &pitch, &amp, &global, &e1, &e2, &e3 }) addAndMakeVisible(*c);
-        e1.addHandle(p, hk::S_Env1); e2.addHandle(p, hk::S_Env1 + 1); e3.addHandle(p, hk::S_Env1 + 2); amp.addHandle(p, hk::S_AmpEnv);
+        const char* ti[] = { "AMP ENVELOPE", "ENV 1", "ENV 2", "ENV 3" };
+        const StringArray ids[] = { { "a_att", "a_hold", "a_dec", "a_sus", "a_rel", "a_curve" }, { "e1_a", "e1_h", "e1_d", "e1_s", "e1_r", "e1_curve" },
+                                    { "e2_a", "e2_h", "e2_d", "e2_s", "e2_r", "e2_curve" }, { "e3_a", "e3_h", "e3_d", "e3_s", "e3_r", "e3_curve" } };
+        const int srcs[] = { hk::S_AmpEnv, hk::S_Env1, hk::S_Env1 + 1, hk::S_Env1 + 2 };
+        for (int i = 0; i < 4; ++i)
+        {
+            sets.push_back(std::make_unique<EnvSet>(p, ti[i], ids[i], srcs[i], srcColour(srcs[i]))); addChildComponent(*sets.back());
+            tabs[i].setButtonText(i == 0 ? "AMP" : "ENV " + String(i)); tabs[i].setClickingTogglesState(true); tabs[i].setRadioGroupId(5151);
+            tabs[i].onClick = [this, i] { cur = i; for (int k = 0; k < 4; ++k) sets[(size_t) k]->setVisible(k == i); };
+            addAndMakeVisible(tabs[i]);
+        }
+        tabs[0].setToggleState(true, dontSendNotification); sets[0]->setVisible(true);
+        addAndMakeVisible(pitch); addAndMakeVisible(global);
     }
     void resized() override
     {
         auto r = getLocalBounds().reduced(4);
-        auto top = r.removeFromTop((int) (r.getHeight() * 0.54f));
-        pitch.setBounds(top.removeFromLeft((int) (top.getWidth() * 0.6f)).reduced(3)); amp.setBounds(top.reduced(3));
-        const int gw = (int) (r.getWidth() * 0.16f);
-        global.setBounds(r.removeFromLeft(gw).reduced(3));
-        const int w = r.getWidth() / 3;
-        e1.setBounds(Rectangle<int>(r.getX(), r.getY(), w, r.getHeight()).reduced(3));
-        e2.setBounds(Rectangle<int>(r.getX() + w, r.getY(), w, r.getHeight()).reduced(3));
-        e3.setBounds(Rectangle<int>(r.getX() + 2 * w, r.getY(), w, r.getHeight()).reduced(3));
+        auto right = r.removeFromRight((int) (r.getWidth() * 0.34f));
+        pitch.setBounds(right.removeFromTop((int) (right.getHeight() * 0.62f)).reduced(3)); global.setBounds(right.reduced(3));
+        auto tb = r.removeFromTop(28); for (int i = 0; i < 4; ++i) tabs[i].setBounds(tb.removeFromLeft(90).reduced(3, 2));
+        for (auto& s : sets) s->setBounds(r.reduced(3));
     }
 };
 

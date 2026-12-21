@@ -67,7 +67,7 @@ struct EngineParams
     Ptr aAtt, aHold, aDec, aSus, aRel, aCurve;
     OscP osc[kNumOsc];
     Ptr nOn, nType, nLevel, nAtt, nDec, nHp, nLp, nWidth, nDelay, sDelay;
-    Ptr tOn, tType, tLevel, tFreq, tDec, tPan, tSstart, tDrop, tDrive, tHp, tAtt, tDelay;
+    Ptr tOn, tType, tLevel, tFreq, tDec, tPan, tSstart, tDrop, tDrive, tLpf, tAtt, tDelay, tMono;
     Ptr sOn, sWave, sOct, sLevel, sPhase, sDec, sPe;
     FilterP filt[2];
     Ptr fRoute;

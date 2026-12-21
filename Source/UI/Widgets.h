@@ -402,7 +402,7 @@ struct TransientPreview : Component, Timer
     void setMs(const char* id, float ms) { if (auto* p = apvts.getParameter(id)) { p->beginChangeGesture(); p->setValueNotifyingHost(p->convertTo0to1(jlimit(p->getNormalisableRange().start, p->getNormalisableRange().end, ms))); p->endChangeGesture(); } }
     void mouseDown(const MouseEvent& e) override
     {
-        dmode = std::abs((float) e.x - xDelay) < 8.f ? 1 : (std::abs((float) e.x - xDecay) < 8.f ? 2 : 0);
+        dmode = std::abs((float) e.x - xDecay) < 8.f ? 2 : 0;
         if (dmode == 0) drag.down();
     }
     void mouseDrag(const MouseEvent& e) override
@@ -414,7 +414,7 @@ struct TransientPreview : Component, Timer
     }
     MouseCursor getMouseCursor() override { return MouseCursor::DraggingHandCursor; }
     float prm(const char* n) const { return *apvts.getRawParameterValue(n); }
-    float hashParams() const { float k = 0.f, m = 1.f; for (auto* n : { "t_type", "t_level", "t_freq", "t_dec", "t_drop", "t_drive", "t_hp", "t_att", "t_delay", "t_on" }) { k += prm(n) * m; m += 1.31f; } return k; }
+    float hashParams() const { float k = 0.f, m = 1.f; for (auto* n : { "t_type", "t_level", "t_freq", "t_dec", "t_drive", "t_lp", "t_att", "t_on" }) { k += prm(n) * m; m += 1.31f; } return k; }
     void timerCallback() override { const float k = hashParams(); if (std::abs(k - key) > 1.0e-5f) { key = k; repaint(); } }
     void paint(Graphics& g) override
     {
@@ -423,7 +423,7 @@ struct TransientPreview : Component, Timer
         g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth());
         const bool on = prm("t_on") > 0.5f;
         const int type = (int) std::lround(prm("t_type"));
-        const float freq = prm("t_freq"), decS = std::max(0.0003f, prm("t_dec") * 0.001f), drop = prm("t_drop"), drive = prm("t_drive"), hpHz = prm("t_hp"), attS = prm("t_att") * 0.001f, dly = prm("t_delay") * 0.001f, lvl = prm("t_level");
+        const float freq = prm("t_freq"), decS = std::max(0.0003f, prm("t_dec") * 0.001f), drop = 0.f, drive = prm("t_drive"), lpHz = prm("t_lp"), attS = prm("t_att") * 0.001f, dly = 0.f, lvl = prm("t_level");
         const double sr = 48000.0; const float dur = jlimit(0.004f, 0.25f, dly + attS + decS * 5.f);
         const int N = (int) (dur * (float) sr), W = jmax(2, (int) r.getWidth());
         float ph = 0.f, lp = 0.f, hps = 0.f; bool imp = true; juce::Random rng(5); hk::TransientGen tgen;
@@ -448,7 +448,7 @@ struct TransientPreview : Component, Timer
                 default: if (sd != nullptr) { const int j = (int) ((double) i * sd->sr / sr); if (j < sd->buf.getNumSamples()) y = sd->buf.getSample(0, j); } break;
             }
             if (drive > 0.001f) { const float k = 1.f + drive * 8.f; y = std::tanh(y * k) / std::tanh(k * 0.7f); }
-            hps += (1.f - std::exp(-6.2831853f * hpHz / (float) sr)) * (y - hps); y -= hps;
+            hps += (1.f - std::exp(-6.2831853f * jmin(lpHz, 0.45f * (float) sr) / (float) sr)) * (y - hps); y = hps;
             y *= lvl * 2.f;
             const int x = jmin(W - 1, (int) ((double) i / (double) N * W));
             mx[(size_t) x] = jmax(mx[(size_t) x], y); mn[(size_t) x] = jmin(mn[(size_t) x], y); en[(size_t) x] = jmax(en[(size_t) x], env * lvl * 2.f);
@@ -558,6 +558,92 @@ struct SubPreview : Component, Timer
         }
         g.setColour((on ? col::accent2 : col::dim)); g.strokePath(w, PathStrokeType(1.6f));
         g.setColour(col::accent.withAlpha(on ? 0.7f : 0.25f)); g.strokePath(env, PathStrokeType(1.f));
+    }
+};
+
+// ------------------------------------------------------------------------ editor grande de envolvente (estilo Serum): nodos arrastrables
+struct EnvEditor : Component, Timer
+{
+    APVTS& apvts; StringArray ids;   // a, h, d, s, r, curve
+    float key = -1.f; int drag = -1; float kPx = 1.f; Colour colour = col::accent;
+    float v(int i) const { return *apvts.getRawParameterValue(ids[i]); }
+    EnvEditor(APVTS& a, StringArray i) : apvts(a), ids(std::move(i)) { startTimerHz(20); }
+    void timerCallback() override { float k = 0.f; for (int i = 0; i < 6; ++i) k += v(i) * (float) (i + 1); if (std::abs(k - key) > 1.0e-4f) { key = k; repaint(); } }
+    static float susMs(float a, float h, float d) { return jmax(30.f, 0.25f * (a + h + d)); }
+    Rectangle<float> area() const { return getLocalBounds().toFloat().reduced(14.f, 18.f); }
+    float autoScale() const
+    {
+        const float a = v(0), h = v(1), d = v(2), rl = v(4);
+        const float tot = (std::sqrt(a + 4.f) - 2.f) + (std::sqrt(h + 4.f) - 2.f) + (std::sqrt(d + 4.f) - 2.f) + std::sqrt(susMs(a, h, d)) + (std::sqrt(rl + 4.f) - 2.f);
+        return area().getWidth() / jmax(30.f, tot);
+    }
+    float px(float ms, float k) const { return std::sqrt(jmax(0.f, ms)) * k; }
+    struct Nodes { Point<float> a, h, d, s, r, c; };
+    Nodes nodes(float k) const
+    {
+        auto ar = area(); const float A = v(0), H = v(1), D = v(2), S = v(3), R = v(4), cv = v(5);
+        const float yB = ar.getBottom(), yT = ar.getY(), x0 = ar.getX();
+        auto Y = [&](float lv) { return yB - lv * (yB - yT); };
+        Nodes n; auto sg = [&](float t) { return (std::sqrt(t + 4.f) - 2.f) * k; };
+        const float xa = x0 + sg(A), xh = xa + sg(H), xd = xh + sg(D), xs = xd + px(susMs(A, H, D), k), xr = xs + sg(R);
+        n.a = { xa, Y(1.f) }; n.h = { xh, Y(1.f) }; n.d = { xd, Y(S) }; n.s = { xs, Y(S) }; n.r = { xr, Y(0.f) };
+        const float tm = 0.5f; n.c = { xh + (xd - xh) * tm, Y(1.f - (1.f - S) * hk::shapeCurve(tm, cv)) };
+        return n;
+    }
+    void paint(Graphics& g) override
+    {
+        g.setColour(col::panel2); g.fillRoundedRectangle(getLocalBounds().toFloat(), 4.f);
+        auto ar = area(); const float k = drag >= 0 ? kPx : autoScale();
+        g.setColour(Colour(0x14ffffff)); for (int i = 0; i <= 4; ++i) g.drawHorizontalLine((int) (ar.getY() + ar.getHeight() * (float) i / 4.f), ar.getX(), ar.getRight());
+        const auto n = nodes(k); const float A = v(0), H = v(1), D = v(2), S = v(3), R = v(4), cv = v(5);
+        auto Y = [&](float lv) { return ar.getBottom() - lv * ar.getHeight(); };
+        Path p; p.startNewSubPath(ar.getX(), ar.getBottom()); p.lineTo(n.a);
+        p.lineTo(n.h);
+        for (int i = 1; i <= 40; ++i) { const float u = (float) i / 40.f; p.lineTo(n.h.x + (n.d.x - n.h.x) * u, Y(1.f - (1.f - S) * hk::shapeCurve(u, cv))); }
+        p.lineTo(n.s);
+        for (int i = 1; i <= 40; ++i) { const float u = (float) i / 40.f; p.lineTo(n.s.x + (n.r.x - n.s.x) * u, Y(S * (1.f - hk::shapeCurve(u, cv)))); }
+        Path f(p); f.lineTo(n.r.x, ar.getBottom()); f.closeSubPath();
+        g.setGradientFill(ColourGradient(colour.withAlpha(0.35f), 0.f, ar.getY(), colour.withAlpha(0.03f), 0.f, ar.getBottom(), false)); g.fillPath(f);
+        g.setColour(colour); g.strokePath(p, PathStrokeType(2.f));
+        g.setColour(Colour(0x30ffffff)); for (auto pt : { n.a, n.h, n.d, n.s, n.r }) g.drawVerticalLine((int) pt.x, ar.getY(), ar.getBottom());
+        auto dot = [&](Point<float> pt, bool sq, int id) { const float d2 = drag == id ? 12.f : 9.f; g.setColour(Colours::white); if (sq) g.fillRect(Rectangle<float>(d2, d2).withCentre(pt)); else g.fillEllipse(Rectangle<float>(d2, d2).withCentre(pt)); g.setColour(colour); g.drawEllipse(Rectangle<float>(d2 + 4.f, d2 + 4.f).withCentre(pt), 1.f); };
+        dot(n.a, false, 0); dot(n.h, false, 1); dot(n.d, false, 2); dot(n.r, false, 4); dot(n.c, true, 5);
+        g.setColour(col::dim); g.setFont(Font(FontOptions(10.f)));
+        auto fmt = [](float ms) { return ms >= 1000.f ? String(ms / 1000.f, 2) + " s" : String(ms, ms < 10.f ? 1 : 0) + " ms"; };
+        g.drawText("ATK " + fmt(A) + "     HOLD " + fmt(H) + "     DEC " + fmt(D) + "     SUS " + String((int) (S * 100.f)) + "%     REL " + fmt(R), getLocalBounds().reduced(8, 2), Justification::bottomLeft);
+        g.drawText("drag the dots  -  square dot: curve  -  double-click: reset", getLocalBounds().reduced(8, 2), Justification::topRight);
+    }
+    int hit(Point<float> m, const Nodes& n) const
+    {
+        const Point<float> pts[] = { n.a, n.h, n.d, n.s, n.r, n.c };
+        int best = -1; float bd = 14.f;
+        const int order[] = { 5, 2, 4, 1, 0 };
+        for (int i : order) { const float dd = m.getDistanceFrom(pts[i]); if (dd < bd) { bd = dd; best = i; } }
+        return best;
+    }
+    void mouseDown(const MouseEvent& e) override { kPx = autoScale(); drag = hit(e.position, nodes(kPx)); if (drag >= 0 && drag < 6) { for (auto& id : ids) if (auto* p = apvts.getParameter(id)) p->beginChangeGesture(); } repaint(); }
+    void set(int i, float real) { if (auto* p = apvts.getParameter(ids[i])) p->setValueNotifyingHost(p->convertTo0to1(real)); }
+    float inv(float dx) const { const float s = jmax(0.f, dx) / jmax(0.0001f, kPx) + 2.f; return jmax(0.f, s * s - 4.f); }   // px -> ms (inversa de sqrt(t+4)-2)
+    void mouseDrag(const MouseEvent& e) override
+    {
+        if (drag < 0) return;
+        auto ar = area(); const auto n = nodes(kPx); const float x = e.position.x;
+        switch (drag)
+        {
+            case 0: set(0, jlimit(0.f, 500.f, inv(x - ar.getX()))); break;
+            case 1: set(1, jlimit(0.f, 2000.f, inv(x - n.a.x))); break;
+            case 2: set(2, jlimit(1.f, 30000.f, inv(x - n.h.x))); set(3, jlimit(0.f, 1.f, (ar.getBottom() - e.position.y) / ar.getHeight())); break;
+            case 4: set(4, jlimit(1.f, 30000.f, inv(x - n.s.x))); break;
+            case 5: set(5, jlimit(-1.f, 1.f, v(5) + (e.position.y - n.c.y) / 60.f)); break;
+            default: break;
+        }
+    }
+    void mouseUp(const MouseEvent&) override { if (drag >= 0) for (auto& id : ids) if (auto* p = apvts.getParameter(id)) p->endChangeGesture(); drag = -1; repaint(); }
+    void mouseDoubleClick(const MouseEvent& e) override
+    {
+        const int h = hit(e.position, nodes(autoScale())); if (h < 0) return;
+        auto reset = [&](int i) { if (auto* p = apvts.getParameter(ids[i])) p->setValueNotifyingHost(p->getDefaultValue()); };
+        if (h == 0) reset(0); else if (h == 1) reset(1); else if (h == 2) { reset(2); reset(3); } else if (h == 4) reset(4); else if (h == 5) reset(5);
     }
 };
 
