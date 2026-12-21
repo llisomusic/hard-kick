@@ -438,6 +438,41 @@ int main()
         dir.getParentDirectory().deleteRecursively();
     }
 
+    {
+        // Noise (10 tipos), transient (16 tipos), formas de onda extra (25), LFO 32 + modos de rate
+        for (int t = 0; t < 10; ++t)
+        {
+            p.resetToDefaults(); p.setParamReal("o1_on", 0.f); p.setParamReal("t_on", 0.f); p.setParamReal("s_on", 0.f); p.setParamReal("n_on", 1.f); p.setParamReal("n_type", (float) t); p.setParamReal("n_level", 0.8f);
+            auto x = renderKick(p, sr, 36, 0.15); double e = 0; bool fin = true; for (float v : x) { e += std::abs(v); fin &= std::isfinite(v); }
+            CHECK(fin && e > 0.5, "noise tipo %d mudo o inestable (e=%.3f)", t, e);
+        }
+        for (int t = 0; t < 16; ++t)
+        {
+            if (t == 4) continue;
+            p.resetToDefaults(); p.setParamReal("o1_on", 0.f); p.setParamReal("n_on", 0.f); p.setParamReal("s_on", 0.f); p.setParamReal("t_on", 1.f); p.setParamReal("t_type", (float) t); p.setParamReal("t_level", 0.8f);
+            auto x = renderKick(p, sr, 36, 0.1); double e = 0; bool fin = true; for (float v : x) { e += std::abs(v); fin &= std::isfinite(v); }
+            CHECK(fin && e > 0.2, "transient tipo %d mudo o inestable (e=%.3f)", t, e);
+        }
+        for (int k = 0; k < hk::WaveTables::extraNames().size(); ++k)
+        {
+            p.resetToDefaults(); p.setParamReal("t_on", 0.f); p.setParamReal("n_on", 0.f); p.setParamReal("s_on", 0.f);
+            CHECK(p.loadBuiltinWave(0, k), "no carga la onda %d", k);
+            auto x = renderKick(p, sr, 36, 0.2); double e = 0, pk = 0; bool fin = true; for (float v : x) { e += std::abs(v); pk = std::max(pk, (double) std::abs(v)); fin &= std::isfinite(v); }
+            CHECK(fin && e > 1.0 && pk < 2.0, "onda extra %d (%s) mala: e=%.2f pk=%.2f", k, hk::WaveTables::extraNames()[k].toRawUTF8(), e, pk);
+        }
+        {   // estado con onda builtin
+            p.resetToDefaults(); p.loadBuiltinWave(1, 12);
+            juce::MemoryBlock mb; p.getStateInformation(mb); HardKickProcessor q; q.setStateInformation(mb.getData(), (int) mb.getSize());
+            CHECK(q.shared.wts[1] != nullptr && q.shared.wtPath[1] == "builtin:12", "la onda builtin no se restaura en el estado");
+        }
+        {   // LFO 32 + rate modes
+            p.resetToDefaults(); p.setParamReal("o1_on", 1.f);
+            const int slot = p.assignMod(hk::lfoSrc(25), hk::D_OscBase + hk::OD_Level, 0.5f);
+            CHECK(slot >= 0 && p.lfoVisible(25) && !p.lfoVisible(24), "LFO 26 no se activa al asignarlo");
+            for (int rm = 0; rm < 5; ++rm) { p.setParamReal("l26_rmode", (float) rm); auto x = renderKick(p, sr, 36, 0.2); bool fin = true; for (float v : x) fin &= std::isfinite(v); CHECK(fin, "LFO rate mode %d inestable", rm); }
+            p.setLfoVisible(25, false); CHECK(!p.lfoVisible(25), "no se puede quitar el LFO 26");
+        }
+    }
     std::printf("\n%s (%d fallos)\n", failures == 0 ? "TODO OK" : "HAY FALLOS", failures);
     return failures == 0 ? 0 : 1;
 }

@@ -103,7 +103,7 @@ public:
 // ------------------------------------------------------------------------ modulacion estilo Serum
 inline Colour srcColour(int src)
 {
-    if (src >= hk::S_Lfo1 && src < hk::S_Lfo1 + hk::kNumLfo) return Colour(0xffff7be0);
+    if (hk::lfoIndexOfSrc(src) >= 0) return Colour(0xffff7be0);
     if (src >= hk::S_Env1 && src < hk::S_Env1 + hk::kNumEnv) return Colour(0xff4de3d0);
     if (src >= hk::S_Macro1 && src < hk::S_Macro1 + hk::kNumMacro) return Colour(0xffffb84d);
     return Colour(0xffa8e05f);
@@ -325,8 +325,23 @@ struct Combo : ComboBox
 struct Toggle : TextButton
 {
     std::unique_ptr<APVTS::ButtonAttachment> att;
+    bool dot = false;
+    void paintButton(Graphics& g, bool over, bool down) override
+    {
+        if (!dot) { TextButton::paintButton(g, over, down); return; }
+        const bool on = getToggleState();
+        const float d = jmin(15.f, (float) jmin(getWidth(), getHeight()) - 6.f);
+        auto c = Rectangle<float>(d, d).withCentre(getLocalBounds().toFloat().getCentre());
+        if (on)
+        {
+            for (int i = 4; i >= 1; --i) { g.setColour(col::accent.withAlpha(0.07f * (float) (5 - i))); g.fillEllipse(c.expanded((float) i * 1.6f)); }
+            g.setGradientFill(ColourGradient(col::accent2, c.getCentreX(), c.getY(), col::accent, c.getCentreX(), c.getBottom(), false)); g.fillEllipse(c);
+        }
+        else { g.setColour(col::panel2.brighter(0.1f)); g.fillEllipse(c); g.setColour(col::dim.withAlpha(over ? 0.9f : 0.5f)); g.drawEllipse(c, 1.4f); }
+    }
     Toggle(APVTS& a, const String& id, const String& text)
     {
+        dot = (text == "ON"); if (dot) setTooltip("On / off");
         setButtonText(text); setClickingTogglesState(true);
         att = std::make_unique<APVTS::ButtonAttachment>(a, id, *this);
     }

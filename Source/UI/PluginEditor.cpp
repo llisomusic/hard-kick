@@ -140,14 +140,15 @@ struct IntroOverlay : Component
         steps = {
             { "Welcome to HardKick", "A synthesizer built for crafting hardstyle kicks.\nTabs: MAIN (sound design), ENV (pitch and volume curves), LFO and MATRIX (modulation, they go together), FX and MASTER (final level, analysis).\nThis tour takes less than a minute.", 0, {} },
             { "1. Top bar", "Pick a preset (listed alphabetically), save or load your own, and press KICK to hear the sound without MIDI.\nVOL is the master volume. Export WAV opens the export options.", 0, { 0.f, 0.f, 1.f, 0.06f } },
-            { "2. Modulation bar", "Drag any source (LFO, ENV, MACRO, VEL...) onto any knob to modulate it, like in Serum. A coloured ring appears: drag the ring up/down to change the amount, double-click it to remove. Right-click a knob to type a value.", 0, { 0.f, 0.055f, 1.f, 0.04f } },
+            { "2. Modulation strip", "At the bottom: pitch curve, amp envelope, ENV 1-3, your LFOs, 4 macro knobs (double-click a name to rename it) and VEL / KEY / RND. Drag the coloured circle of any source onto any knob to modulate it, like in Serum. A coloured ring appears on the knob: drag the ring up/down to change the amount, double-click it to remove. Right-click a knob to type a value.", 0, { 0.f, 0.86f, 1.f, 0.13f } },
             { "3. Oscillators", "Position, Unison, Detune and Pan on top; Octave, Semi, Fine and Level below. Drag on the waveform to change Position. Warp slots only show an amount knob when they are active. Press + on any visual to enlarge it.", 0, { 0.f, 0.1f, 0.75f, 0.45f } },
+            { "MIX tab", "A simple overview for beginners: which sounds are on, their level, and which filter each one goes through.", 1, { 0.f, 0.07f, 1.f, 0.9f } },
             { "4. Sub, Transient and Filters", "Sub for low end. Transient for the click: drag the lines on its waveform. Two filters: switch on the sources you want to send to each one.", 0, { 0.f, 0.67f, 1.f, 0.33f } },
-            { "5. Envelopes and Pitch", "The pitch curve defines the classic kick drop: double-click to add or remove points and drag the squares to bend it. AMP ENVELOPE shapes the volume; ENV 1-3 are modulation envelopes.", 1, { 0.f, 0.07f, 1.f, 0.5f } },
-            { "6. LFOs", "Press + to add an LFO (up to eight, scroll down to see them all). Pick a shape, set the rate (or BPM sync) and drag its chip from the modulation bar onto any knob. Macros are on the right.", 2, { 0.f, 0.07f, 1.f, 0.9f } },
-            { "7. Matrix", "Everything you drag onto a knob also shows up here, where you can fine-tune sources, destinations and amounts. Done! Replay this tour with the ? button.", 3, { 0.f, 0.07f, 1.f, 0.9f } },
-            { "8. Effects", "Unlimited FX chain, listed alphabetically in the Add menu: drag to reorder, B = bypass. Distortion (with Zero Square), OTT, compressors, reverbs, convolver with kick tails, delays, Hyper / Dimension, 8-band EQ and more. Turn on ENV in any FX to draw when it is active after the note starts.", 4, { 0.f, 0.07f, 0.26f, 0.9f } },
-            { "9. Master", "Utility, Inflator (soft clipper to get louder), limiter (off by default), oscilloscope, Mid/Side spectrum and kick analysis: note, LUFS, peak and length.", 5, { 0.f, 0.07f, 1.f, 0.9f } } };
+            { "5. Envelopes and Pitch", "The pitch curve defines the classic kick drop: double-click to add or remove points and drag the squares to bend it. AMP ENVELOPE shapes the volume; ENV 1-3 are modulation envelopes.", 2, { 0.f, 0.07f, 1.f, 0.5f } },
+            { "6. LFOs", "Press + to add an LFO (up to eight, scroll down to see them all). Pick a shape, set the rate (or BPM sync) and drag its coloured circle (top right of the LFO) onto any knob. Macros are on the right.", 3, { 0.f, 0.07f, 1.f, 0.9f } },
+            { "7. Matrix", "Everything you drag onto a knob also shows up here, where you can fine-tune sources, destinations and amounts. Done! Replay this tour with the ? button.", 4, { 0.f, 0.07f, 1.f, 0.9f } },
+            { "8. Effects", "Unlimited FX chain, listed alphabetically in the Add menu: drag to reorder, B = bypass. Distortion (with Zero Square), OTT, compressors, reverbs, convolver with kick tails, delays, Hyper / Dimension, 8-band EQ and more. Turn on ENV in any FX to draw when it is active after the note starts.", 5, { 0.f, 0.07f, 0.26f, 0.9f } },
+            { "9. Master", "Utility, Inflator (soft clipper to get louder), limiter (off by default), oscilloscope, Mid/Side spectrum and kick analysis: note, LUFS, peak and length.", 6, { 0.f, 0.07f, 1.f, 0.9f } } };
         for (auto* b : { &prev, &next, &skip }) addAndMakeVisible(*b);
         prev.onClick = [this] { go(cur - 1); };
         next.onClick = [this] { if (cur + 1 >= (int) steps.size()) setVisible(false); else go(cur + 1); };
@@ -206,7 +207,7 @@ class MainView : public Component, public Timer, public DragAndDropContainer
 {
 public:
     explicit MainView(HardKickProcessor& p)
-        : proc(p), sound(p), env(p), lfoPg(p), mod(p), fxPage(p), masterPg(p), modBar(p), keys(p.keyState, MidiKeyboardComponent::horizontalKeyboard)
+        : proc(p), sound(p), env(p), lfoPg(p), mod(p), fxPage(p), masterPg(p), mixPg(p), strip(p), keys(p.keyState, MidiKeyboardComponent::horizontalKeyboard)
     {
         setLookAndFeel(&lnf);
         titleLbl.setText("HARDKICK", dontSendNotification);
@@ -231,18 +232,19 @@ public:
             else if (!kickBtn.isDown() && playing >= 0) { proc.keyState.noteOff(1, playing, 0.f); playing = -1; }
         };
 
-        const char* names[] = { "MAIN", "ENV", "LFO", "MATRIX", "FX", "MASTER" };
-        Component* pg[] = { &sound, &env, &lfoPg, &mod, &fxPage, &masterPg };
-        for (int i = 0; i < 6; ++i)
+        const char* names[] = { "MAIN", "MIX", "ENV", "LFO", "MATRIX", "FX", "MASTER", "GLOBAL" };
+        Component* pg[] = { &sound, &mixPg, &env, &lfoPg, &mod, &fxPage, &masterPg, &globalPg };
+        for (int i = 0; i < 8; ++i)
         {
             tabs[i].setButtonText(names[i]); tabs[i].setClickingTogglesState(true); tabs[i].setRadioGroupId(4242);
             tabs[i].onClick = [this, i] { showTab(i); };
             addAndMakeVisible(tabs[i]); addChildComponent(*pg[i]); pages[i] = pg[i];
         }
-        addAndMakeVisible(modBar);
         volKnob = std::make_unique<Knob>(p.apvts, "m_gain", "VOL", " dB"); addAndMakeVisible(*volKnob);
-        settingsBtn.onClick = [this] { showSettings(); }; addAndMakeVisible(settingsBtn);
-        settingsBtn.setTooltip("Settings: panic (stop all sound), window size, tour");
+        globalPg.onPanic = [this] { proc.panic(); kickBtn.setToggleState(false, dontSendNotification); playing = -1; };
+        globalPg.onTour = [this] { intro.start(); };
+        globalPg.onSize = [this](int k) { static const int ws[] = { 1100, 1400, 1700, 2000 }, hs[] = { 760, 940, 1100, 1250 }; if (auto* ed = findParentComponentOfClass<AudioProcessorEditor>()) ed->setSize(ws[k], hs[k]); else if (auto* t = getTopLevelComponent()) t->setSize(ws[k], hs[k]); };
+        addChildComponent(strip);
         addAndMakeVisible(helpBtn); addChildComponent(intro);
         helpBtn.onClick = [this] { intro.start(); };
         intro.onTab = [this](int t) { tabs[t].setToggleState(true, dontSendNotification); showTab(t); };
@@ -260,7 +262,7 @@ public:
 
     ~MainView() override { setLookAndFeel(nullptr); }
 
-    void showTab(int i) { for (int k = 0; k < 6; ++k) pages[k]->setVisible(k == i); resized(); }
+    void showTab(int i) { for (int k = 0; k < 8; ++k) pages[k]->setVisible(k == i); strip.setVisible(i == 0); resized(); }
 
     void stepPreset(int d)
     {
@@ -268,31 +270,6 @@ public:
         int pos = 0; for (int k = 0; k < n; ++k) if (presetOrder[(size_t) k] == proc.getCurrentProgram()) pos = k;
         proc.applyFactoryPreset(presetOrder[(size_t) (((pos + d) % n + n) % n)]);
         presetBox.setSelectedId(proc.getCurrentProgram() + 1, dontSendNotification);
-    }
-
-    void showSettings()
-    {
-        PopupMenu m;
-        m.addItem(1, "PANIC  -  stop all sound");
-        m.addSeparator();
-        PopupMenu sz; sz.addItem(11, "Small (1100 x 760)"); sz.addItem(12, "Medium (1400 x 940)"); sz.addItem(13, "Large (1700 x 1100)"); sz.addItem(14, "Extra large (2000 x 1250)");
-        m.addSubMenu("Window size", sz);
-        m.addItem(2, "Replay introduction tour");
-        m.addSeparator();
-        m.addItem(3, "Buffer size / audio device: set in your DAW (plugin) or in the Options menu (Standalone)", false);
-        Component::SafePointer<MainView> sp(this);
-        m.showMenuAsync(PopupMenu::Options().withTargetComponent(&settingsBtn), [sp](int r)
-        {
-            if (sp == nullptr || r == 0) return;
-            if (r == 1) { sp->proc.panic(); sp->kickBtn.setToggleState(false, dontSendNotification); sp->playing = -1; }
-            else if (r == 2) sp->intro.start();
-            else if (r >= 11 && r <= 14)
-            {
-                static const int ws[] = { 1100, 1400, 1700, 2000 }, hs[] = { 760, 940, 1100, 1250 };
-                if (auto* ed = sp->findParentComponentOfClass<AudioProcessorEditor>()) ed->setSize(ws[r - 11], hs[r - 11]);
-                else if (auto* top = sp->getTopLevelComponent()) top->setSize(ws[r - 11], hs[r - 11]);
-            }
-        });
     }
 
     void openBrowser()
@@ -402,18 +379,17 @@ public:
         saveBtn.setBounds(bar.removeFromLeft(50).reduced(2, 0)); loadBtn.setBounds(bar.removeFromLeft(50).reduced(2, 0));
         regenBtn.setBounds(bar.removeFromLeft(100).reduced(2, 0)); undoBtn.setBounds(bar.removeFromLeft(56).reduced(2, 0));
         exportBtn.setBounds(bar.removeFromRight(110).reduced(2, 0));
-        settingsBtn.setBounds(bar.removeFromRight(40).reduced(2, 0));
         volKnob->setBounds(bar.removeFromRight(60));
         helpBtn.setBounds(bar.removeFromRight(32).reduced(2, 0));
         kickBtn.setBounds(bar.removeFromRight(80).reduced(2, 0));
         bar.removeFromRight(10);
-        const int tw = jmin(88, bar.getWidth() / 6);
-        const int total = tw * 6;
+        const int tw = jmin(88, bar.getWidth() / 8);
+        const int total = tw * 8;
         auto tb = bar.withSizeKeepingCentre(total, bar.getHeight());
-        for (int i = 0; i < 6; ++i) tabs[i].setBounds(tb.removeFromLeft(tw).reduced(2, 0));
+        for (int i = 0; i < 8; ++i) tabs[i].setBounds(tb.removeFromLeft(tw).reduced(2, 0));
 
         keys.setBounds(r.removeFromBottom(40));
-        modBar.setBounds(r.removeFromTop(30));
+        if (strip.isVisible()) strip.setBounds(r.removeFromBottom(124).reduced(4, 2));
         for (auto* p : pages) p->setBounds(r);
         intro.setBounds(getLocalBounds());
     }
@@ -425,11 +401,11 @@ private:
     Label titleLbl;
     ComboBox presetBox; std::vector<int> presetOrder;
     TextButton prevBtn { "<" }, nextBtn { ">" }, saveBtn { "Save" }, loadBtn { "Presets" }, exportBtn { "Export WAV" }, kickBtn { "KICK" }, regenBtn { "REGENERATE" }, undoBtn { "UNDO" };
-    TextButton tabs[6];
-    SoundPage sound; EnvPage env; LfoPage lfoPg; ModPage mod; FxPage fxPage; MasterPage masterPg; ModBar modBar;
-    std::unique_ptr<Knob> volKnob; TextButton settingsBtn { "SET" };
+    TextButton tabs[8];
+    SoundPage sound; EnvPage env; LfoPage lfoPg; ModPage mod; FxPage fxPage; MasterPage masterPg; MixPage mixPg; GlobalPage globalPg; MiniStrip strip;
+    std::unique_ptr<Knob> volKnob;
     HardKickProcessor::ExportOptions expOpts;
-    Component* pages[6] {};
+    Component* pages[8] {};
     MidiKeyboardComponent keys;
     std::unique_ptr<FileChooser> chooser;
     int playing = -1;

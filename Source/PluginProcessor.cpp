@@ -184,6 +184,16 @@ bool HardKickProcessor::loadWavetable(int slot, const juce::File& f)
     return true;
 }
 
+bool HardKickProcessor::loadBuiltinWave(int slot, int k)
+{
+    if (slot < 0 || slot > 2 || k < 0 || k >= hk::WaveTables::extraNames().size()) return false;
+    auto w = std::make_shared<hk::CustomWT>();
+    w->data = hk::WaveTables::fromAudio(hk::WaveTables::extraCycle(k), w->frames);
+    w->name = hk::WaveTables::extraNames()[k];
+    shared.setWT(slot, w, "builtin:" + juce::String(k));
+    return true;
+}
+
 void HardKickProcessor::clearWavetable(int slot) { if (slot >= 0 && slot < 3) shared.setWT(slot, nullptr, {}); }
 
 // ====================================================================== presets
@@ -400,6 +410,7 @@ void HardKickProcessor::getStateInformation(juce::MemoryBlock& dest)
     for (int i = 0; i < 4; ++i) extra.setProperty("sample" + juce::String(i), shared.samplePath[i], nullptr);
     for (int i = 0; i < 3; ++i) extra.setProperty("wt" + juce::String(i), shared.wtPath[i], nullptr);
     extra.setProperty("preset", presetName, nullptr);
+    for (int i = 0; i < 4; ++i) extra.setProperty("mn" + juce::String(i), macroNames[i], nullptr);
     extra.setProperty("desc", presetInfo.desc, nullptr); extra.setProperty("pnote", presetInfo.note, nullptr);
     extra.setProperty("bpm", presetInfo.bpm, nullptr); extra.setProperty("folder", presetInfo.folder, nullptr);
     root.appendChild(extra, nullptr);
@@ -430,9 +441,10 @@ void HardKickProcessor::setStateInformation(const void* data, int size)
         for (int i = 0; i < 3; ++i)
         {
             const juce::String path = extra.getProperty("wt" + juce::String(i)).toString();
-            if (path.isNotEmpty()) loadWavetable(i, juce::File(path)); else clearWavetable(i);
+            if (path.startsWith("builtin:")) loadBuiltinWave(i, path.fromFirstOccurrenceOf(":", false, false).getIntValue()); else if (path.isNotEmpty()) loadWavetable(i, juce::File(path)); else clearWavetable(i);
         }
         presetName = extra.getProperty("preset", "Init Kick").toString();
+        for (int i = 0; i < 4; ++i) { auto n = extra.getProperty("mn" + juce::String(i)).toString(); macroNames[i] = n.isEmpty() ? "Macro " + juce::String(i + 1) : n; }
         presetInfo = { extra.getProperty("desc").toString(), extra.getProperty("pnote").toString(), extra.getProperty("bpm").toString(), extra.getProperty("folder").toString() };
     }
     if (fxt.isValid()) fx.fromValueTree(fxt); else fx.clear();
@@ -450,7 +462,7 @@ int HardKickProcessor::assignMod(int src, int dst, float amt)
         for (int i = 0; i < hk::kNumMod && slot < 0; ++i)
             if ((int) rawv("mm" + juce::String(i + 1) + "_src") == 0 || (int) rawv("mm" + juce::String(i + 1) + "_dst") == 0) slot = i;
     if (slot < 0) return -1;
-    if (src >= hk::S_Lfo1 && src < hk::S_Lfo1 + hk::kNumLfo) setLfoVisible(src - hk::S_Lfo1, true);
+    if (hk::lfoIndexOfSrc(src) >= 0) setLfoVisible(hk::lfoIndexOfSrc(src), true);
     const juce::String b = "mm" + juce::String(slot + 1) + "_";
     setParamReal(b + "src", (float) src); setParamReal(b + "dst", (float) dst);
     if (std::abs(rawv(b + "amt")) < 0.001f || (int) rawv(b + "src") != src) setParamReal(b + "amt", amt);
@@ -460,20 +472,22 @@ int HardKickProcessor::assignMod(int src, int dst, float amt)
 bool HardKickProcessor::lfoVisible(int l) const
 {
     if (l < 0 || l >= hk::kNumLfo) return false;
-    if (((int) *apvts.getRawParameterValue("lfo_vis") >> l) & 1) return true;
+    const char* id = l < 16 ? "lfo_vis" : "lfo_vis2";
+    if (((int) *apvts.getRawParameterValue(id) >> (l % 16)) & 1) return true;
     for (int i = 0; i < hk::kNumMod; ++i)
-        if ((int) *apvts.getRawParameterValue("mm" + juce::String(i + 1) + "_src") == hk::S_Lfo1 + l && (int) *apvts.getRawParameterValue("mm" + juce::String(i + 1) + "_dst") > 0) return true;
+        if ((int) *apvts.getRawParameterValue("mm" + juce::String(i + 1) + "_src") == hk::lfoSrc(l) && (int) *apvts.getRawParameterValue("mm" + juce::String(i + 1) + "_dst") > 0) return true;
     return false;
 }
 void HardKickProcessor::setLfoVisible(int l, bool on)
 {
     if (l < 0 || l >= hk::kNumLfo) return;
-    int m = (int) *apvts.getRawParameterValue("lfo_vis");
-    m = on ? (m | (1 << l)) : (m & ~(1 << l));
-    setParamReal("lfo_vis", (float) m);
-    if (!on)   // quitar un LFO tambien quita sus rutas
+    const char* id = l < 16 ? "lfo_vis" : "lfo_vis2";
+    int m = (int) *apvts.getRawParameterValue(id);
+    m = on ? (m | (1 << (l % 16))) : (m & ~(1 << (l % 16)));
+    setParamReal(id, (float) m);
+    if (!on)
         for (int i = 0; i < hk::kNumMod; ++i)
-            if ((int) *apvts.getRawParameterValue("mm" + juce::String(i + 1) + "_src") == hk::S_Lfo1 + l) removeMod(i);
+            if ((int) *apvts.getRawParameterValue("mm" + juce::String(i + 1) + "_src") == hk::lfoSrc(l)) removeMod(i);
 }
 
 void HardKickProcessor::removeMod(int slot)

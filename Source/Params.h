@@ -5,7 +5,7 @@
 
 namespace hk
 {
-constexpr int kNumOsc = 3, kNumLfo = 8, kNumEnv = 3, kNumMacro = 4, kNumMod = 16, kMaxVoices = 8, kMaxUni = 16;
+constexpr int kNumOsc = 3, kNumLfo = 32, kNumEnv = 3, kNumMacro = 4, kNumMod = 16, kMaxVoices = 8, kMaxUni = 16;
 
 // ---------------------------------------------------------------- enums / names
 enum Warp { W_Off, W_FM, W_BendP, W_BendM, W_BendPM, W_Sync, W_Mirror, W_Quant, W_Skew, W_Twist, W_Fold, W_Bits, W_PWM, W_Count };
@@ -19,10 +19,13 @@ enum FilterType { FT_LP12, FT_LP24, FT_HP12, FT_HP24, FT_BP, FT_Notch, FT_Peak, 
 inline const juce::StringArray& filterNames()
 { static const juce::StringArray s { "LP 12", "LP 24", "HP 12", "HP 24", "Band", "Notch", "Peak", "Comb +", "Comb -", "Formant", "Ladder Drive", "LP 6", "HP 6", "Phaser", "Ring Mod" }; return s; }
 
-inline const juce::StringArray& noiseNames() { static const juce::StringArray s { "White", "Pink", "Brown" }; return s; }
-inline const juce::StringArray& transNames() { static const juce::StringArray s { "Click", "Impulse", "Noise Burst", "Tri Burst", "Sample", "Saw Burst", "Square Burst", "FM Ping" }; return s; }
+inline const juce::StringArray& noiseNames() { static const juce::StringArray s { "White", "Pink", "Brown", "Blue", "Violet", "Crackle", "Digital", "Gritty", "Rumble", "Hiss" }; return s; }
+inline const juce::StringArray& transNames() { static const juce::StringArray s { "Click", "Impulse", "Noise Burst", "Tri Burst", "Sample", "Saw Burst", "Square Burst", "FM Ping", "Clap", "Hat Tick", "Knock", "Metallic", "Pop", "Rim", "Snap", "Zap" }; return s; }
 inline const juce::StringArray& subNames()   { static const juce::StringArray s { "Sine", "Triangle", "Soft Square" }; return s; }
 inline const juce::StringArray& lfoShapeNames() { static const juce::StringArray s { "Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Sample&Hold", "Custom" }; return s; }
+inline const juce::StringArray& lfoRateModeNames() { static const juce::StringArray s { "Hz", "Milliseconds", "Sync", "Triplet", "Dotted" }; return s; }
+inline const juce::StringArray& lfoDivNames() { static const juce::StringArray s { "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars", "8 bars" }; return s; }
+inline double lfoDivBeats(int i) { static const double b[] { 0.0625, 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0 }; return b[juce::jlimit(0, 9, i)]; }
 inline const juce::StringArray& lfoModeNames()  { static const juce::StringArray s { "Trigger", "Free", "One-shot" }; return s; }
 inline const juce::StringArray& divNames()
 { static const juce::StringArray s { "1/32", "1/16T", "1/16", "1/8T", "1/8", "1/4T", "1/4", "1/2", "1 bar", "2 bars", "4 bars" }; return s; }
@@ -32,18 +35,21 @@ inline const juce::StringArray& fmSrcNames() { static const juce::StringArray s 
 inline const juce::StringArray& routeNames() { static const juce::StringArray s { "Serie", "Paralelo" }; return s; }
 
 // modulation sources
-enum Src { S_None = 0, S_Lfo1 = 1, S_Env1 = 9, S_Vel = 12, S_Key = 13, S_Macro1 = 14, S_Rand = 18, S_PitchEnv = 19, S_AmpEnv = 20, S_Count = 21 };
+enum Src { S_None = 0, S_Lfo1 = 1, S_Env1 = 9, S_Vel = 12, S_Key = 13, S_Macro1 = 14, S_Rand = 18, S_PitchEnv = 19, S_AmpEnv = 20, S_Lfo9 = 21, S_Count = 21 + (kNumLfo - 8) };
+inline int lfoSrc(int l) { return l < 8 ? S_Lfo1 + l : S_Lfo9 + (l - 8); }
+inline int lfoIndexOfSrc(int s) { if (s >= S_Lfo1 && s < S_Lfo1 + 8) return s - S_Lfo1; if (s >= S_Lfo9 && s < S_Count) return 8 + (s - S_Lfo9); return -1; }
 inline const juce::StringArray& srcNames()
 {
     static juce::StringArray s;
     if (s.isEmpty())
     {
         s.add("None");
-        for (int i = 1; i <= kNumLfo; ++i) s.add("LFO " + juce::String(i));
+        for (int i = 1; i <= 8; ++i) s.add("LFO " + juce::String(i));
         for (int i = 1; i <= kNumEnv; ++i) s.add("Env " + juce::String(i));
         s.add("Velocity"); s.add("Key");
         for (int i = 1; i <= kNumMacro; ++i) s.add("Macro " + juce::String(i));
         s.add("Random"); s.add("Pitch Env"); s.add("Amp Env");
+        for (int i = 9; i <= kNumLfo; ++i) s.add("LFO " + juce::String(i));
     }
     return s;
 }
@@ -229,14 +235,17 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         C(p + "shape", n + "Shape", lfoShapeNames(), 0);
         F(p + "rate", n + "Rate", 0.01f, 100.f, 2.f, 3.f);
         B(p + "sync", n + "Sync", false);
-        C(p + "div", n + "Division", divNames(), 6);
+        C(p + "div", n + "Division", lfoDivNames(), 4);
+        C(p + "rmode", n + "Rate Mode", lfoRateModeNames(), 0);
+        F(p + "ms", n + "Time", 1.f, 5000.f, 250.f, 300.f);
         C(p + "mode", n + "Mode", lfoModeNames(), 0);
         F(p + "phase", n + "Phase", 0.f, 1.f, 0.f);
         F(p + "fade", n + "Fade In", 0.f, 5000.f, 0.f, 300.f);
         F(p + "smooth", n + "Smooth", 0.f, 500.f, 0.f, 50.f);
     }
 
-    I("lfo_vis", "LFO Visible", 0, 255, 0);
+    I("lfo_vis", "LFO Visible 1-16", 0, 65535, 0);
+    I("lfo_vis2", "LFO Visible 17-32", 0, 65535, 0);
     for (int m = 1; m <= kNumMacro; ++m) F("mac" + String(m), "Macro " + String(m), 0.f, 1.f, 0.f);
     for (int m = 1; m <= 8; ++m) F("fxa" + String(m), "FX Auto " + String(m), 0.f, 1.f, 0.f);
 

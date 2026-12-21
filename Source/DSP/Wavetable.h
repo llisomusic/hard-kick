@@ -95,6 +95,66 @@ public:
         return out;
     }
 
+    // ---- formas de onda extra (un solo ciclo). Se cargan como wavetable de 1 frame.
+    static const juce::StringArray& extraNames()
+    {
+        static const juce::StringArray n { "Bell", "Buzz", "Distorted Saw", "Fold Saw", "Fold Sine", "Formant A", "Formant O", "Glass", "Growl 1", "Growl 2", "Metal 1", "Metal 2",
+                                           "Monster 1", "Monster 2", "Monster 3", "Monster 4", "Monster 5", "Octave Stack", "Organ", "Pulse 10%", "Pulse 40%", "Rectified Sine",
+                                           "Screech", "Stair Saw" , "Tri Stack" };
+        return n;
+    }
+    static std::vector<float> extraCycle(int k)
+    {
+        std::vector<float> c((size_t) N, 0.f);
+        const double tp = 6.283185307179586;
+        auto hsh = [](int h, int s) { const double v = std::sin(h * 12.9898 + s * 78.233) * 43758.5453; return v - std::floor(v); };
+        auto add = [&](const std::vector<std::pair<int, double>>& hs, std::vector<float>& o) { for (int i = 0; i < N; ++i) { double y = 0; const double u = (double) i / N; for (auto& p : hs) y += p.second * std::sin(tp * p.first * u); o[(size_t) i] = (float) y; } };
+        const auto n = extraNames()[juce::jlimit(0, extraNames().size() - 1, k)];
+        auto tri = [](double u) { u -= std::floor(u); return u < 0.25 ? 4 * u : (u < 0.75 ? 2 - 4 * u : 4 * u - 4); };
+        if (n.startsWith("Monster"))
+        {
+            const int m = n.getTrailingIntValue() - 1;
+            static const double pw[] { 0.7, 1.0, 0.5, 1.3, 0.9 }, phs[] { 0.3, 1.0, 0.6, 0.15, 1.0 };
+            for (int i = 0; i < N; ++i)
+            {
+                double y = 0; const double u = (double) i / N;
+                for (int h = 1; h <= 48; ++h) y += std::pow((double) h, -pw[m]) * (0.35 + 0.65 * hsh(h, m + 1)) * std::sin(tp * (h * u + phs[m] * hsh(h, m + 7)));
+                c[(size_t) i] = (float) y;
+            }
+        }
+        else if (n == "Bell") add({ { 1, 1.0 }, { 3, 0.7 }, { 4, 0.5 }, { 6, 0.35 }, { 9, 0.25 } }, c);
+        else if (n == "Buzz") { std::vector<std::pair<int, double>> h; for (int i = 1; i <= 40; ++i) h.push_back({ i, 0.5 }); add(h, c); }
+        else if (n == "Organ") add({ { 1, 1.0 }, { 2, 0.8 }, { 3, 0.6 }, { 4, 0.5 }, { 6, 0.3 }, { 8, 0.2 } }, c);
+        else if (n == "Octave Stack") add({ { 1, 1.0 }, { 2, 0.7 }, { 4, 0.5 }, { 8, 0.35 }, { 16, 0.25 } }, c);
+        else if (n == "Glass") add({ { 1, 1.0 }, { 5, 0.6 }, { 7, 0.5 }, { 11, 0.4 }, { 13, 0.3 } }, c);
+        else if (n == "Screech") { std::vector<std::pair<int, double>> h { { 1, 0.5 } }; for (int i = 8; i <= 14; ++i) h.push_back({ i, 1.0 }); add(h, c); }
+        else if (n == "Metal 2") add({ { 1, 1.0 }, { 4, 0.8 }, { 7, 0.7 }, { 11, 0.6 }, { 14, 0.5 }, { 19, 0.4 } }, c);
+        else if (n == "Formant A" || n == "Formant O")
+        {
+            const bool a = n == "Formant A"; std::vector<std::pair<int, double>> h;
+            for (int i = 1; i <= 24; ++i) { const double g = a ? std::exp(-std::pow((i - 5) / 2.0, 2)) + 0.7 * std::exp(-std::pow((i - 9) / 2.5, 2)) : std::exp(-std::pow((i - 3) / 1.6, 2)) + 0.5 * std::exp(-std::pow((i - 6) / 2.0, 2)); h.push_back({ i, g + 0.02 }); }
+            add(h, c);
+        }
+        else for (int i = 0; i < N; ++i)
+        {
+            const double u = (double) i / N; double y = 0;
+            if (n == "Distorted Saw") y = std::tanh(3.0 * (2 * u - 1));
+            else if (n == "Fold Saw") y = std::sin(3.0 * 3.141592653589793 * (2 * u - 1));
+            else if (n == "Fold Sine") y = std::sin(4.0 * std::sin(tp * u));
+            else if (n == "Growl 1") y = std::sin(tp * u + 4.0 * std::sin(2 * tp * u));
+            else if (n == "Growl 2") y = std::tanh(4.0 * (std::sin(tp * u) + 0.6 * std::sin(3 * tp * u + 1.0)));
+            else if (n == "Metal 1") y = std::sin(tp * 3 * u) * std::sin(tp * 5 * u) + std::sin(tp * u);
+            else if (n == "Pulse 10%") y = u < 0.1 ? 1.0 : -1.0;
+            else if (n == "Pulse 40%") y = u < 0.4 ? 1.0 : -1.0;
+            else if (n == "Rectified Sine") y = std::abs(std::sin(tp * u));
+            else if (n == "Stair Saw") y = std::floor(u * 8) / 7.0 * 2 - 1;
+            else if (n == "Tri Stack") y = tri(u) + 0.5 * tri(2 * u) + 0.33 * tri(3 * u);
+            c[(size_t) i] = (float) y;
+        }
+        double mean = 0; for (float v : c) mean += v; mean /= N; for (auto& v : c) v -= (float) mean;   // sin DC
+        return c;
+    }
+
 private:
     std::vector<float> data;
 

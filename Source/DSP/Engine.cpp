@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "TransientGen.h"
 
 namespace hk
 {
@@ -52,7 +53,7 @@ void EngineParams::bind(juce::AudioProcessorValueTreeState& a)
     {
         const String p = "l" + String(l + 1) + "_";
         lfo[l] = { getP(a, p + "shape"), getP(a, p + "rate"), getP(a, p + "sync"), getP(a, p + "div"),
-                   getP(a, p + "mode"), getP(a, p + "phase"), getP(a, p + "fade"), getP(a, p + "smooth") };
+                   getP(a, p + "mode"), getP(a, p + "phase"), getP(a, p + "fade"), getP(a, p + "smooth"), getP(a, p + "rmode"), getP(a, p + "ms") };
     }
     for (int m = 0; m < kNumMacro; ++m) mac[m] = getP(a, "mac" + String(m + 1));
     for (int i = 0; i < kNumMod; ++i)
@@ -202,7 +203,8 @@ public:
         }
         noisePink[0] = noisePink[1] = 0.f; for (auto& b : pinkB) for (auto& v : b) v = 0.f;
         brown[0] = brown[1] = 0.f; nEnv = 1.f; nT = 0.f; nHpS[0] = nHpS[1] = nLpS[0] = nLpS[1] = 0.f;
-        tT = 0.f; tPh = 0.f; tLp = 0.f; tImp = true; tHpS = 0.f;
+        tT = 0.f; tPh = 0.f; tLp = 0.f; tImp = true; tHpS = 0.f; tg.reset();
+        for (int c = 0; c < 2; ++c) { nPrev[c] = nPrev2[c] = nHold[c] = nRum[c] = 0.f; nCnt[c] = 0; }
         const auto& td = cx.samples[3];
         tPos = td != nullptr ? (double) P->tSstart() * (double) td->buf.getNumSamples() : 0.0;
         subPh = frac(P->sPhase() / 360.f);
@@ -258,6 +260,8 @@ private:
     float fmPh[kNumOsc] {}, prevOut[kNumOsc] {};
 
     juce::Random rng;
+    float nPrev[2] {}, nPrev2[2] {}, nHold[2] {}, nRum[2] {}; int nCnt[2] {};
+    TransientGen tg;
     float noisePink[2] {}, pinkB[2][7] {}, brown[2] {}, nEnv = 1.f, nT = 0.f, nHpS[2] {}, nLpS[2] {};
     float nHpA = 0.f, nLpA = 1.f, nLevel = 0.f, nAttS = 0.f, nDecS = 0.1f;
     float tT = 0.f, tPh = 0.f, tLp = 0.f, tLevel = 0.f, tPan = 0.f, tFreq = 3000.f, tDecS = 0.006f;
@@ -289,7 +293,13 @@ private:
             auto& s = lfo[l];
             const int mode = lp.mode.i();
             float hz = lp.rate();
-            if (lp.sync.b()) hz = (float) (cx.bpm / 60.0 / divBeats(lp.div.i()));
+            int rm = lp.rmode.i(); if (rm == 0 && lp.sync.b()) rm = 2;
+            if (rm == 1) hz = 1000.f / std::max(1.f, lp.ms());
+            else if (rm >= 2)
+            {
+                hz = (float) (cx.bpm / 60.0 / lfoDivBeats(lp.div.i()));
+                if (rm == 3) hz *= 1.5f; else if (rm == 4) hz *= 2.f / 3.f;
+            }
             if (!(mode == 2 && s.done))
             {
                 const float old = s.phase;
@@ -325,7 +335,7 @@ private:
         peTimeS = std::max(0.002f, P->peTime() * 0.001f);
 
         ms[S_None] = 0.f;
-        for (int l = 0; l < kNumLfo; ++l) ms[S_Lfo1 + l] = lfoOut[l];
+        for (int l = 0; l < kNumLfo; ++l) ms[lfoSrc(l)] = lfoOut[l];
         for (int e = 0; e < kNumEnv; ++e) ms[S_Env1 + e] = envOut[e];
         ms[S_Vel] = velocity;
         ms[S_Key] = (float) note / 127.f;
@@ -428,6 +438,19 @@ private:
     {
         const float w = rng.nextFloat() * 2.f - 1.f;
         if (type == 0) return w;
+        if (type >= 3)
+        {
+            switch (type)
+            {
+                case 3: { const float y = (w - nPrev[c]) * 0.7f; nPrev[c] = w; return y; }
+                case 4: { const float d1 = w - nPrev[c]; const float y = (d1 - nPrev2[c]) * 0.5f; nPrev[c] = w; nPrev2[c] = d1; return y; }
+                case 5: return rng.nextFloat() < 0.012f ? w * 2.5f : 0.f;
+                case 6: { if (nCnt[c]++ % 6 == 0) nHold[c] = w; return nHold[c]; }
+                case 7: return std::tanh(w * 5.f) * 0.8f;
+                case 8: { brown[c] = (brown[c] + 0.02f * w) / 1.02f; nRum[c] += 0.08f * (brown[c] - nRum[c]); return nRum[c] * 12.f; }
+                default: { nRum[c] += 0.4f * (w - nRum[c]); return (w - nRum[c]) * 1.1f; }
+            }
+        }
         if (type == 1)
         {
             float* b = pinkB[c];
@@ -568,6 +591,7 @@ private:
                 case 6: tPh = frac(tPh + tFreq * invSr); y = (tPh < 0.5f ? 1.f : -1.f) * env * 0.7f; break;
                 case 7: { tPh = frac(tPh + tFreq * invSr); y = std::sin(kTwoPi * tPh + 2.5f * env * std::sin(kTwoPi * tPh * 2.f)) * env; break; }
                 case 0: tPh = frac(tPh + tFreq * invSr); y = std::sin(kTwoPi * tPh) * env; break;
+                case 8: case 9: case 10: case 11: case 12: case 13: case 14: case 15: y = tg.process(type, tFreq, env, te, invSr, rng.nextFloat() * 2.f - 1.f); break;
                 case 1:
                 {
                     const float a = 1.f - std::exp(-kTwoPi * tFreq * invSr);

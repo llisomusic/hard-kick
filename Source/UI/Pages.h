@@ -46,14 +46,18 @@ struct OscPanel : Panel, Timer
         waveSel = &add<ComboBox>();
         {
             static const char* fn[] = { "Sine", "Triangle", "Saw", "Square", "Soft Sine (Tanh)", "Half Sine", "Pulse 25%", "FM Sine" };
-            StringArray names; for (auto* n : fn) names.add(n);
+            StringArray names; std::vector<int> ids;
+            for (int i = 0; i < 8; ++i) { names.add(fn[i]); ids.push_back(i + 1); }
+            for (int k = 0; k < hk::WaveTables::extraNames().size(); ++k) { names.add(hk::WaveTables::extraNames()[k]); ids.push_back(200 + k); }
             waveSel->addItem("Morph (use Position)", 100);
-            for (int i : sortedOrder(names)) waveSel->addItem(names[i], i + 1);
+            for (int i : sortedOrder(names)) waveSel->addItem(names[i], ids[(size_t) i]);
             waveSel->setSelectedId(100, dontSendNotification);
             waveSel->onChange = [this]
             {
                 const int id = waveSel->getSelectedId();
-                if (id >= 1 && id <= 8) { proc.setParamReal("o" + String(o + 1) + "_pos", (float) (id - 1) / 7.f); lastWaveSel = -999; }
+                if (id >= 200) { proc.loadBuiltinWave(o, id - 200); lastWaveSel = -999; }
+                else if (id >= 1 && id <= 8) { proc.clearWavetable(o); proc.setParamReal("o" + String(o + 1) + "_pos", (float) (id - 1) / 7.f); lastWaveSel = -999; }
+                else if (id == 100) { proc.clearWavetable(o); lastWaveSel = -999; }
             };
         }
         pos = &add<Knob>(a, s + "pos", "Position");   level = &add<Knob>(a, s + "level", "Level");
@@ -105,16 +109,17 @@ struct OscPanel : Panel, Timer
         { const SpinLock::ScopedLockType l(proc.shared.lock); if (proc.shared.samples[o] != nullptr) nm = proc.shared.samples[o]->name; }
         if (sname->getText() != nm) sname->setText(nm, dontSendNotification);
         String wn = "Import WT...";
-        { const SpinLock::ScopedLockType l(proc.shared.lock); if (proc.shared.wts[o] != nullptr) wn = "WT: " + proc.shared.wts[o]->name; }
+        { const SpinLock::ScopedLockType l(proc.shared.lock); if (proc.shared.wts[o] != nullptr && !proc.shared.wtPath[o].startsWith("builtin:")) wn = "WT: " + proc.shared.wts[o]->name; }
         if (wtLoad->getButtonText() != wn) wtLoad->setButtonText(wn);
         const int m1 = (int) rawParam(proc.apvts, s + "w1m"), m2 = (int) rawParam(proc.apvts, s + "w2m");
         const int fmNow = (m1 == hk::W_FM || m2 == hk::W_FM) ? 1 : 0;
         const int w1 = m1 != hk::W_Off ? 1 : 0, w2 = m2 != hk::W_Off ? 1 : 0;
         {   // sincroniza el selector de forma de onda con Position
             const float pv = rawParam(proc.apvts, s + "pos") * 7.f; const int f = (int) std::lround(pv);
-            const int want = std::abs(pv - (float) f) < 0.04f ? f + 1 : 100;
-            bool custom = false; { const SpinLock::ScopedLockType l(proc.shared.lock); custom = proc.shared.wts[o] != nullptr; }
-            waveSel->setEnabled(!custom);
+            int want = std::abs(pv - (float) f) < 0.04f ? f + 1 : 100;
+            bool userWt = false; String path; { const SpinLock::ScopedLockType l(proc.shared.lock); path = proc.shared.wtPath[o]; userWt = proc.shared.wts[o] != nullptr; }
+            if (path.startsWith("builtin:")) { want = 200 + path.fromFirstOccurrenceOf(":", false, false).getIntValue(); userWt = false; }
+            waveSel->setEnabled(!userWt);
             if (want != lastWaveSel) { lastWaveSel = want; waveSel->setSelectedId(want, dontSendNotification); }
         }
         if (m != lastMode || fmNow != lastFm || w1 != lastW1 || w2 != lastW2)
@@ -137,7 +142,7 @@ struct OscPanel : Panel, Timer
     {
         auto r = body();
         auto top = r.removeFromTop(24);
-        on->setBounds(top.removeFromLeft(46).reduced(1)); pol->setBounds(top.removeFromLeft(42).reduced(1)); mode->setBounds(top.reduced(1));
+        on->setBounds(top.removeFromLeft(28).reduced(1)); pol->setBounds(top.removeFromLeft(42).reduced(1)); mode->setBounds(top.reduced(1));
         const bool smp = lastMode == 1;
         const int kh = jlimit(56, 70, r.getHeight() / 5);
         if (!smp)
@@ -198,7 +203,7 @@ struct NoisePanel : Panel
     void resized() override
     {
         auto r = body(); auto top = r.removeFromTop(24);
-        on->setBounds(top.removeFromLeft(46).reduced(1)); type->setBounds(top.reduced(1));
+        on->setBounds(top.removeFromLeft(28).reduced(1)); type->setBounds(top.reduced(1));
         auto kn = r.removeFromBottom(jlimit(100, 140, r.getHeight() / 2));
         prev->setBounds(r.reduced(1, 2));
         grid(kn, 3, knobs, 2);
@@ -240,7 +245,7 @@ struct TransientPanel : Panel
     void resized() override
     {
         auto r = body(); auto top = r.removeFromTop(24);
-        on->setBounds(top.removeFromLeft(46).reduced(1)); type->setBounds(top.reduced(1));
+        on->setBounds(top.removeFromLeft(28).reduced(1)); type->setBounds(top.reduced(1));
         auto bot = r.removeFromBottom(24);
         clear->setBounds(bot.removeFromRight(26)); load->setBounds(bot.removeFromRight(80).reduced(2, 0)); sname->setBounds(bot);
         auto kn = r.removeFromBottom(jlimit(100, 140, r.getHeight() / 2));
@@ -262,7 +267,7 @@ struct SubPanel : Panel
     void resized() override
     {
         auto r = body(); auto top = r.removeFromTop(24);
-        on->setBounds(top.removeFromLeft(46).reduced(1)); wave->setBounds(top.reduced(1));
+        on->setBounds(top.removeFromLeft(28).reduced(1)); wave->setBounds(top.reduced(1));
         auto kn = r.removeFromBottom(jlimit(100, 140, r.getHeight() / 2));
         prev->setBounds(r.reduced(1, 2));
         grid(kn, 3, knobs, 2);
@@ -270,9 +275,50 @@ struct SubPanel : Panel
 };
 
 // ====================================================================== ENV
+// ------------------------------------------------------------------------ asa de arrastre: arrastra una fuente sobre un knob
+struct DragHandle : Component, Timer
+{
+    HardKickProcessor& proc; int src; String text;
+    DragHandle(HardKickProcessor& p, int s, const String& t = {}) : proc(p), src(s), text(t)
+    { setMouseCursor(MouseCursor::DraggingHandCursor); startTimerHz(20); }
+    void timerCallback() override { if (isShowing()) repaint(); }
+    void draw(Graphics& g, Rectangle<float> r, bool live) const
+    {
+        const auto cl = srcColour(src);
+        const float v = live ? jlimit(-1.f, 1.f, proc.shared.liveSrc[src].load(std::memory_order_relaxed)) : 0.f;
+        if (text.isEmpty())
+        {
+            const float d = jmin(r.getWidth(), r.getHeight()) - 2.f; auto c = Rectangle<float>(d, d).withCentre(r.getCentre());
+            g.setColour(cl.withAlpha(0.25f)); g.fillEllipse(c);
+            g.setColour(cl.withAlpha(0.85f)); g.fillEllipse(c.reduced(d * (0.5f - 0.5f * std::abs(v))));
+            g.setColour(cl); g.drawEllipse(c, 1.5f);
+        }
+        else
+        {
+            g.setColour(cl.withAlpha(0.3f)); g.fillRoundedRectangle(r, 4.f);
+            g.setColour(cl.withAlpha(0.6f)); g.fillRoundedRectangle(r.withTrimmedRight(r.getWidth() * (1.f - 0.5f - 0.5f * v)), 4.f);
+            g.setColour(cl); g.drawRoundedRectangle(r, 4.f, 1.2f);
+            g.setColour(col::text); g.setFont(Font(FontOptions(11.f, Font::bold))); g.drawText(text, r.toNearestInt(), Justification::centred);
+        }
+    }
+    void paint(Graphics& g) override { draw(g, getLocalBounds().toFloat().reduced(1.f), true); }
+    void mouseDrag(const MouseEvent& e) override
+    {
+        if (e.getDistanceFromDragStart() < 4) return;
+        if (auto* c = DragAndDropContainer::findParentDragContainerFor(this))
+            if (!c->isDragAndDropActive())
+            {
+                Image img(Image::ARGB, jmax(18, getWidth()), jmax(18, getHeight()), true); Graphics g(img);
+                draw(g, Rectangle<float>(0.f, 0.f, (float) img.getWidth(), (float) img.getHeight()).reduced(1.f), false);
+                c->startDragging("mod:" + String(src), this, ScaledImage(img), true);
+            }
+    }
+};
+
 struct EnvPanel : Panel
 {
-    Expandable* prev; std::vector<Component*> knobs; bool compact = false;
+    Expandable* prev; std::vector<Component*> knobs; bool compact = false; std::unique_ptr<DragHandle> handle;
+    void addHandle(HardKickProcessor& p, int src) { handle = std::make_unique<DragHandle>(p, src); addAndMakeVisible(*handle); resized(); }
     EnvPanel(HardKickProcessor& p, const String& title, const StringArray& ids, bool big, bool compactMode = false) : Panel(title), compact(compactMode)
     {
         auto& a = p.apvts;
@@ -284,6 +330,7 @@ struct EnvPanel : Panel
     }
     void resized() override
     {
+        if (handle != nullptr) handle->setBounds(getWidth() - 22, 2, 16, 16);
         auto r = body();
         { auto kn = r.removeFromBottom(jlimit(100, 150, (int) (r.getHeight() * (compact ? 0.62f : 0.5f)))); prev->setBounds(r.reduced(2)); grid(kn, 3, knobs, 2); }
     }
@@ -349,6 +396,7 @@ struct EnvPage : Component
           e3(p, "ENV 3", { "e3_a", "e3_h", "e3_d", "e3_s", "e3_r", "e3_curve" }, false)
     {
         for (auto* c : std::vector<Component*> { &pitch, &amp, &global, &e1, &e2, &e3 }) addAndMakeVisible(*c);
+        e1.addHandle(p, hk::S_Env1); e2.addHandle(p, hk::S_Env1 + 1); e3.addHandle(p, hk::S_Env1 + 2); amp.addHandle(p, hk::S_AmpEnv);
     }
     void resized() override
     {
@@ -382,7 +430,7 @@ struct FilterPanel : Panel
     void resized() override
     {
         auto r = body(); auto top = r.removeFromTop(26);
-        on->setBounds(top.removeFromLeft(46).reduced(1)); type->setBounds(top.reduced(1));
+        on->setBounds(top.removeFromLeft(28).reduced(1)); type->setBounds(top.reduced(1));
         auto src = r.removeFromBottom(compact ? 52 : 30);
         grid(src, compact ? 3 : 6, srcs, 3);
         auto kn = r.removeFromBottom(compact ? jlimit(64, 90, r.getHeight() / 2) : 90);
@@ -433,10 +481,10 @@ struct FilterPage : Component
 // ====================================================================== MOD
 struct LfoCtl : Component, Timer
 {
-    APVTS& a; int idx; Combo *shape, *div, *mode; Knob *rate, *phase, *fade, *smooth; Toggle* sync;
+    APVTS& a; int idx; Combo *shape, *div, *mode, *rmode; Knob *rate, *msK, *phase, *fade, *smooth;
     LfoPreview* prev; CurveEditor* curve;
     std::vector<std::unique_ptr<Component>> owned;
-    int lastShape = -1;
+    int lastShape = -1, lastRm = -1;
 
     template <typename T, typename... A> T& add(A&&... args)
     { auto p = std::make_unique<T>(std::forward<A>(args)...); T& r = *p; addAndMakeVisible(r); owned.push_back(std::move(p)); return r; }
@@ -445,7 +493,7 @@ struct LfoCtl : Component, Timer
     {
         const String s = "l" + String(i + 1) + "_";
         shape = &add<Combo>(a, s + "shape"); mode = &add<Combo>(a, s + "mode"); div = &add<Combo>(a, s + "div");
-        rate = &add<Knob>(a, s + "rate", "Rate", " Hz"); sync = &add<Toggle>(a, s + "sync", "BPM SYNC");
+        rate = &add<Knob>(a, s + "rate", "Rate", " Hz"); msK = &add<Knob>(a, s + "ms", "Time", " ms"); rmode = &add<Combo>(a, s + "rmode");
         phase = &add<Knob>(a, s + "phase", "Phase"); fade = &add<Knob>(a, s + "fade", "Fade In", " ms"); smooth = &add<Knob>(a, s + "smooth", "Smooth", " ms");
         prev = &add<LfoPreview>(a, i, p.shared);
         curve = &add<CurveEditor>(&p.shared.lfoCurve[(size_t) i]);
@@ -455,7 +503,12 @@ struct LfoCtl : Component, Timer
     void timerCallback() override
     {
         const int sh = (int) rawParam(a, "l" + String(idx + 1) + "_shape");
-        if (sh != lastShape) { lastShape = sh; curve->setVisible(sh == 6); prev->setVisible(sh != 6); resized(); }
+        const int rm = (int) rawParam(a, "l" + String(idx + 1) + "_rmode");
+        if (sh != lastShape || rm != lastRm)
+        {
+            lastShape = sh; lastRm = rm; curve->setVisible(sh == 6); prev->setVisible(sh != 6);
+            rate->setVisible(rm == 0); msK->setVisible(rm == 1); div->setVisible(rm >= 2); resized();
+        }
     }
     void resized() override
     {
@@ -466,8 +519,8 @@ struct LfoCtl : Component, Timer
             auto top = left.removeFromTop(26);
             shape->setBounds(top.removeFromLeft(top.getWidth() * 3 / 5).reduced(1)); mode->setBounds(top.reduced(1));
             auto row = left.removeFromTop(left.getHeight() / 2);
-            rate->setBounds(row.removeFromLeft(row.getWidth() / 3));
-            sync->setBounds(row.removeFromTop(row.getHeight() / 2).reduced(3, 6)); div->setBounds(row.reduced(3, 6));
+            auto rk = row.removeFromLeft(row.getWidth() / 3); rate->setBounds(rk); msK->setBounds(rk);
+            rmode->setBounds(row.removeFromTop(row.getHeight() / 2).reduced(3, 6)); div->setBounds(row.reduced(3, 6));
             grid(left, 3, { phase, fade, smooth }, 1);
             prev->setBounds(r.reduced(2)); curve->setBounds(r.reduced(2));
             return;
@@ -476,10 +529,9 @@ struct LfoCtl : Component, Timer
         shape->setBounds(top.removeFromLeft(top.getWidth() * 3 / 5).reduced(1)); mode->setBounds(top.reduced(1));
         auto row = r.removeFromTop(92);
         auto left = row.removeFromLeft(row.getWidth() / 4);
-        rate->setBounds(left);
+        rate->setBounds(left); msK->setBounds(left);
         auto sc = row.removeFromLeft(row.getWidth() / 3);
-        sc.removeFromTop(0);
-        sync->setBounds(sc.removeFromTop(30).reduced(3, 3)); div->setBounds(sc.removeFromTop(30).reduced(3, 3));
+        rmode->setBounds(sc.removeFromTop(30).reduced(3, 3)); div->setBounds(sc.removeFromTop(30).reduced(3, 3));
         grid(row, 3, { phase, fade, smooth }, 2);
         auto vis = r.reduced(2);
         prev->setBounds(vis); curve->setBounds(vis);
@@ -572,9 +624,9 @@ struct ModPage : Component   // pestana MATRIX (avanzado)
 
 struct LfoCard : Panel
 {
-    LfoCtl ctl; TextButton remove { "X" };
-    LfoCard(HardKickProcessor& p, int i) : Panel("LFO " + String(i + 1)), ctl(p, i) { addAndMakeVisible(ctl); addAndMakeVisible(remove); remove.setTooltip("Remove this LFO (and its routings)"); }
-    void resized() override { ctl.setBounds(body()); remove.setBounds(getWidth() - 24, 1, 22, 18); }
+    LfoCtl ctl; TextButton remove { "X" }; DragHandle handle;
+    LfoCard(HardKickProcessor& p, int i) : Panel("LFO " + String(i + 1)), ctl(p, i), handle(p, hk::lfoSrc(i)) { addAndMakeVisible(ctl); addAndMakeVisible(remove); addAndMakeVisible(handle); remove.setTooltip("Remove this LFO (and its routings)"); }
+    void resized() override { ctl.setBounds(body()); remove.setBounds(getWidth() - 24, 1, 22, 18); handle.setBounds(getWidth() - 48, 2, 16, 16); }
 };
 
 // Pestana LFO: lista vertical con scroll; solo existen los LFO que anades con "+"
@@ -584,7 +636,7 @@ struct LfoPage : Component, Timer
     struct Content : Component { void paint(Graphics&) override {} } content;
     Viewport vp; std::vector<std::unique_ptr<LfoCard>> cards; TextButton addBtn { "+  ADD LFO" };
     Label hint; Panel macros { "MACROS" }; std::vector<Component*> mk; int lastMask = -1;
-    static constexpr int kCardH = 250;
+    static constexpr int kCardH = 260;
 
     explicit LfoPage(HardKickProcessor& p) : proc(p)
     {
@@ -594,7 +646,7 @@ struct LfoPage : Component, Timer
             cards.back()->remove.onClick = [this, i] { proc.setLfoVisible(i, false); refresh(); };
         }
         content.addAndMakeVisible(addBtn); content.addAndMakeVisible(hint);
-        hint.setText("No LFOs yet. Press + to add one, then drag its chip from the modulation bar onto any knob.", dontSendNotification);
+        hint.setText("No LFOs yet. Press + to add one, then drag its coloured circle onto any knob.", dontSendNotification);
         hint.setColour(Label::textColourId, col::dim); hint.setJustificationType(Justification::centred);
         addBtn.onClick = [this] { for (int i = 0; i < hk::kNumLfo; ++i) if (!proc.lfoVisible(i)) { proc.setLfoVisible(i, true); break; } refresh(); };
         vp.setViewedComponent(&content, false); vp.setScrollBarsShown(true, false); vp.setScrollBarThickness(10); addAndMakeVisible(vp);
@@ -602,7 +654,7 @@ struct LfoPage : Component, Timer
         for (int i = 1; i <= hk::kNumMacro; ++i) mk.push_back(&macros.add<Knob>(p.apvts, "mac" + String(i), "Macro " + String(i)));
         refresh(); startTimerHz(5);
     }
-    int mask() const { int m = 0; for (int i = 0; i < hk::kNumLfo; ++i) if (proc.lfoVisible(i)) m |= 1 << i; return m; }
+    int mask() const { int64 m = 0; for (int i = 0; i < hk::kNumLfo; ++i) if (proc.lfoVisible(i)) m |= (int64) 1 << i; return (int) (m ^ (m >> 32)); }
     void timerCallback() override { if (isShowing() && mask() != lastMask) refresh(); }
     void refresh()
     {
@@ -709,7 +761,7 @@ struct ModBar : Component, Timer
     void rebuild()
     {
         std::vector<Chip> c;
-        for (int i = 0; i < hk::kNumLfo; ++i) if (proc.lfoVisible(i)) c.push_back({ hk::S_Lfo1 + i, "LFO " + String(i + 1) });
+        for (int i = 0; i < hk::kNumLfo; ++i) if (proc.lfoVisible(i)) c.push_back({ hk::lfoSrc(i), "LFO " + String(i + 1) });
         for (int i = 0; i < hk::kNumEnv; ++i) c.push_back({ hk::S_Env1 + i, "ENV " + String(i + 1) });
         for (int i = 0; i < hk::kNumMacro; ++i) c.push_back({ hk::S_Macro1 + i, "MACRO " + String(i + 1) });
         c.push_back({ hk::S_Vel, "VEL" }); c.push_back({ hk::S_Key, "KEY" }); c.push_back({ hk::S_Rand, "RND" });
@@ -770,6 +822,185 @@ struct ModBar : Component, Timer
 };
 
 // ====================================================================== Pagina MAIN
+
+// ====================================================================== Tira inferior de MAIN (como Serum): curvas siempre visibles
+struct MiniStrip : Component, Timer
+{
+    HardKickProcessor& proc;
+    std::unique_ptr<CurveEditor> pitch; std::unique_ptr<EnvPreview> amp, e1, e2, e3; std::vector<std::unique_ptr<LfoPreview>> lfo;
+    std::vector<std::unique_ptr<DragHandle>> handles;       // 0 pitch, 1 amp, 2-4 env, 5.. lfo (por indice)
+    std::unique_ptr<DragHandle> hPitch, hAmp, hE[3], hVel, hKey, hRnd;
+    std::vector<std::unique_ptr<DragHandle>> hLfo;
+    struct Macro { std::unique_ptr<Knob> k; std::unique_ptr<DragHandle> h; Label name; };
+    Macro mac[4];
+    struct Tile { String name; Component* c; Colour col; DragHandle* h; };
+    std::vector<Tile> tiles; int lastMask = -1;
+    static constexpr int kMacW = 176, kSrcW = 76;
+
+    explicit MiniStrip(HardKickProcessor& p) : proc(p)
+    {
+        pitch = std::make_unique<CurveEditor>(&p.shared.pitchCurve); pitch->colour = col::accent2; addAndMakeVisible(*pitch);
+        amp = std::make_unique<EnvPreview>(p.apvts, StringArray { "a_att", "a_hold", "a_dec", "a_sus", "a_rel", "a_curve" });
+        e1 = std::make_unique<EnvPreview>(p.apvts, StringArray { "e1_a", "e1_h", "e1_d", "e1_s", "e1_r", "e1_curve" });
+        e2 = std::make_unique<EnvPreview>(p.apvts, StringArray { "e2_a", "e2_h", "e2_d", "e2_s", "e2_r", "e2_curve" });
+        e3 = std::make_unique<EnvPreview>(p.apvts, StringArray { "e3_a", "e3_h", "e3_d", "e3_s", "e3_r", "e3_curve" });
+        for (auto* c : { (Component*) amp.get(), (Component*) e1.get(), (Component*) e2.get(), (Component*) e3.get() }) addAndMakeVisible(*c);
+        hPitch = std::make_unique<DragHandle>(p, hk::S_PitchEnv); hAmp = std::make_unique<DragHandle>(p, hk::S_AmpEnv);
+        for (int i = 0; i < 3; ++i) { hE[i] = std::make_unique<DragHandle>(p, hk::S_Env1 + i); addAndMakeVisible(*hE[i]); }
+        addAndMakeVisible(*hPitch); addAndMakeVisible(*hAmp);
+        for (int i = 0; i < hk::kNumLfo; ++i)
+        {
+            lfo.push_back(std::make_unique<LfoPreview>(p.apvts, i, p.shared)); addChildComponent(*lfo.back());
+            hLfo.push_back(std::make_unique<DragHandle>(p, hk::lfoSrc(i))); addChildComponent(*hLfo.back());
+        }
+        hVel = std::make_unique<DragHandle>(p, hk::S_Vel, "VEL"); hKey = std::make_unique<DragHandle>(p, hk::S_Key, "KEY"); hRnd = std::make_unique<DragHandle>(p, hk::S_Rand, "RND");
+        for (auto* h : { hVel.get(), hKey.get(), hRnd.get() }) addAndMakeVisible(*h);
+        for (int i = 0; i < 4; ++i)
+        {
+            auto& m = mac[i];
+            m.k = std::make_unique<Knob>(p.apvts, "mac" + String(i + 1), " "); addAndMakeVisible(*m.k);
+            m.h = std::make_unique<DragHandle>(p, hk::S_Macro1 + i); addAndMakeVisible(*m.h);
+            m.name.setText(p.macroNames[i], dontSendNotification); m.name.setEditable(false, true, false);
+            m.name.setJustificationType(Justification::centred); m.name.setFont(Font(FontOptions(10.f))); m.name.setColour(Label::textColourId, col::dim);
+            m.name.setTooltip("Double-click to rename");
+            m.name.onTextChange = [this, i] { auto t = mac[i].name.getText().trim(); if (t.isEmpty()) t = "Macro " + String(i + 1); proc.macroNames[i] = t; mac[i].name.setText(t, dontSendNotification); };
+            addAndMakeVisible(m.name);
+        }
+        rebuild(); startTimerHz(5);
+    }
+    int mask() const { int64 m = 0; for (int i = 0; i < hk::kNumLfo; ++i) if (proc.lfoVisible(i)) m |= (int64) 1 << i; return (int) (m ^ (m >> 32)); }
+    void rebuild()
+    {
+        lastMask = mask(); tiles.clear();
+        tiles.push_back({ "PITCH", pitch.get(), col::accent2, hPitch.get() }); tiles.push_back({ "AMP", amp.get(), srcColour(hk::S_AmpEnv), hAmp.get() });
+        tiles.push_back({ "ENV 1", e1.get(), srcColour(hk::S_Env1), hE[0].get() }); tiles.push_back({ "ENV 2", e2.get(), srcColour(hk::S_Env1 + 1), hE[1].get() }); tiles.push_back({ "ENV 3", e3.get(), srcColour(hk::S_Env1 + 2), hE[2].get() });
+        for (int i = 0; i < hk::kNumLfo; ++i)
+        {
+            const bool v = proc.lfoVisible(i); lfo[(size_t) i]->setVisible(v); hLfo[(size_t) i]->setVisible(v);
+            if (v) tiles.push_back({ "LFO " + String(i + 1), lfo[(size_t) i].get(), srcColour(hk::lfoSrc(i)), hLfo[(size_t) i].get() });
+        }
+        resized(); repaint();
+    }
+    void timerCallback() override
+    {
+        if (!isShowing()) return;
+        if (mask() != lastMask) rebuild();
+        for (int i = 0; i < 4; ++i) if (!mac[i].name.isBeingEdited() && mac[i].name.getText() != proc.macroNames[i]) mac[i].name.setText(proc.macroNames[i], dontSendNotification);
+    }
+    Rectangle<int> tilesArea() const { return getLocalBounds().withTrimmedLeft(kMacW).withTrimmedRight(kSrcW); }
+    Rectangle<int> tileRect(int i) const { auto a = tilesArea(); const int w = a.getWidth() / jmax(1, (int) tiles.size()); return Rectangle<int>(a.getX() + i * w, 0, w, getHeight()).reduced(3); }
+    void resized() override
+    {
+        for (int i = 0; i < (int) tiles.size(); ++i)
+        {
+            auto r = tileRect(i); tiles[(size_t) i].c->setBounds(r.withTrimmedTop(20).reduced(2));
+            tiles[(size_t) i].h->setBounds(r.getRight() - 20, r.getY() + 3, 16, 16);
+        }
+        auto m = getLocalBounds().removeFromLeft(kMacW).reduced(3); const int cw = m.getWidth() / 4;
+        for (int i = 0; i < 4; ++i)
+        {
+            auto c = Rectangle<int>(m.getX() + i * cw, m.getY(), cw, m.getHeight());
+            mac[i].name.setBounds(c.removeFromBottom(16)); mac[i].h->setBounds(c.removeFromTop(16).withSizeKeepingCentre(16, 16));
+            mac[i].k->setBounds(c);
+        }
+        auto sr = getLocalBounds().removeFromRight(kSrcW).reduced(6, 6); const int h = sr.getHeight() / 3;
+        hVel->setBounds(sr.removeFromTop(h).reduced(0, 3)); hKey->setBounds(sr.removeFromTop(h).reduced(0, 3)); hRnd->setBounds(sr.reduced(0, 3));
+    }
+    void paint(Graphics& g) override
+    {
+        g.setColour(col::panel); g.fillRoundedRectangle(getLocalBounds().removeFromLeft(kMacW).reduced(3).toFloat(), 3.f);
+        g.setColour(col::panel); g.fillRoundedRectangle(getLocalBounds().removeFromRight(kSrcW).reduced(3).toFloat(), 3.f);
+        for (int i = 0; i < (int) tiles.size(); ++i)
+        {
+            auto r = tileRect(i).toFloat(); g.setColour(col::panel); g.fillRoundedRectangle(r, 3.f);
+            g.setColour(tiles[(size_t) i].col); g.fillRect(r.getX() + 6.f, r.getY() + 6.f, 3.f, 9.f);
+            g.setColour(col::text); g.setFont(Font(FontOptions(11.f, Font::bold))); g.drawText(tiles[(size_t) i].name, r.withTrimmedLeft(14.f).withHeight(20.f).toNearestInt(), Justification::centredLeft);
+        }
+    }
+};
+
+// ====================================================================== MIX: que suena, cuanto y a que filtro va
+struct MixPage : Component
+{
+    Panel panel { "MIX   what plays, how loud, and where it goes" };
+    struct Row { String name; Colour c; Toggle* on = nullptr; Slider lv { Slider::LinearHorizontal, Slider::NoTextBox }; std::unique_ptr<APVTS::SliderAttachment> att; Toggle *f1 = nullptr, *f2 = nullptr; Label lbl; };
+    std::vector<std::unique_ptr<Row>> rows; Toggle *fon1, *fon2; Combo* route; Label info, h1, h2, h3;
+    explicit MixPage(HardKickProcessor& p)
+    {
+        addAndMakeVisible(panel); auto& a = p.apvts;
+        struct D { const char* nm; const char* on; const char* lv; const char* sid; Colour c; };
+        const D d[] = { { "OSC 1", "o1_on", "o1_level", "o1", Colour(0xff9b6bff) }, { "OSC 2", "o2_on", "o2_level", "o2", Colour(0xff4de3d0) }, { "OSC 3", "o3_on", "o3_level", "o3", Colour(0xffff7be0) },
+                        { "NOISE", "n_on", "n_level", "n", Colour(0xff7fb2ff) }, { "SUB", "s_on", "s_level", "s", Colour(0xffffb84d) }, { "TRANSIENT", "t_on", "t_level", "t", Colour(0xffa8e05f) } };
+        for (auto& x : d)
+        {
+            auto r = std::make_unique<Row>(); r->name = x.nm; r->c = x.c;
+            r->on = &panel.add<Toggle>(a, x.on, "ON");
+            panel.addAndMakeVisible(r->lv); r->att = std::make_unique<APVTS::SliderAttachment>(a, x.lv, r->lv); r->lv.setPopupDisplayEnabled(true, true, nullptr);
+            r->lv.setColour(Slider::trackColourId, x.c); r->lv.setColour(Slider::thumbColourId, x.c);
+            r->f1 = &panel.add<Toggle>(a, String("f1_src_") + x.sid, "FILTER 1"); r->f2 = &panel.add<Toggle>(a, String("f2_src_") + x.sid, "FILTER 2");
+            rows.push_back(std::move(r));
+        }
+        fon1 = &panel.add<Toggle>(a, "f1_on", "FILTER 1  ON"); fon2 = &panel.add<Toggle>(a, "f2_on", "FILTER 2  ON"); route = &panel.add<Combo>(a, "f_route");
+        panel.addAndMakeVisible(info);
+        for (auto& r : rows) { r->lbl.setText(r->name, dontSendNotification); r->lbl.setFont(Font(FontOptions(14.f, Font::bold))); r->lbl.setColour(Label::textColourId, col::text); panel.addAndMakeVisible(r->lbl); }
+        for (auto* l : { &h1, &h2, &h3 }) { l->setFont(Font(FontOptions(11.f, Font::bold))); l->setColour(Label::textColourId, col::dim); panel.addAndMakeVisible(*l); }
+        h1.setText("SOURCE", dontSendNotification); h2.setText("LEVEL", dontSendNotification); h3.setText("GOES THROUGH", dontSendNotification); h3.setJustificationType(Justification::centred);
+        info.setText("Pick which filter each sound goes through (none selected = straight to the output). Filter routing: Serie or Parallel.", dontSendNotification);
+        info.setColour(Label::textColourId, col::dim); info.setFont(Font(FontOptions(12.f)));
+    }
+    void resized() override
+    {
+        panel.setBounds(getLocalBounds().reduced(8));
+        auto r = panel.getLocalBounds().reduced(12); r.removeFromTop(24);
+        auto hdr = r.removeFromTop(22); h1.setBounds(hdr.getX() + 4, hdr.getY(), 100, 22); h2.setBounds(hdr.getX() + 210, hdr.getY(), 100, 22); h3.setBounds(hdr.getRight() - 230, hdr.getY(), 230, 22);
+        const int rh = jmin(64, (r.getHeight() - 90) / (int) rows.size());
+        for (auto& row : rows)
+        {
+            auto l = r.removeFromTop(rh).reduced(0, 4); { auto nb = l.removeFromLeft(130); row->lbl.setBounds(nb.withTrimmedLeft(14)); }
+            row->on->setBounds(l.removeFromLeft(36).reduced(2)); l.removeFromLeft(10);
+            row->f2->setBounds(l.removeFromRight(110).reduced(2)); row->f1->setBounds(l.removeFromRight(110).reduced(2)); l.removeFromRight(14);
+            row->lv.setBounds(l);
+        }
+        r.removeFromTop(14);
+        auto b = r.removeFromTop(30);
+        fon1->setBounds(b.removeFromLeft(150).reduced(2)); fon2->setBounds(b.removeFromLeft(150).reduced(2)); b.removeFromLeft(20); route->setBounds(b.removeFromLeft(180).reduced(2));
+        r.removeFromTop(6); info.setBounds(r.removeFromTop(24));
+    }
+};
+
+// ====================================================================== GLOBAL: panic, tamano, ayuda
+struct GlobalPage : Component
+{
+    Panel panel { "GLOBAL" };
+    TextButton panic { "PANIC  -  stop all sound" }, tour { "Replay introduction tour" }, folder { "Open presets folder" }, sz[4];
+    Label szLbl, note;
+    std::function<void()> onPanic, onTour; std::function<void(int)> onSize;
+    GlobalPage()
+    {
+        addAndMakeVisible(panel);
+        const char* n[] = { "Small  1100x760", "Medium  1400x940", "Large  1700x1100", "Extra large  2000x1250" };
+        for (int i = 0; i < 4; ++i) { sz[i].setButtonText(n[i]); panel.addAndMakeVisible(sz[i]); sz[i].onClick = [this, i] { if (onSize) onSize(i); }; }
+        for (auto* b : { &panic, &tour, &folder }) panel.addAndMakeVisible(*b);
+        panic.setColour(TextButton::buttonColourId, col::warn.darker(0.5f)); panic.setColour(TextButton::textColourOffId, Colours::white);
+        panic.onClick = [this] { if (onPanic) onPanic(); }; tour.onClick = [this] { if (onTour) onTour(); };
+        folder.onClick = [] { HardKickProcessor::presetsRoot().revealToUser(); };
+        szLbl.setText("PLUGIN SIZE", dontSendNotification); szLbl.setColour(Label::textColourId, col::dim); panel.addAndMakeVisible(szLbl);
+        note.setText("Buffer size and audio device are controlled by your DAW (plugin) or by the Options menu (Standalone).", dontSendNotification);
+        note.setColour(Label::textColourId, col::dim); panel.addAndMakeVisible(note);
+    }
+    void resized() override
+    {
+        panel.setBounds(getLocalBounds().reduced(8));
+        auto r = panel.getLocalBounds().reduced(20); r.removeFromTop(28);
+        panic.setBounds(r.removeFromTop(48).removeFromLeft(320)); r.removeFromTop(24);
+        szLbl.setBounds(r.removeFromTop(20));
+        auto row = r.removeFromTop(36); for (int i = 0; i < 4; ++i) sz[i].setBounds(row.removeFromLeft(190).reduced(2));
+        r.removeFromTop(24);
+        auto row2 = r.removeFromTop(36); tour.setBounds(row2.removeFromLeft(220).reduced(2)); folder.setBounds(row2.removeFromLeft(220).reduced(2));
+        r.removeFromTop(24); note.setBounds(r.removeFromTop(24));
+    }
+};
+
 struct SoundPage : Component
 {
     std::vector<std::unique_ptr<Component>> kids;

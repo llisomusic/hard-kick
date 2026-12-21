@@ -1,4 +1,5 @@
 #pragma once
+#include "../DSP/TransientGen.h"
 #include "UiCommon.h"
 
 namespace hkui
@@ -425,7 +426,7 @@ struct TransientPreview : Component, Timer
         const float freq = prm("t_freq"), decS = std::max(0.0003f, prm("t_dec") * 0.001f), drop = prm("t_drop"), drive = prm("t_drive"), hpHz = prm("t_hp"), attS = prm("t_att") * 0.001f, dly = prm("t_delay") * 0.001f, lvl = prm("t_level");
         const double sr = 48000.0; const float dur = jlimit(0.004f, 0.25f, dly + attS + decS * 5.f);
         const int N = (int) (dur * (float) sr), W = jmax(2, (int) r.getWidth());
-        float ph = 0.f, lp = 0.f, hps = 0.f; bool imp = true; juce::Random rng(5);
+        float ph = 0.f, lp = 0.f, hps = 0.f; bool imp = true; juce::Random rng(5); hk::TransientGen tgen;
         std::shared_ptr<const hk::SampleData> sd; if (shared != nullptr) { const SpinLock::ScopedLockType l(shared->lock); sd = shared->samples[3]; }
         Path top, bot; std::vector<float> mx((size_t) W, 0.f), mn((size_t) W, 0.f), en((size_t) W, 0.f);
         for (int i = 0; i < N; ++i)
@@ -443,6 +444,7 @@ struct TransientPreview : Component, Timer
                 case 5: ph = ph + inc; ph -= std::floor(ph); y = (2.f * ph - 1.f) * env; break;
                 case 6: ph = ph + inc; ph -= std::floor(ph); y = (ph < 0.5f ? 1.f : -1.f) * env * 0.7f; break;
                 case 7: ph = ph + inc; ph -= std::floor(ph); y = std::sin(6.2831853f * ph + 2.5f * env * std::sin(12.566371f * ph)) * env; break;
+                case 8: case 9: case 10: case 11: case 12: case 13: case 14: case 15: y = tgen.process(type, f, env, te, 1.f / (float) sr, rng.nextFloat() * 2.f - 1.f); break;
                 default: if (sd != nullptr) { const int j = (int) ((double) i * sd->sr / sr); if (j < sd->buf.getNumSamples()) y = sd->buf.getSample(0, j); } break;
             }
             if (drive > 0.001f) { const float k = 1.f + drive * 8.f; y = std::tanh(y * k) / std::tanh(k * 0.7f); }
@@ -496,7 +498,7 @@ struct NoisePreview : Component, Timer
         const bool on = prm("n_on") > 0.5f; const float lvl = prm("n_level"), att = prm("n_att") * 0.001f, dec = prm("n_dec") * 0.001f;
         const float hp = prm("n_hp"), lp = prm("n_lp"); const int type = (int) std::lround(prm("n_type"));
         const float dur = jlimit(0.05f, 3.f, att + dec * 3.f); const int W = jmax(2, (int) r.getWidth());
-        juce::Random rng(11); float pk = 0.f, br = 0.f; Path env; std::vector<float> mx((size_t) W, 0.f), mn((size_t) W, 0.f);
+        juce::Random rng(11); float pk = 0.f, br = 0.f, prv = 0.f, prv2 = 0.f, hold = 0.f, rum = 0.f; Path env; std::vector<float> mx((size_t) W, 0.f), mn((size_t) W, 0.f);
         const float lpA = jlimit(0.02f, 1.f, lp / 20000.f * 2.f), hpA = jlimit(0.f, 0.9f, hp / 20000.f * 3.f); float lps = 0.f, hps = 0.f;
         const int N = W * 6;
         for (int i = 0; i < N; ++i)
@@ -505,6 +507,13 @@ struct NoisePreview : Component, Timer
             const float e = (att > 0.f ? jmin(1.f, t / att) : 1.f) * std::exp(-t / jmax(0.005f, dec));
             float w = rng.nextFloat() * 2.f - 1.f;
             if (type == 0) { pk = 0.97f * pk + 0.03f * w; w = pk * 4.f; } else if (type == 2) { br = (br + 0.1f * w) / 1.1f; w = br * 4.f; }
+            else if (type == 3) { const float y0 = (w - prv) * 0.7f; prv = w; w = y0; }
+            else if (type == 4) { const float d1 = w - prv, nw = (d1 - prv2) * 0.5f; prv = w; prv2 = d1; w = nw; }
+            else if (type == 5) w = rng.nextFloat() < 0.012f ? w * 2.5f : 0.f;
+            else if (type == 6) { if (i % 6 == 0) hold = w; w = hold; }
+            else if (type == 7) w = std::tanh(w * 5.f) * 0.8f;
+            else if (type == 8) { br = (br + 0.1f * w) / 1.1f; rum += 0.08f * (br - rum); w = rum * 12.f; }
+            else if (type == 9) { rum += 0.4f * (w - rum); w = (w - rum) * 1.1f; }
             lps += lpA * (w - lps); hps += (hpA + 0.001f) * (lps - hps); const float y = (lps - hps * (hp > 30.f ? 1.f : 0.f)) * e * lvl * 2.2f;
             const int x = jmin(W - 1, i / 6); mx[(size_t) x] = jmax(mx[(size_t) x], y); mn[(size_t) x] = jmin(mn[(size_t) x], y);
             if (i % 6 == 0) { const float py = r.getCentreY() - e * lvl * r.getHeight() * 0.42f * 2.f; if (i == 0) env.startNewSubPath(0.f, py); else env.lineTo((float) x, py); }
@@ -601,7 +610,19 @@ struct LfoPreview : Component, Timer
 {
     APVTS& apvts; int idx; hk::Shared& shared;
     float key = -1.f;
-    LfoPreview(APVTS& a, int i, hk::Shared& s) : apvts(a), idx(i), shared(s) { startTimerHz(15); }
+    LfoPreview(APVTS& a, int i, hk::Shared& s) : apvts(a), idx(i), shared(s) { startTimerHz(15); setMouseCursor(MouseCursor::LeftRightResizeCursor); }
+    float dragAcc = 0.f; int lastX = 0;
+    void mouseDown(const MouseEvent& e) override { lastX = e.x; dragAcc = 0.f; }
+    void mouseDrag(const MouseEvent& e) override
+    {
+        const int dx = e.x - lastX; lastX = e.x;
+        const String p = "l" + String(idx + 1) + "_";
+        const int rm = (int) *apvts.getRawParameterValue(p + "rmode");
+        auto setv = [this](const String& id, float real) { if (auto* pr = apvts.getParameter(id)) pr->setValueNotifyingHost(pr->convertTo0to1(real)); };
+        if (rm == 0) setv(p + "rate", jlimit(0.01f, 100.f, *apvts.getRawParameterValue(p + "rate") * std::exp((float) dx * 0.012f)));
+        else if (rm == 1) setv(p + "ms", jlimit(1.f, 5000.f, *apvts.getRawParameterValue(p + "ms") * std::exp((float) -dx * 0.012f)));
+        else { dragAcc += (float) dx; if (std::abs(dragAcc) > 30.f) { const int d = dragAcc > 0 ? -1 : 1; dragAcc = 0.f; setv(p + "div", (float) jlimit(0, 9, (int) *apvts.getRawParameterValue(p + "div") + d)); } }
+    }
     void timerCallback() override
     {
         const float k = *apvts.getRawParameterValue("l" + String(idx + 1) + "_shape");

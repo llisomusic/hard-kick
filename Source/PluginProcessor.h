@@ -38,6 +38,7 @@ public:
     void clearSample(int slot);
     bool loadWavetable(int slot, const juce::File& f);
     void clearWavetable(int slot);
+    bool loadBuiltinWave(int slot, int k);
     void resetToDefaults();
     void applyFactoryPreset(int idx);
     static juce::StringArray factoryPresetNames();
@@ -88,6 +89,7 @@ public:
     juce::MidiKeyboardState keyState;
     std::atomic<bool> panicReq { false };   // detener todo el sonido (voces, colas de FX)
     void panic() { keyState.allNotesOff(0); panicReq = true; }
+    juce::String macroNames[4] { "Macro 1", "Macro 2", "Macro 3", "Macro 4" };
     juce::String presetName { "Init Kick" };
 
     static constexpr int kScopeSize = 16384;
