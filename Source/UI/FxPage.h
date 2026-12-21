@@ -346,7 +346,6 @@ struct FxParamsView : Component
         }
         eqOut = make<UKnob>(unit, hk::kEqOutIdx, info[(size_t) hk::kEqOutIdx]);
         eqAnalyzer = make<UToggle>(unit, hk::kEqOutIdx + 1, "ANALYZER");
-        viewBtn.setVisible(true);
         eq->onSelect = [this] { showBand(); };
         eq->onEdit = [this] { refreshBand(); };
         showBand();
@@ -598,12 +597,20 @@ struct FxPage : Component, Timer
         {
             PopupMenu m;
             {
-                std::map<String, std::vector<int>> cats;
-                for (int t = 0; t < hk::FX_Count; ++t) { if (t == hk::FX_Punch) continue; cats[hk::fxCategory(t)].push_back(t); }
+                std::map<String, std::vector<int>> cats; std::vector<int> direct;
+                for (int t = 0; t < hk::FX_Count; ++t)
+                {
+                    if (t == hk::FX_Punch) continue;
+                    const String cg = hk::fxCategory(t);
+                    if (cg.isEmpty()) direct.push_back(t); else cats[cg].push_back(t);
+                }
+                auto byName = [](int a, int b) { return hk::fxName(a).compareIgnoreCase(hk::fxName(b)) < 0; };
+                std::sort(direct.begin(), direct.end(), byName);
+                for (int t : direct) m.addItem(t + 1, hk::fxName(t));
+                m.addSeparator();
                 for (auto& kv : cats)
                 {
-                    auto v = kv.second;
-                    std::sort(v.begin(), v.end(), [](int a, int b) { return hk::fxName(a).compareIgnoreCase(hk::fxName(b)) < 0; });
+                    auto v = kv.second; std::sort(v.begin(), v.end(), byName);
                     PopupMenu sub; for (int t : v) sub.addItem(t + 1, hk::fxName(t));
                     m.addSubMenu(kv.first, sub);
                 }

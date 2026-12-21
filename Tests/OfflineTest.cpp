@@ -296,7 +296,7 @@ int main()
         std::printf("Presets de efectos probados: %d\n", total);
         CHECK(allFinite, "Algun preset de efecto produce NaN/inf"); CHECK(total >= 120, "Faltan presets de efectos");
         // cada efecto nuevo modifica el audio y es estable
-        for (int ty = hk::FX_MbDist; ty <= hk::FX_Widen; ++ty)
+        for (int ty = hk::FX_MbDist; ty <= hk::FX_Chroma; ++ty)
         {
             p.resetToDefaults(); p.fx.clear(); p.setParamReal("m_limit", 0.f); p.doReset();
             auto a = renderKick(p, sr, 36, 0.25);

@@ -16,6 +16,16 @@ FxParamInfo T(const char* n, bool d)
 const juce::StringArray osNames { "Off", "2x", "4x", "8x" };
 const juce::StringArray eqTypes { "Bell", "Low Shelf", "High Shelf", "High Pass", "Low Pass", "Notch", "Band" };
 
+const juce::StringArray& chromaNames()
+{
+    static const juce::StringArray s {
+        "Dark - Charcoal", "Dark - Ember", "Dark - Ink", "Dark - Mahogany", "Dark - Midnight", "Dark - Obsidian", "Dark - Smoke", "Dark - Storm",
+        "Light - Cloud", "Light - Dawn", "Light - Frost", "Light - Ivory", "Light - Pale Gold", "Light - Pearl", "Light - Sand", "Light - Sky",
+        "Soft - Honey", "Soft - Lavender", "Soft - Lilac", "Soft - Mint", "Soft - Peach", "Soft - Powder", "Soft - Rose", "Soft - Sage",
+        "Vivid - Crimson", "Vivid - Cyan", "Vivid - Electric Blue", "Vivid - Magenta", "Vivid - Neon Green", "Vivid - Orange", "Vivid - Scarlet", "Vivid - Violet" };
+    return s;
+}
+
 std::vector<FxParamInfo> buildInfo(int type)
 {
     std::vector<FxParamInfo> v;
@@ -130,6 +140,9 @@ std::vector<FxParamInfo> buildInfo(int type)
         case FX_Duck:
             v = { F("Depth", 0, 1, 0.8f), F("Delay", 0, 200, 0, 50, "ms"), F("Attack", 0.5f, 200, 5, 20, "ms"), F("Hold", 0, 500, 20, 60, "ms"),
                   F("Release", 5, 1500, 250, 250, "ms"), F("Curve", -1, 1, 0.3f) }; break;
+        case FX_Chroma:
+            v = { C("Palette", chromaNames(), 0), F("Hue", 0, 360, 0, -1e9f, "deg"), F("Saturation", 0, 1, 0.5f), F("Luminance", -1, 1, 0),
+                  F("Depth", 0, 1, 0.6f), F("Space", 0, 1, 0.2f), F("Resonate", 0, 1, 0.2f), F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1) }; break;
         case FX_Widen:
             v = { F("Split", 80, 2000, 250, 300, "Hz"), F("Low Width", 0, 1.5f, 0), F("High Width", 0, 2, 1.3f), F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1) }; break;
         default: break;
@@ -140,7 +153,7 @@ std::vector<FxParamInfo> buildInfo(int type)
 
 const juce::String& fxName(int type)
 {
-    static const juce::String n[] = { "Distortion", "Clipper", "Compressor", "OTT Multiband", "Reverb", "Reverb Punch", "Delay", "Chorus", "Flanger", "Phaser", "Filter", "EQ", "Utility", "Convolver", "Transient Shaper", "Decimator", "Gate", "Limiter", "Tremolo / Auto-Pan", "Ring Mod", "Mid/Side", "Hyper / Dimension", "Multiband Distortion", "Pitch Shifter", "Formant Filter", "Saturator", "Bitcrusher", "Ducker (Sidechain)", "Stereo Widener" };
+    static const juce::String n[] = { "Distortion", "Clipper", "Compressor", "OTT Multiband", "Reverb", "Reverb Punch", "Delay", "Chorus", "Flanger", "Phaser", "Filter", "EQ", "Utility", "Convolver", "Transient Shaper", "Decimator", "Gate", "Limiter", "Tremolo / Auto-Pan", "Ring Mod", "Mid/Side", "Hyper / Dimension", "Multiband Distortion", "Pitch Shifter", "Formant Filter", "Saturator", "Bitcrusher", "Ducker (Sidechain)", "Stereo Widener", "Chroma (Colour)" };
     return n[juce::jlimit(0, (int) FX_Count - 1, type)];
 }
 
@@ -150,11 +163,12 @@ const char* fxCategory(int type)
 {
     switch (type)
     {
-        case FX_Dist: case FX_Clip: case FX_Decim: case FX_Crush: case FX_MbDist: case FX_Sat: return "Distortion";
-        case FX_Comp: case FX_Gate: case FX_Limiter: case FX_OTT: case FX_Shaper: case FX_Duck: return "Dynamics";
-        case FX_EQ: case FX_Filter: case FX_Formant: return "EQ / Filter";
+        // "" = entrada directa del menu (sin submenu)
+        case FX_Dist: case FX_Sat: case FX_Chroma: case FX_EQ: case FX_Conv: case FX_Delay: case FX_Reverb: case FX_Punch: return "";
+        case FX_Clip: case FX_Decim: case FX_Crush: case FX_MbDist: return "Lo-Fi / Waveshaping";
+                case FX_Comp: case FX_Gate: case FX_Limiter: case FX_OTT: case FX_Shaper: case FX_Duck: return "Dynamics";
+        case FX_Filter: case FX_Formant: return "Filters";
         case FX_Chorus: case FX_Flanger: case FX_Phaser: case FX_Ring: case FX_Trem: case FX_Pitch: return "Modulation / Pitch";
-        case FX_Conv: case FX_Delay: case FX_Reverb: case FX_Punch: return "Space";
         default: return "Stereo / Utility";
     }
 }
@@ -1430,6 +1444,79 @@ private:
     double sr = 44100.0; Xover4 xo; float last = -1.f;
 };
 
+
+// ---------------------------------------------------------------- Chroma: excitador de espectro por "colores" (paleta + hue/sat/lum)
+class ChromaUnit : public FxUnit
+{
+public:
+    explicit ChromaUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override
+    {
+        sr = s; for (auto& d : dl) d.assign((size_t) (s * 0.06) + 8, 0.f);
+        reset();
+    }
+    void reset() override { for (auto& d : dl) std::fill(d.begin(), d.end(), 0.f); wp = 0; for (auto& a : flt) for (auto& b : a) b.reset(); cnt = 0; hpS[0] = hpS[1] = lpS[0] = lpS[1] = 0.f; }
+    struct Prof { float low, high, mid, sat, even, tail; };
+    static Prof profile(int k)
+    {
+        const int g = k / 8, i = k % 8; const float u = (float) i / 7.f;
+        switch (g)
+        {
+            case 0: return { 2.f + 2.f * u, -2.f - 3.f * u, -1.f, 0.55f, 0.7f, 0.3f };          // oscuros: graves llenos, agudos suaves
+            case 1: return { -1.f, 2.f + 3.f * u, 1.f, 0.25f, 0.3f, 0.7f };                    // claros: aire
+            case 2: return { 1.f, 1.f + u, 1.f, 0.3f, 0.6f, 0.5f };                             // suaves
+            default: return { 1.f, 2.f, 2.5f + 2.f * u, 0.85f, 0.15f, 0.5f };                   // vivos: presencia y armonicos impares
+        }
+    }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        const int k = juce::jlimit(0, 31, (int) std::lround(get(0)));
+        const auto pf = profile(k);
+        const float hue = std::fmod((float) ((k % 8) * 45) + get(1) + 360.f, 360.f);
+        const float focus = 120.f * std::exp2(hue / 360.f * 6.f);                 // 120 Hz .. ~7.7 kHz
+        const float sat = get(2) * pf.sat * 2.f, lum = get(3), depth = get(4), space = get(5) * depth, res = get(6) * depth, out = dbToGain(get(7)), mix = get(8);
+        if (cnt <= 0)
+        {
+            const auto cl = BiquadCoef::make(1, sr, 180, (pf.low) * depth * 2.f, 0.7), ch = BiquadCoef::make(2, sr, 5000, (pf.high + lum * 8.f) * depth * 2.f, 0.7),
+                       cm = BiquadCoef::make(0, sr, focus, pf.mid * depth * 2.f, 0.9);
+            const auto r1 = BiquadCoef::make(6, sr, focus, 0, 6.0 + res * 24.0), r2 = BiquadCoef::make(6, sr, std::min(focus * 2.f, 15000.f), 0, 6.0 + res * 24.0);
+            for (int c = 0; c < 2; ++c) { flt[c][0].c = cl; flt[c][1].c = ch; flt[c][2].c = cm; flt[c][3].c = r1; flt[c][4].c = r2; }
+            hpA = 1.f - std::exp(-6.2831853f * std::max(400.f, focus * 0.6f) / (float) sr);
+            lpA = 1.f - std::exp(-6.2831853f * juce::jlimit(2000.f, 12000.f, focus * 2.5f) / (float) sr);
+            cnt = 16;
+        }
+        --cnt;
+        static const float tapMs[2][4] = { { 3.1f, 7.3f, 13.7f, 21.9f }, { 4.3f, 9.1f, 16.1f, 25.3f } };
+        static const float tapG[4] = { 0.5f, 0.4f, 0.3f, 0.2f };
+        const int len = (int) dl[0].size();
+        float* io[2] = { L, R };
+        for (int i = 0; i < n; ++i)
+            for (int c = 0; c < 2; ++c)
+            {
+                const float x = io[c][i];
+                float y = flt[c][2].process(flt[c][1].process(flt[c][0].process(x)));
+                // armonicos: mezcla par (x^2) / impar (tanh) filtrada con paso alto, solo se suma la parte nueva
+                const float d = y * (1.f + sat * depth * 5.f);
+                const float shaped = pf.even * (d * std::abs(d) / (1.f + std::abs(d)) ) * 1.5f + (1.f - pf.even) * (fastTanh(d) - d * 0.f);
+                hpS[c] += hpA * (shaped - hpS[c]);
+                const float exc = shaped - hpS[c];
+                y += exc * sat * depth * 0.8f;
+                y += (flt[c][3].process(y) + 0.6f * flt[c][4].process(y)) * res * 1.6f;
+                // espacio: primeras reflexiones
+                const int wpi = (wp + i) % len; dl[c][(size_t) wpi] = y;
+                float sp = 0.f;
+                for (int t = 0; t < 4; ++t) { int rp = wpi - (int) (tapMs[c][t] * 0.001f * (float) sr); if (rp < 0) rp += len; sp += dl[c][(size_t) rp] * tapG[t]; }
+                lpS[c] += lpA * (sp - lpS[c]);
+                y += lpS[c] * space * (0.5f + pf.tail);
+                io[c][i] = lerpf(x, y * out, mix);
+            }
+        // el puntero de escritura avanza una vez por muestra (ambos canales ya procesados)
+        wp = (wp + n) % len;
+    }
+private:
+    double sr = 44100.0; std::vector<float> dl[2]; int wp = 0, cnt = 0; Biquad flt[2][5]; float hpS[2] {}, lpS[2] {}, hpA = 0.1f, lpA = 0.3f;
+};
+
 std::shared_ptr<FxUnit> makePunchUnit() { return std::make_shared<PunchUnit>(FX_Punch); }
 
 } // namespace
@@ -1465,6 +1552,7 @@ std::shared_ptr<FxUnit> FxUnit::create(int type)
         case FX_Crush: u = std::make_shared<CrushUnit>(type); break;
         case FX_Duck: u = std::make_shared<DuckUnit>(type); break;
         case FX_Widen: u = std::make_shared<WidenUnit>(type); break;
+        case FX_Chroma: u = std::make_shared<ChromaUnit>(type); break;
         default: u = std::make_shared<UtilUnit>(FX_Util); break;
     }
     u->setDefaults();
@@ -1519,8 +1607,12 @@ const std::vector<PresetDef>& presetDefs(int type)
     static const std::vector<PresetDef> cru { { "8-bit Console", "0:8 1:4" }, { "Destroyed", "0:4 1:16 4:6000" }, { "Digital Dirt", "0:10 1:1 3:6 5:0.5" }, { "Light Crush", "0:12 1:2" } };
     static const std::vector<PresetDef> duc { { "Classic Sidechain", "0:0.8 2:5 3:20 4:250 5:0.3" }, { "Fast Tight", "0:0.9 2:2 3:5 4:100" }, { "Gentle Duck", "0:0.4 4:200" }, { "Long Swell", "0:1 4:800 5:-0.4" }, { "Pumping", "0:1 4:400 5:0.6" } };
     static const std::vector<PresetDef> wid { { "Mono Bass, Wide Top", "1:0 2:1.3" }, { "Subtle", "2:1.15" }, { "Super Wide", "2:1.8" }, { "Wide Mids", "0:500 2:1.5" } };
+    static const std::vector<PresetDef> chr { { "Bright Air", "0:13 2:0.3 3:0.5 4:0.7 5:0.3" }, { "Dark Warmth", "0:1 2:0.5 3:-0.3 4:0.7" }, { "Kick Colour - Orange", "0:29 2:0.6 4:0.7 6:0.2" },
+        { "Kick Colour - Violet", "0:31 2:0.6 4:0.7 6:0.35 5:0.3" }, { "Rawstyle Edge", "0:26 2:0.9 4:0.8 6:0.3" }, { "Resonant Ring", "0:25 6:0.8 4:0.8" }, { "Soft Glow", "0:22 2:0.3 4:0.5 5:0.3" },
+        { "Subtle Presence", "0:10 2:0.25 4:0.4" }, { "Wide Space", "0:9 5:0.8 4:0.7" } };
     switch (type)
     {
+        case FX_Chroma: return chr;
         case FX_Dist: return dist; case FX_Clip: return clip; case FX_Comp: return comp; case FX_OTT: return ott; case FX_Reverb: case FX_Punch: return rev;
         case FX_Delay: return del; case FX_Chorus: return cho; case FX_Flanger: return fla; case FX_Phaser: return pha; case FX_Filter: return fil; case FX_EQ: return eq;
         case FX_Util: return util; case FX_Conv: return conv; case FX_Shaper: return shp; case FX_Decim: return dec; case FX_Gate: return gat; case FX_Limiter: return lim;
