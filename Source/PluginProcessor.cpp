@@ -73,6 +73,7 @@ void HardKickProcessor::renderBlock(float* L, float* R, int n, bool writeScope, 
     noteSamples += n;
     for (int i = 0; i < 8; ++i) fxEff[i].store(juce::jlimit(0.f, 1.f, (float) *apvts.getRawParameterValue("fxa" + juce::String(i + 1)) + shared.fxMod[i].load(std::memory_order_relaxed)), std::memory_order_relaxed);
     fx.process(L, R, n, fxCtx, stL, stR);
+    if (fxCompare.load(std::memory_order_relaxed)) { const float g = compareGain.load(std::memory_order_relaxed); for (int i = 0; i < n; ++i) { L[i] *= g; R[i] *= g; } }
 
     master.gainDb = mGain(); master.pan = mPan(); master.width = mWidth();
     master.midDb = mMid(); master.sideDb = mSide(); master.monoBelow = mMono();
@@ -237,6 +238,7 @@ void HardKickProcessor::setParamReal(const juce::String& id, float v)
 
 void HardKickProcessor::resetToDefaults()
 {
+    if (fxCompare.load()) { fxCompare.store(false); savedBypass.clear(); compareGain.store(1.f); }
     presetInfo = {};
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*>(p)) r->setValueNotifyingHost(r->getDefaultValue());
@@ -645,6 +647,13 @@ void HardKickProcessor::randomizeZone(const juce::String& zone, float amount)
 // ====================================================================== estado
 void HardKickProcessor::getStateInformation(juce::MemoryBlock& dest)
 {
+    // con "FX OFF" activo, el estado se guarda con los bypass originales
+    struct CmpGuard
+    {
+        HardKickProcessor& p; bool act = false; std::vector<std::pair<std::shared_ptr<hk::FxUnit>, bool>> s;
+        explicit CmpGuard(HardKickProcessor& pp) : p(pp) { if (p.fxCompare.load()) { act = true; s = p.savedBypass; for (auto& e : s) e.first->bypass.store(e.second); } }
+        ~CmpGuard() { if (act) for (auto& e : s) e.first->bypass.store(true); }
+    } cmpGuard(*this);
     auto root = apvts.copyState();
     juce::ValueTree extra("EXTRA");
     extra.setProperty("pitch", shared.pitchCurve.toString(), nullptr);
@@ -662,6 +671,7 @@ void HardKickProcessor::getStateInformation(juce::MemoryBlock& dest)
 
 void HardKickProcessor::setStateInformation(const void* data, int size)
 {
+    if (fxCompare.load()) { fxCompare.store(false); savedBypass.clear(); compareGain.store(1.f); }
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, size));
     if (xml == nullptr || !xml->hasTagName(apvts.state.getType())) return;
     auto vt = juce::ValueTree::fromXml(*xml);
@@ -791,8 +801,37 @@ bool HardKickProcessor::renderKickBuffer(const ExportOptions& o, juce::AudioBuff
     return true;
 }
 
+float HardKickProcessor::setFxCompare(bool on)
+{
+    if (on == fxCompare.load()) return juce::Decibels::gainToDecibels(compareGain.load());
+    auto rms = [this]
+    {
+        ExportOptions o; o.lengthSec = 0.8f; o.holdMs = 400.f; o.removeDc = false; juce::AudioBuffer<float> b; int total = 0;
+        if (!renderKickBuffer(o, b, total)) return 0.0;
+        double e = 0; for (int c = 0; c < 2; ++c) { const float* d = b.getReadPointer(c); for (int i = 0; i < total; ++i) e += (double) d[i] * d[i]; }
+        return std::sqrt(e / (2.0 * std::max(1, total)));
+    };
+    if (on)
+    {
+        compareGain.store(1.f); const double withFx = rms();
+        savedBypass.clear();
+        for (auto& u : fx.snapshot()) { savedBypass.push_back({ u, u->bypass.load() }); u->bypass.store(true); }
+        const double dry = rms();
+        compareGain.store(dry > 1.0e-6 && withFx > 1.0e-6 ? (float) juce::jlimit(0.06, 16.0, withFx / dry) : 1.f);
+        fxCompare.store(true);
+    }
+    else
+    {
+        fxCompare.store(false);
+        for (auto& pr : savedBypass) pr.first->bypass.store(pr.second);
+        savedBypass.clear(); compareGain.store(1.f);
+    }
+    return juce::Decibels::gainToDecibels(compareGain.load());
+}
+
 HardKickProcessor::ExportResult HardKickProcessor::exportKick(const juce::File& file, const ExportOptions& o)
 {
+    if (fxCompare.load()) setFxCompare(false);   // el export siempre lleva los efectos
     ExportResult res;
     juce::AudioBuffer<float> out; int total = 0;
     if (!renderKickBuffer(o, out, total)) { res.error = "Invalid length"; return res; }

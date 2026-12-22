@@ -532,6 +532,24 @@ int main()
     }
 
 
+    // ------------------------------------------------------------ v2.5: Disperser y gain match
+    {
+        std::printf("\n== v2.5 ==\n");
+        HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);
+        q.applyFactoryPreset(1);
+        auto u = q.fx.add(hk::FX_Disperser);
+        for (int p = 0; p < (int) hk::fxParams(hk::FX_Disperser).size(); ++p) hk::fxParams(hk::FX_Disperser);
+        CHECK(hk::fxPresetNames(hk::FX_Disperser).size() >= 6, "Disperser sin presets");
+        hk::fxApplyPreset(*u, 2);
+        const float db = q.setFxCompare(true);
+        std::printf("Gain match: %.2f dB, compare=%d\n", db, (int) q.fxCompare.load());
+        CHECK(q.fxCompare.load() && std::abs(db) < 30.f, "gain match fuera de rango (%.1f dB)", db);
+        bool allByp = true; for (auto& x : q.fx.snapshot()) allByp &= x->bypass.load();
+        CHECK(allByp, "FX OFF no apaga todos los efectos");
+        q.setFxCompare(false);
+        bool anyByp = false; for (auto& x : q.fx.snapshot()) anyByp |= x->bypass.load();
+        CHECK(!anyByp && !q.fxCompare.load(), "FX OFF no restaura los efectos");
+    }
     // ------------------------------------------------------------ v2.0: afinador, historial, dado, medidores, escucha M/S
     {
         std::printf("\n== v2.0 ==\n");

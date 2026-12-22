@@ -792,7 +792,7 @@ struct FxPage : Component, Timer
     SpectrumView spectrum;
     std::unique_ptr<FxParamsView> params;
     std::unique_ptr<FxViz> viz;
-    TextButton learnBtn { "LEARN" }, diceBtn { "DICE" }; TextEditor info;
+    TextButton learnBtn { "LEARN" }, diceBtn { "DICE" }, cmpBtn { "FX OFF" }; TextEditor info;
     Label title;
     int lastRev = -1;
     std::shared_ptr<hk::FxUnit> shown;
@@ -843,6 +843,14 @@ struct FxPage : Component, Timer
                 }
             });
         };
+        addAndMakeVisible(cmpBtn); cmpBtn.setClickingTogglesState(true);
+        cmpBtn.setTooltip("Gain match: turns ALL effects off and matches the loudness, so you hear if your FX really improve the kick or just make it louder. Click again to restore. Export always includes the effects.");
+        cmpBtn.onClick = [this]
+        {
+            const float db = proc.setFxCompare(cmpBtn.getToggleState());
+            cmpBtn.setButtonText(cmpBtn.getToggleState() ? "FX OFF " + String(db, 1) + " dB" : "FX OFF");
+            refreshState();
+        };
         addAndMakeVisible(diceBtn); diceBtn.setTooltip("Randomize this effect's parameters (around the current values). Ctrl+Z undoes it.");
         diceBtn.onClick = [this]
         {
@@ -888,6 +896,7 @@ struct FxPage : Component, Timer
 
     void timerCallback() override
     {
+        if (cmpBtn.getToggleState() != proc.fxCompare.load()) { cmpBtn.setToggleState(proc.fxCompare.load(), dontSendNotification); cmpBtn.setButtonText("FX OFF"); }
         const int rev = proc.fx.revision.load();
         if (rev != lastRev) { lastRev = rev; list.refresh(); rebuild(); }
     }
@@ -974,7 +983,7 @@ struct FxPage : Component, Timer
         list.setSize(vp.getMaximumVisibleWidth(), list.getHeight());
         r.removeFromLeft(10);
         auto inner = r.reduced(8);
-        { auto tr = inner.removeFromTop(24); learnBtn.setBounds(tr.removeFromRight(90).reduced(0, 1)); diceBtn.setBounds(tr.removeFromRight(64).reduced(2, 1)); title.setBounds(tr); }
+        { auto tr = inner.removeFromTop(24); learnBtn.setBounds(tr.removeFromRight(90).reduced(0, 1)); diceBtn.setBounds(tr.removeFromRight(64).reduced(2, 1)); cmpBtn.setBounds(tr.removeFromRight(110).reduced(2, 1)); title.setBounds(tr); }
         const bool isEq = shown != nullptr && shown->type == hk::FX_EQ;
         spectrum.setVisible(false);
         if (viz != nullptr) viz->setBounds(inner.removeFromTop(jmax(160, inner.getHeight() * 45 / 100)).reduced(0, 2));

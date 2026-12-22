@@ -74,6 +74,10 @@ public:
     // ---- medidores en vivo del master (hilo de audio -> UI) y escucha Mid/Side
     hk::LiveMeters meters;
     void resetTruePeak() { meters.tp.store(0.f); }
+    // Comparar con/sin efectos a igual volumen (gain match): apaga todos los FX y compensa la diferencia de nivel RMS
+    std::atomic<bool> fxCompare { false }; std::atomic<float> compareGain { 1.f };
+    std::vector<std::pair<std::shared_ptr<hk::FxUnit>, bool>> savedBypass;
+    float setFxCompare(bool on);   // devuelve la compensacion en dB
     std::atomic<int> loopBeats { 0 };        // audicion en bucle: 0 = off, si no, cada N pulsos (1, 2, 4, 8)
     long loopCount = 0; bool loopHeld = false; int loopNote = 30;
     std::atomic<int> monitorMode { 0 };      // 0 = estereo, 1 = solo Mid, 2 = solo Side (solo para escuchar; no afecta al export)

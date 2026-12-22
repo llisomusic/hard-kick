@@ -149,6 +149,12 @@ Bits reduces the amplitude resolution (each bit = 6 dB of dynamic range; 8 bits 
         case FX_Duck: return juce::String(juce::CharPointer_UTF8(R"HKINFO(DUCKER - internal sidechain.
 Lowers the volume on every note start with an envelope: Delay (wait), Attack (how fast it goes down), Hold, Release (how long it takes to come back, shaped by Curve). Depth: how far it ducks. No external sidechain is needed: it is triggered by the note itself.
 Combine it with the SOURCES row to duck only the sub, the tail or the reverb.)HKINFO"));
+        case FX_Disperser: return juce::String(juce::CharPointer_UTF8(R"HKINFO(DISPERSER (phase smear).
+A chain of all-pass filters: it does not change the tone, it delays some frequencies more than others. On a kick this
+turns the sharp click into a short "pew / zap" chirp and makes the transient softer and more fat.
+Frequency: where the smear is centred. Pinch: how far apart the stages are (0 = all at the same frequency = strongest zap).
+Stages: how many all-pass filters (more = longer chirp). Feedback: adds a ringing, metallic resonance.
+Tip: Mix 100%, Stages 20-40, Frequency 300-1500 Hz, then put a Clipper after it to catch the new peaks.)HKINFO"));
         case FX_Layer: return juce::String(juce::CharPointer_UTF8(R"HKINFO(LAYERED DISTORTION ("Logic Dist").
 Up to 4 distortion stages (layers) in one effect, the classic way old kick tutorials stacked several distortions: a soft overdrive for body, a clip for level and a fuzz or fold for the edge.
 

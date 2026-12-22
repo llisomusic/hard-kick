@@ -170,6 +170,8 @@ std::vector<FxParamInfo> buildInfo(int type)
             }
             break;
         }
+        case FX_Disperser:
+            v = { F("Frequency", 20, 12000, 800, 800, "Hz"), F("Pinch", -1, 1, 0.3f), F("Stages", 1, 64, 16), F("Feedback", 0, 0.85f, 0), F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1) }; break;
         case FX_Widen:
             v = { F("Split", 80, 2000, 250, 300, "Hz"), F("Low Width", 0, 1.5f, 0), F("High Width", 0, 2, 1.3f), F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1) }; break;
         default: break;
@@ -180,7 +182,7 @@ std::vector<FxParamInfo> buildInfo(int type)
 
 const juce::String& fxName(int type)
 {
-    static const juce::String n[] = { "Distortion", "Clipper", "Compressor", "OTT Multiband", "Reverb", "Reverb Punch", "Delay", "Chorus", "Flanger", "Phaser", "Filter", "EQ", "Utility", "Convolver", "Transient Shaper", "Decimator", "Gate", "Limiter", "Tremolo / Auto-Pan", "Ring Mod", "Mid/Side", "Hyper / Dimension", "Multiband Distortion", "Pitch Shifter", "Formant Filter", "Saturator", "Bitcrusher", "Ducker (Sidechain)", "Stereo Widener", "Chroma (Colour)", "Layered Distortion (Logic Dist)" };
+    static const juce::String n[] = { "Distortion", "Clipper", "Compressor", "OTT Multiband", "Reverb", "Reverb Punch", "Delay", "Chorus", "Flanger", "Phaser", "Filter", "EQ", "Utility", "Convolver", "Transient Shaper", "Decimator", "Gate", "Limiter", "Tremolo / Auto-Pan", "Ring Mod", "Mid/Side", "Hyper / Dimension", "Multiband Distortion", "Pitch Shifter", "Formant Filter", "Saturator", "Bitcrusher", "Ducker (Sidechain)", "Stereo Widener", "Chroma (Colour)", "Layered Distortion (Logic Dist)", "Disperser (Phase Smear)" };
     return n[juce::jlimit(0, (int) FX_Count - 1, type)];
 }
 
@@ -196,7 +198,7 @@ const char* fxCategory(int type)
         case FX_Clip: case FX_Decim: case FX_Crush: case FX_MbDist: return "Lo-Fi / Waveshaping";
                 case FX_Comp: case FX_Gate: case FX_Limiter: case FX_OTT: case FX_Shaper: case FX_Duck: return "Dynamics";
         case FX_Filter: case FX_Formant: return "Filters";
-        case FX_Chorus: case FX_Flanger: case FX_Phaser: case FX_Ring: case FX_Trem: case FX_Pitch: return "Modulation / Pitch";
+        case FX_Chorus: case FX_Flanger: case FX_Phaser: case FX_Ring: case FX_Trem: case FX_Pitch: case FX_Disperser: return "Modulation / Pitch";
         default: return "Stereo / Utility";
     }
 }
@@ -1559,6 +1561,38 @@ private:
     float sr = 44100.f, ph = 0.f, lp[2][4] {}, dc[2][4] {}, hold[2][4] {}; int cnt[2][4] {};
 };
 
+// ---------------------------------------------------------------- Disperser: cascada de all-pass (dispersion de fase tipo Kilohearts)
+class DisperserUnit : public FxUnit
+{
+public:
+    explicit DisperserUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { sr = s; reset(); }
+    void reset() override { for (auto& c : z) for (auto& v : c) v = 0.f; fb[0] = fb[1] = 0.f; }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        const float freq = get(0), pinch = get(1), fbk = get(3), out = dbToGain(get(4)), mix = get(5);
+        const int N = juce::jlimit(1, 64, (int) std::lround(get(2)));
+        for (int k = 0; k < N; ++k)
+        {
+            const float f = juce::jlimit(20.f, (float) (sr * 0.45), freq * std::exp2(pinch * 4.f * (((float) k + 0.5f) / (float) N - 0.5f)));
+            const float t = std::tan(3.14159265f * f / (float) sr);
+            a[k] = (t - 1.f) / (t + 1.f);
+        }
+        float* ch[2] = { L, R };
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < n; ++i)
+            {
+                const float dry = ch[c][i];
+                float x = dry + fbk * fb[c];
+                for (int k = 0; k < N; ++k) { const float y = a[k] * x + z[c][k]; z[c][k] = x - a[k] * y; x = y; }
+                fb[c] = std::tanh(x);
+                ch[c][i] = lerpf(dry, x * out, mix);
+            }
+    }
+private:
+    double sr = 44100.0; float a[64] {}, z[2][64] {}, fb[2] {};
+};
+
 // ---------------------------------------------------------------- stereo widener por bandas
 class WidenUnit : public FxUnit
 {
@@ -1707,6 +1741,7 @@ std::shared_ptr<FxUnit> FxUnit::create(int type)
         case FX_Crush: u = std::make_shared<CrushUnit>(type); break;
         case FX_Duck: u = std::make_shared<DuckUnit>(type); break;
         case FX_Widen: u = std::make_shared<WidenUnit>(type); break;
+        case FX_Disperser: u = std::make_shared<DisperserUnit>(type); break;
         case FX_Chroma: u = std::make_shared<ChromaUnit>(type); break;
         case FX_Layer: u = std::make_shared<LayerUnit>(type); break;
         default: u = std::make_shared<UtilUnit>(FX_Util); break;
@@ -1730,6 +1765,9 @@ struct PresetDef { const char* name; const char* vals; };
 const std::vector<PresetDef>& presetDefs(int type)
 {
     static const std::vector<PresetDef> none;
+    static const std::vector<PresetDef> disp {
+        { "Click To Zap", "0:1200 1:0.2 2:32 3:0 5:1" }, { "Fat Transient Smear", "0:500 1:0.3 2:24 3:0 5:0.7" }, { "Laser Chirp", "0:2500 1:0.1 2:48 3:0.2 5:1" },
+        { "Metallic Ring", "0:900 1:0.4 2:20 3:0.6 5:0.6" }, { "Subtle Punch Softener", "0:300 1:0.4 2:12 3:0 5:0.8" }, { "Tail Phase Wash", "0:150 1:0.6 2:40 3:0.3 5:0.5" } };
     static const std::vector<PresetDef> dist { { "Clean Warmth", "0:3 1:6" }, { "Hardstyle Raw", "0:1 1:24 3:12000" }, { "Screech Fold", "0:2 1:20" }, { "Tape Glue", "0:14 1:8" },
         { "Gritty Diode", "0:7 1:18 7:0.3" }, { "Heavy Stomp", "0:27 1:22" }, { "Sine Fold", "0:12 1:18" }, { "Parallel Crunch", "0:0 1:24 5:0.4" }, { "Arctan Smooth", "0:17 1:14" } };
     static const std::vector<PresetDef> clip { { "Soft Glue", "0:3 1:-1 2:0.6" }, { "Loud Hardstyle", "0:10 1:-0.3 2:0.2" }, { "Hard Brick", "0:14 1:-0.5 2:0.05" }, { "Gentle Touch", "0:2 1:-1 2:0.8" } };
@@ -1800,7 +1838,7 @@ const std::vector<PresetDef>& presetDefs(int type)
         case FX_Delay: return del; case FX_Chorus: return cho; case FX_Flanger: return fla; case FX_Phaser: return pha; case FX_Filter: return fil; case FX_EQ: return eq;
         case FX_Util: return util; case FX_Conv: return conv; case FX_Shaper: return shp; case FX_Decim: return dec; case FX_Gate: return gat; case FX_Limiter: return lim;
         case FX_Trem: return trm; case FX_MS: return ms; case FX_Ring: return rng; case FX_Hyper: return hyp; case FX_MbDist: return mb; case FX_Pitch: return pit;
-        case FX_Formant: return frm; case FX_Sat: return sat; case FX_Crush: return cru; case FX_Duck: return duc; case FX_Widen: return wid; case FX_Layer: return lay;
+        case FX_Formant: return frm; case FX_Sat: return sat; case FX_Crush: return cru; case FX_Duck: return duc; case FX_Widen: return wid; case FX_Layer: return lay; case FX_Disperser: return disp;
         default: return none;
     }
 }
