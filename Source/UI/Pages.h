@@ -668,7 +668,7 @@ struct MatrixRow : Component
         crv.setTooltip("Curve of this connection (like Vital): right = slow start, then fast (exponential); left = fast start, then slow (logarithmic). Centre = linear. Double-click to reset.");
         crv.setDoubleClickReturnValue(true, 0.0);
         attC = std::make_unique<APVTS::SliderAttachment>(a, "mm" + String(i + 1) + "_curve", crv);
-        amt.setTextBoxStyle(Slider::TextBoxRight, false, 56, 18);
+        amt.setTextBoxStyle(Slider::TextBoxRight, false, 56, 18); amt.setNumDecimalPlacesToDisplay(2);
         amt.setNumDecimalPlacesToDisplay(2);
         att = std::make_unique<APVTS::SliderAttachment>(a, "mm" + String(i + 1) + "_amt", amt);
     }
@@ -677,7 +677,7 @@ struct MatrixRow : Component
         auto r = getLocalBounds().reduced(1);
         src.setBounds(r.removeFromLeft(r.getWidth() * 3 / 10).reduced(1));
         dst.setBounds(r.removeFromLeft(r.getWidth() * 4 / 7).reduced(1));
-        crv.setBounds(r.removeFromRight(r.getWidth() / 3).reduced(1, 4)); amt.setBounds(r.reduced(1));
+        crv.setBounds(r.removeFromRight(56).reduced(1, 4)); amt.setBounds(r.reduced(1));
     }
 };
 

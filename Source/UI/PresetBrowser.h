@@ -37,7 +37,7 @@ public:
         favBtn.setTooltip("Mark / unmark the selected preset as a favorite (they all appear in the Favorites folder)");
         { static const char* tg[] = { "raw", "euphoric", "screech", "sub", "hybrid", "clean" };
           for (int i = 0; i < 6; ++i) { auto& t = tagBtn[i]; t.setButtonText(juce::String(tg[i]).toUpperCase()); t.setClickingTogglesState(true); t.setColour(juce::TextButton::buttonOnColourId, col::accent);
-            addAndMakeVisible(t); t.onClick = [this, i, tg] { for (int k = 0; k < 6; ++k) if (k != i) tagBtn[k].setToggleState(false, juce::dontSendNotification); searchEd.setText(tagBtn[i].getToggleState() ? juce::String(tg[i]) : juce::String(), true); }; } }
+            addAndMakeVisible(t); t.onClick = [this, i] { for (int k = 0; k < 6; ++k) if (k != i) tagBtn[k].setToggleState(false, juce::dontSendNotification); searchEd.setText(tagBtn[i].getToggleState() ? juce::String(tg[i]) : juce::String(), true); }; } }
         loadFavs();
         refreshFolders();
         nameEd.setText(proc.presetName, false); descEd.setText(proc.presetInfo.desc, false);

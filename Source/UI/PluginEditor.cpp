@@ -507,7 +507,9 @@ public:
     void resized() override
     {
         auto r = getLocalBounds();
+        const bool twoRows = getWidth() < 1560;   // ventana estrecha: las pestanas pasan a una segunda fila
         auto bar = r.removeFromTop(48).reduced(8, 7);
+        auto tabRow = twoRows ? r.removeFromTop(28).reduced(8, 1) : juce::Rectangle<int>();
         titleLbl.setBounds(bar.removeFromLeft(112));
         prevBtn.setBounds(bar.removeFromLeft(26)); presetBox.setBounds(bar.removeFromLeft(176).reduced(2, 0)); nextBtn.setBounds(bar.removeFromLeft(26));
         bar.removeFromLeft(6);
@@ -522,9 +524,10 @@ public:
         helpBtn.setBounds(bar.removeFromRight(32).reduced(2, 0));
         kickBtn.setBounds(bar.removeFromRight(66).reduced(2, 0));
         bar.removeFromRight(10);
-        const int tw = jmin(88, bar.getWidth() / 8);
+        auto tabArea = twoRows ? tabRow : bar;
+        const int tw = jmin(twoRows ? 120 : 88, tabArea.getWidth() / 8);
         const int total = tw * 8;
-        auto tb = bar.withSizeKeepingCentre(total, bar.getHeight());
+        auto tb = tabArea.withSizeKeepingCentre(total, tabArea.getHeight());
         for (int i = 0; i < 8; ++i) tabs[i].setBounds(tb.removeFromLeft(tw).reduced(2, 0));
 
         keys.setBounds(r.removeFromBottom(40));
