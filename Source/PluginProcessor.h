@@ -74,6 +74,8 @@ public:
     // ---- medidores en vivo del master (hilo de audio -> UI) y escucha Mid/Side
     hk::LiveMeters meters;
     void resetTruePeak() { meters.tp.store(0.f); }
+    std::atomic<int> loopBeats { 0 };        // audicion en bucle: 0 = off, si no, cada N pulsos (1, 2, 4, 8)
+    long loopCount = 0; bool loopHeld = false; int loopNote = 30;
     std::atomic<int> monitorMode { 0 };      // 0 = estereo, 1 = solo Mid, 2 = solo Side (solo para escuchar; no afecta al export)
     // ---- historial de deshacer / rehacer (instantaneas del estado; llamar a historyTick() desde la UI cada ~300 ms)
     void historyTick();

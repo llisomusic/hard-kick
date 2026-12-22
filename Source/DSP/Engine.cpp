@@ -20,7 +20,7 @@ void EngineParams::bind(juce::AudioProcessorValueTreeState& a)
         s.on = getP(a, p + "on"); s.mode = getP(a, p + "mode"); s.pos = getP(a, p + "pos");
         s.oct = getP(a, p + "oct"); s.semi = getP(a, p + "semi"); s.fine = getP(a, p + "fine");
         s.level = getP(a, p + "level"); s.pan = getP(a, p + "pan"); s.phase = getP(a, p + "phase");
-        s.rand = getP(a, p + "rand"); s.uni = getP(a, p + "uni"); s.det = getP(a, p + "det");
+        s.rand = getP(a, p + "rand"); s.lock = getP(a, p + "lock"); s.uni = getP(a, p + "uni"); s.det = getP(a, p + "det");
         s.blend = getP(a, p + "blend"); s.spread = getP(a, p + "spread");
         s.w1m = getP(a, p + "w1m"); s.w1a = getP(a, p + "w1a"); s.w2m = getP(a, p + "w2m"); s.w2a = getP(a, p + "w2a");
         s.pe = getP(a, p + "pe"); s.track = getP(a, p + "track"); s.pol = getP(a, p + "pol"); s.stretch = getP(a, p + "stretch"); s.fmsrc = getP(a, p + "fmsrc"); s.fmratio = getP(a, p + "fmratio");
@@ -32,7 +32,7 @@ void EngineParams::bind(juce::AudioProcessorValueTreeState& a)
     tDec = getP(a, "t_dec"); tPan = getP(a, "t_pan"); tSstart = getP(a, "t_sstart");
     tDrop = getP(a, "t_drop"); tDrive = getP(a, "t_drive"); tLpf = getP(a, "t_lc"); tMono = getP(a, "t_mono"); tAtt = getP(a, "t_att"); tDelay = getP(a, "t_delay");
     sOn = getP(a, "s_on"); sWave = getP(a, "s_wave"); sOct = getP(a, "s_oct"); sLevel = getP(a, "s_level");
-    sPhase = getP(a, "s_phase"); sDec = getP(a, "s_dec"); sPe = getP(a, "s_pe");
+    sPhase = getP(a, "s_phase"); sLock = getP(a, "s_lock"); sDec = getP(a, "s_dec"); sPe = getP(a, "s_pe");
 
     const char* srcId[] = { "o1", "o2", "o3", "n", "t", "s" };
     for (int f = 0; f < 2; ++f)
@@ -53,7 +53,7 @@ void EngineParams::bind(juce::AudioProcessorValueTreeState& a)
     {
         const String p = "l" + String(l + 1) + "_";
         lfo[l] = { getP(a, p + "shape"), getP(a, p + "rate"), getP(a, p + "sync"), getP(a, p + "div"),
-                   getP(a, p + "mode"), getP(a, p + "phase"), getP(a, p + "fade"), getP(a, p + "smooth"), getP(a, p + "rmode"), getP(a, p + "ms"), getP(a, p + "uni") };
+                   getP(a, p + "mode"), getP(a, p + "phase"), getP(a, p + "fade"), getP(a, p + "smooth"), getP(a, p + "rmode"), getP(a, p + "ms"), getP(a, p + "uni"), getP(a, p + "lock") };
     }
     for (int m = 0; m < kNumMacro; ++m) mac[m] = getP(a, "mac" + String(m + 1));
     for (int i = 0; i < kNumMod; ++i)
@@ -191,13 +191,13 @@ public:
         {
             auto& s = lfo[l];
             if (P->lfo[l].mode.i() != 1 || !s.started) { s.phase = 0.f; s.started = true; }
-            s.done = false; s.fade = 0.f; s.out = 0.f; s.sh = rng.nextFloat() * 2.f - 1.f;
+            s.rnd = rng.nextFloat() * (1.f - P->lfo[l].lock() * 0.01f); s.done = false; s.fade = 0.f; s.out = 0.f; s.sh = rng.nextFloat() * 2.f - 1.f;
         }
         for (auto& st : fl) for (auto& f : st) f.reset();
         for (int o = 0; o < kNumOsc; ++o)
         {
             auto& s = P->osc[o];
-            const float base = s.phase() / 360.f, rnd = s.rand() * 0.01f;
+            const float base = s.phase() / 360.f, rnd = std::max(s.rand() * 0.01f, 1.f - s.lock() * 0.01f);
             for (int v = 0; v < kMaxUni; ++v) ph[o][v] = frac(base + (v == 0 && rnd == 0.f ? 0.f : rng.nextFloat() * rnd));
             smpPos[o] = 0.0; smpOn[o] = true; fmPh[o] = 0.f; prevOut[o] = 0.f;
             const auto& sd = cx.samples[o];
@@ -209,7 +209,7 @@ public:
         for (int c = 0; c < 2; ++c) { nPrev[c] = nPrev2[c] = nHold[c] = nRum[c] = 0.f; nCnt[c] = 0; }
         const auto& td = cx.samples[3];
         tPos = td != nullptr ? (double) P->tSstart() * (double) td->buf.getNumSamples() : 0.0;
-        subPh = frac(P->sPhase() / 360.f);
+        subPh = frac(P->sPhase() / 360.f + rng.nextFloat() * (1.f - P->sLock() * 0.01f));
         recalc = true;
     }
 
@@ -249,7 +249,7 @@ private:
     float envOut[kNumEnv] {};
     bool recalc = true;
 
-    struct LfoS { float phase = 0.f, out = 0.f, fade = 0.f, sh = 0.f, smooth = 0.f; bool done = false, started = false; };
+    struct LfoS { float rnd = 0.f, phase = 0.f, out = 0.f, fade = 0.f, sh = 0.f, smooth = 0.f; bool done = false, started = false; };
     LfoS lfo[kNumLfo];
     float lfoOut[kNumLfo] {};
 
@@ -317,7 +317,7 @@ private:
                 }
                 (void) old;
             }
-            const float pp = (mode == 2 && s.done) ? 0.9999f : frac(s.phase + lp.phase());
+            const float pp = (mode == 2 && s.done) ? 0.9999f : frac(s.phase + lp.phase() + s.rnd);
             float v = 0.f;
             switch (lp.shape.i())
             {

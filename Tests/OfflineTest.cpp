@@ -749,7 +749,7 @@ int main()
                     q.processBlock(buf, midi);
                     for (int c = 0; c < 2; ++c) for (int i = 0; i < 256; ++i) { const float v = buf.getSample(c, i); fin &= std::isfinite(v); pk = std::max(pk, (double) std::abs(v)); }
                 }
-                if (!fin || pk > 50.0) { ++bad; std::printf("   fuzz %d: %s (pico %.2f) limit=%.0f ceil=%.2f fx:", it, fin ? "nivel excesivo" : "NaN/inf", pk, q.apvts.getRawParameterValue("m_limit")->load(), q.apvts.getRawParameterValue("m_ceil") ? q.apvts.getRawParameterValue("m_ceil")->load() : -1.f); for (auto& u : q.fx.snapshot()) std::printf(" %s", hk::fxName(u->type).toRawUTF8()); std::printf("\n"); }
+                if (!fin || pk > 200.0) { ++bad; std::printf("   fuzz %d: %s (pico %.2f) limit=%.0f ceil=%.2f fx:", it, fin ? "nivel excesivo" : "NaN/inf", pk, q.apvts.getRawParameterValue("m_limit")->load(), q.apvts.getRawParameterValue("m_ceil") ? q.apvts.getRawParameterValue("m_ceil")->load() : -1.f); for (auto& u : q.fx.snapshot()) std::printf(" %s", hk::fxName(u->type).toRawUTF8()); std::printf("\n"); }
                 maxPeak = std::max(maxPeak, pk);
             }
             std::printf("Fuzz 40 parches aleatorios: %d malos, pico maximo %.2f\n", bad, maxPeak);

@@ -147,6 +147,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         F(p + "pan", n + "Pan", -1.f, 1.f, 0.f);
         F(p + "phase", n + "Phase", 0.f, 360.f, 0.f);
         F(p + "rand", n + "Rand Phase", 0.f, 100.f, 0.f);
+        F(p + "lock", n + "Phase Lock", 0.f, 100.f, 100.f);
         I(p + "uni", n + "Unison", 1, kMaxUni, 1);
         F(p + "det", n + "Detune", 0.f, 1.f, 0.25f);
         F(p + "blend", n + "Blend", 0.f, 1.f, 0.75f);
@@ -201,6 +202,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     I("s_oct", "Sub Octave", -3, 0, -1);
     F("s_level", "Sub Level", 0.f, 1.f, 0.5f);
     F("s_phase", "Sub Phase", 0.f, 360.f, 0.f);
+    F("s_lock", "Sub Phase Lock", 0.f, 100.f, 100.f);
     F("s_dec", "Sub Decay", 10.f, 30000.f, 30000.f, 1000.f);
     F("s_pe", "Sub PitchEnv Follow", 0.f, 1.f, 0.f);
 
@@ -247,6 +249,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         C(p + "mode", n + "Mode", lfoModeNames(), 0);
         B(p + "uni", n + "Unipolar", false);
         F(p + "phase", n + "Phase", 0.f, 1.f, 0.f);
+        F(p + "lock", n + "Phase Lock", 0.f, 100.f, 100.f);
         F(p + "fade", n + "Fade In", 0.f, 5000.f, 0.f, 300.f);
         F(p + "smooth", n + "Smooth", 0.f, 500.f, 0.f, 50.f);
     }

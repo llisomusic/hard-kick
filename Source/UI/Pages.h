@@ -62,7 +62,7 @@ struct OscPanel : Panel, Timer
         }
         pos = &add<Knob>(a, s + "pos", "Position");   level = &add<Knob>(a, s + "level", "Level");
         pan = &add<Knob>(a, s + "pan", "Pan");        phase = &add<Knob>(a, s + "phase", "Phase", L"\u00b0");
-        rnd = &add<Knob>(a, s + "rand", "Rand Ph", "%");
+        rnd = &add<Knob>(a, s + "lock", "Ph Lock", "%");
         oct = &add<Knob>(a, s + "oct", "Octave");     semi = &add<Knob>(a, s + "semi", "Semi");
         fine = &add<Knob>(a, s + "fine", "Fine");     pe = &add<Knob>(a, s + "pe", "Pitch Env");
         track = &add<Toggle>(a, s + "track", "KEY");
@@ -260,7 +260,7 @@ struct SubPanel : Panel
     {
         auto& a = p.apvts; prev = &add<Expandable>([&a] { return std::make_unique<SubPreview>(a); });
         on = &add<Toggle>(a, "s_on", "ON"); wave = &add<Combo>(a, "s_wave");
-        knobs = { &add<Knob>(a, "s_level", "Level"), &add<Knob>(a, "s_oct", "Octave"), &add<Knob>(a, "s_phase", "Phase", L"\u00b0"),
+        knobs = { &add<Knob>(a, "s_level", "Level"), &add<Knob>(a, "s_oct", "Octave"), &add<Knob>(a, "s_phase", "Phase", L"\u00b0"), &add<Knob>(a, "s_lock", "Ph Lock", "%"),
                   &add<Knob>(a, "s_dec", "Decay", " ms"), &add<Knob>(a, "s_pe", "Pitch Env") };
     }
     void resized() override
@@ -526,7 +526,7 @@ struct FilterPage : Component
 // ====================================================================== MOD
 struct LfoCtl : Component, Timer
 {
-    APVTS& a; int idx; Combo *shape, *div, *mode, *rmode; Knob *rate, *msK, *phase, *fade, *smooth; TextButton* presetBtn; Toggle* uniBtn; HardKickProcessor& procRef;
+    APVTS& a; int idx; Combo *shape, *div, *mode, *rmode; Knob *rate, *msK, *phase, *fade, *smooth, *lockK; TextButton* presetBtn; Toggle* uniBtn; HardKickProcessor& procRef;
     LfoPreview* prev; CurveEditor* curve;
     std::vector<std::unique_ptr<Component>> owned;
     int lastShape = -1, lastRm = -1;
@@ -539,7 +539,7 @@ struct LfoCtl : Component, Timer
         const String s = "l" + String(i + 1) + "_";
         shape = &add<Combo>(a, s + "shape"); mode = &add<Combo>(a, s + "mode"); div = &add<Combo>(a, s + "div");
         rate = &add<Knob>(a, s + "rate", "Rate", " Hz"); msK = &add<Knob>(a, s + "ms", "Time", " ms"); rmode = &add<Combo>(a, s + "rmode");
-        phase = &add<Knob>(a, s + "phase", "Phase"); fade = &add<Knob>(a, s + "fade", "Fade In", " ms"); smooth = &add<Knob>(a, s + "smooth", "Smooth", " ms");
+        phase = &add<Knob>(a, s + "phase", "Phase"); fade = &add<Knob>(a, s + "fade", "Fade In", " ms"); smooth = &add<Knob>(a, s + "smooth", "Smooth", " ms"); lockK = &add<Knob>(a, s + "lock", "Ph Lock", "%");
         prev = &add<LfoPreview>(a, i, p.shared);
         curve = &add<CurveEditor>(&p.shared.lfoCurve[(size_t) i]);
         curve->colour = col::accent2;
@@ -601,7 +601,7 @@ struct LfoCtl : Component, Timer
             auto left = r.removeFromLeft(150); r.removeFromLeft(4);
             shape->setBounds(left.removeFromTop(24).reduced(1)); mode->setBounds(left.removeFromTop(24).reduced(1)); rmode->setBounds(left.removeFromTop(24).reduced(1));
             auto rk = left.removeFromLeft(left.getWidth() / 2); rate->setBounds(rk); msK->setBounds(rk); div->setBounds(left.withSizeKeepingCentre(left.getWidth(), 26));
-            auto mid = r.removeFromLeft(60); grid(mid, 1, { phase, fade, smooth }, 2);
+            auto mid = r.removeFromLeft(60); grid(mid, 1, { phase, lockK, fade, smooth }, 2);
             prev->setBounds(r.reduced(2)); curve->setBounds(r.reduced(2)); placeOverlay();
             return;
         }
@@ -613,7 +613,7 @@ struct LfoCtl : Component, Timer
             auto row = left.removeFromTop(left.getHeight() / 2);
             auto rk = row.removeFromLeft(row.getWidth() / 3); rate->setBounds(rk); msK->setBounds(rk);
             rmode->setBounds(row.removeFromTop(row.getHeight() / 2).reduced(3, 6)); div->setBounds(row.reduced(3, 6));
-            grid(left, 3, { phase, fade, smooth }, 1);
+            grid(left, 4, { phase, lockK, fade, smooth }, 1);
             prev->setBounds(r.reduced(2)); curve->setBounds(r.reduced(2)); placeOverlay();
             return;
         }
@@ -624,7 +624,7 @@ struct LfoCtl : Component, Timer
         rate->setBounds(left); msK->setBounds(left);
         auto sc = row.removeFromLeft(row.getWidth() / 3);
         rmode->setBounds(sc.removeFromTop(30).reduced(3, 3)); div->setBounds(sc.removeFromTop(30).reduced(3, 3));
-        grid(row, 3, { phase, fade, smooth }, 2);
+        grid(row, 2, { phase, lockK, fade, smooth }, 2);
         auto vis = r.reduced(2);
         prev->setBounds(vis); curve->setBounds(vis); placeOverlay();
     }

@@ -121,6 +121,23 @@ void HardKickProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     const int n = buffer.getNumSamples();
     buffer.clear();
     if (panicReq.exchange(false)) { doReset(); noteSamples = 0; return; }
+    {   // audicion en bucle: re-dispara el kick cada N pulsos (tempo del host, o 140 BPM en Standalone)
+        const int lb = loopBeats.load(std::memory_order_relaxed);
+        if (lb > 0)
+        {
+            const long period = (long) std::max(2000.0, sr * 60.0 / std::max(40.0, fxCtx.bpm) * lb);
+            if (loopCount <= 0)
+            {
+                if (loopHeld) keyState.noteOff(1, loopNote, 0.f);
+                loopNote = (int) *apvts.getRawParameterValue("g_root");
+                keyState.noteOn(1, loopNote, 1.f); loopHeld = true; loopCount = period;
+            }
+            else if (loopHeld && loopCount < period / 2) { keyState.noteOff(1, loopNote, 0.f); loopHeld = false; }
+            loopCount -= n;
+        }
+        else if (loopHeld) { keyState.noteOff(1, loopNote, 0.f); loopHeld = false; loopCount = 0; }
+        else loopCount = 0;
+    }
     keyState.processNextMidiBuffer(midi, 0, n, true);
 
     if (auto* ph = getPlayHead())

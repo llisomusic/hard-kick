@@ -306,7 +306,16 @@ public:
         saveBtn.onClick = [this] { openBrowser(); }; loadBtn.onClick = [this] { openBrowser(); };
         saveBtn.setTooltip("Open the preset browser: save into your own folders, add info (note, BPM, description)");
         exportBtn.onClick = [this] { exportWav(); };
-        for (auto* b : { &prevBtn, &nextBtn, &loadBtn, &exportBtn, &kickBtn, &regenBtn, &undoBtn, &redoBtn, &abBtn[0], &abBtn[1], &abCopyBtn }) addAndMakeVisible(*b);
+        loopBtn.setTooltip("Audition loop: re-triggers the kick every 1 / 2 / 4 / 8 beats (host tempo, or 140 BPM in Standalone). Click to cycle: Off, 1, 2, 4, 8 beats.");
+        loopBtn.onClick = [this]
+        {
+            static const int opts[] = { 0, 1, 2, 4, 8 };
+            int cur = proc.loopBeats.load(); int idx = 0; for (int i = 0; i < 5; ++i) if (opts[i] == cur) idx = i;
+            proc.loopBeats.store(opts[(idx + 1) % 5]); updateLoopText();
+        };
+        addAndMakeVisible(dragHandle);
+        dragHandle.onDrag = [this] { dragKickToDaw(); };
+        for (auto* b : { &prevBtn, &loopBtn, &nextBtn, &loadBtn, &exportBtn, &kickBtn, &regenBtn, &undoBtn, &redoBtn, &abBtn[0], &abBtn[1], &abCopyBtn }) addAndMakeVisible(*b);
         regenBtn.setTooltip("Creates a similar variation of your sound. UNDO (Ctrl+Z) goes back, REDO (Ctrl+Y) forward.");
         undoBtn.setTooltip("Undo the last change (Ctrl+Z). Works for every knob, FX and preset change."); redoBtn.setTooltip("Redo (Ctrl+Y)");
         undoBtn.setEnabled(false); redoBtn.setEnabled(false);
@@ -401,6 +410,25 @@ public:
                              [sp](const FileChooser& fc) { if (sp != nullptr && fc.getResult().existsAsFile()) sp->proc.loadPreset(fc.getResult()); });
     }
 
+    void updateLoopText()
+    {
+        const int v = proc.loopBeats.load();
+        loopBtn.setButtonText(v == 0 ? "LOOP" : "LOOP " + String(v) + "b");
+        loopBtn.setToggleState(v != 0, dontSendNotification);
+    }
+
+    // Arrastra el kick renderizado directamente a la pista del DAW (o al Explorador)
+    void dragKickToDaw()
+    {
+        auto dir = File::getSpecialLocation(File::tempDirectory).getChildFile("HardKick_drag");
+        dir.createDirectory();
+        auto name = proc.presetName.retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_").trim();
+        if (name.isEmpty()) name = "HardKick";
+        auto f = dir.getChildFile(name + ".wav");
+        const auto res = proc.exportKick(f, expOpts);
+        if (res.ok) performExternalDragDropOfFiles({ f.getFullPathName() }, false, this);
+    }
+
     void exportWav()
     {
         auto* w = new AlertWindow("Export WAV", "Render the current kick to an audio file.", MessageBoxIconType::NoIcon);
@@ -488,6 +516,8 @@ public:
         bar.removeFromLeft(4);
         abBtn[0].setBounds(bar.removeFromLeft(24).reduced(1, 0)); abBtn[1].setBounds(bar.removeFromLeft(24).reduced(1, 0)); abCopyBtn.setBounds(bar.removeFromLeft(22).reduced(1, 0));
         exportBtn.setBounds(bar.removeFromRight(100).reduced(2, 0));
+        dragHandle.setBounds(bar.removeFromRight(46).reduced(2, 0));
+        loopBtn.setBounds(bar.removeFromRight(70).reduced(2, 0));
         volKnob->setBounds(bar.removeFromRight(60));
         helpBtn.setBounds(bar.removeFromRight(32).reduced(2, 0));
         kickBtn.setBounds(bar.removeFromRight(66).reduced(2, 0));
@@ -520,6 +550,21 @@ private:
     MidiKeyboardComponent keys;
     std::unique_ptr<FileChooser> chooser;
     int playing = -1;
+    TextButton loopBtn { "LOOP" };
+    struct DragHandle : Component, SettableTooltipClient
+    {
+        std::function<void()> onDrag; bool fired = false;
+        DragHandle() { setMouseCursor(MouseCursor::DraggingHandCursor); setTooltip("Drag this into your DAW or a folder: drops the rendered kick as a WAV file"); }
+        void paint(Graphics& g) override
+        {
+            auto r = getLocalBounds().toFloat().reduced(1.f);
+            g.setColour(col::panel.brighter(0.12f)); g.fillRoundedRectangle(r, 4.f);
+            g.setColour(col::accent); g.drawRoundedRectangle(r, 4.f, 1.f);
+            g.setFont(Font(FontOptions(11.f, Font::bold))); g.drawText("DRAG", getLocalBounds(), Justification::centred);
+        }
+        void mouseDown(const MouseEvent&) override { fired = false; }
+        void mouseDrag(const MouseEvent& e) override { if (!fired && e.getDistanceFromDragStart() > 6) { fired = true; if (onDrag) onDrag(); } }
+    } dragHandle;
 };
 } // namespace hkui
 
