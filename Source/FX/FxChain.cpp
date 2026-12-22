@@ -148,8 +148,8 @@ std::vector<FxParamInfo> buildInfo(int type)
             v = { F("Depth", 0, 1, 0.8f), F("Delay", 0, 200, 0, 50, "ms"), F("Attack", 0.5f, 200, 5, 20, "ms"), F("Hold", 0, 500, 20, 60, "ms"),
                   F("Release", 5, 1500, 250, 250, "ms"), F("Curve", -1, 1, 0.3f) }; break;
         case FX_Chroma:
-            v = { C("Palette", chromaNames(), 0), F("Hue", 0, 360, 0, -1e9f, "deg"), F("Saturation", 0, 1, 0.5f), F("Luminance", -1, 1, 0),
-                  F("Depth", 0, 1, 0.6f), F("Space", 0, 1, 0.2f), F("Resonate", 0, 1, 0.2f), F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1),
+            v = { C("Palette", chromaNames(), 0), F("Hue", 0, 360, 0, -1e9f, "deg"), F("Saturation", 0, 1, 0.7f), F("Luminance", -1, 1, 0),
+                  F("Depth", 0, 1, 0.8f), F("Space", 0, 1, 0.2f), F("Resonate", 0, 1, 0.2f), F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1),
                   C("Chord", { "Free (Hue)", "Root", "Octaves", "Power (5th)", "Major", "Minor", "Sus2", "Sus4", "Major 7", "Minor 7", "Dominant 7", "Diminished", "Augmented", "Minor 9" }, 0),
                   C("Key", { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0), F("Octave", -1, 4, 1, 1), T("Follow Note", false) }; break;
         case FX_Layer:
@@ -219,7 +219,7 @@ void FxUnit::setDefaults()
 
 // ====================================================================== Utility
 void UtilityCore::prepare(double s) { sr = (float) s; reset(); }
-void UtilityCore::reset() { gSm = dbToGain(gainDb); lp1[0] = lp1[1] = lp2[0] = lp2[1] = 0.f; }
+void UtilityCore::reset() { gSm = dbToGain(gainDb); mb1.reset(); mb2.reset(); lastMb = -1.f; }
 
 void UtilityCore::process(float* L, float* R, int n)
 {
@@ -227,7 +227,8 @@ void UtilityCore::process(float* L, float* R, int n)
     const float pa = (juce::jlimit(-1.f, 1.f, pan) + 1.f) * 0.7853982f;
     const float pl = std::cos(pa) * 1.41421356f, pr = std::sin(pa) * 1.41421356f;
     const float mg = dbToGain(midDb), sg = dbToGain(sideDb);
-    const float lpA = monoBelow > 1.f ? 1.f - std::exp(-6.2831853f * monoBelow / sr) : 0.f;
+    const bool mbOn = monoBelow > 1.f;
+    if (mbOn && monoBelow != lastMb) { const auto c = BiquadCoef::make(3, sr, monoBelow, 0, 0.70710678); mb1.c = c; mb2.c = c; lastMb = monoBelow; }
     const float sm = 1.f - std::exp(-1.f / (0.004f * sr));
     for (int i = 0; i < n; ++i)
     {
@@ -238,7 +239,7 @@ void UtilityCore::process(float* L, float* R, int n)
         if (invR) r = -r;
         float m = 0.5f * (l + r), s = 0.5f * (l - r);
         if (mono) s = 0.f;
-        if (lpA > 0.f) { lp1[0] += lpA * (s - lp1[0]); lp2[0] += lpA * (lp1[0] - lp2[0]); s -= lp2[0]; }
+        if (mbOn) s = mb2.process(mb1.process(s));   // quita del lado todo lo que hay por debajo de la frecuencia (pendiente 24 dB/oct)
         m *= mg; s *= sg * width;
         l = (m + s) * gSm * pl; r = (m - s) * gSm * pr;
         L[i] = l; R[i] = r;
@@ -1670,7 +1671,7 @@ public:
             }
             hpA = 1.f - std::exp(-6.2831853f * std::max(400.f, focus * 0.6f) / (float) sr);
             lpA = 1.f - std::exp(-6.2831853f * juce::jlimit(2000.f, 12000.f, focus * 2.5f) / (float) sr);
-            cnt = 16;
+            cnt = 1;   // coeficientes al dia en cada bloque
         }
         --cnt;
         static const float tapMs[2][4] = { { 3.1f, 7.3f, 13.7f, 21.9f }, { 4.3f, 9.1f, 16.1f, 25.3f } };

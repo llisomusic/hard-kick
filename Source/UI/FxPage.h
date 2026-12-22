@@ -9,7 +9,7 @@ namespace hkui
 struct UKnob : Component, DragAndDropTarget
 {
     HardKickProcessor* proc = nullptr;
-    Slider s { Slider::RotaryHorizontalVerticalDrag, Slider::TextBoxBelow };
+    Slider s { Slider::RotaryVerticalDrag, Slider::TextBoxBelow };
     Label cap;
     std::shared_ptr<hk::FxUnit> u; int idx;
     std::function<void()> onChange;

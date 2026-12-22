@@ -550,6 +550,33 @@ int main()
         bool anyByp = false; for (auto& x : q.fx.snapshot()) anyByp |= x->bypass.load();
         CHECK(!anyByp && !q.fxCompare.load(), "FX OFF no restaura los efectos");
     }
+    // ------------------------------------------------------------ v2.6: Chroma audible, Utility Mono Below
+    {
+        std::printf("\n== v2.6 ==\n");
+        auto mk = [&](int type) { auto u = hk::FxUnit::create(type); u->prepare(sr, 512); u->setDefaults(); return u; };
+        auto run = [&](std::shared_ptr<hk::FxUnit> u, bool sideOnly, std::vector<float>& oL, std::vector<float>& oR)
+        {
+            const int N = (int) sr / 2; oL.assign((size_t) N, 0.f); oR.assign((size_t) N, 0.f);
+            double ph = 0, fr = 150.0;
+            for (int i = 0; i < N; ++i) { fr = 150.0 - 90.0 * std::min(1.0, i / (0.15 * sr)); ph += 6.2831853 * fr / sr; const float v = 0.5f * (float) std::sin(ph) * std::exp(-3.f * (float) i / (float) sr * 3.f);
+                oL[(size_t) i] = v; oR[(size_t) i] = sideOnly ? -v : v; }
+            hk::FxContext cx; cx.note = 33;
+            for (int p = 0; p < N; p += 256) { const int c = std::min(256, N - p); u->process(oL.data() + p, oR.data() + p, c, cx); }
+        };
+        std::vector<float> dL, dR, wL, wR;
+        std::vector<float> inL, inR; { auto nu = mk(hk::FX_Util); run(nu, false, inL, inR); }   // referencia sin cambios (Util por defecto)
+        for (int pal : { 0, 8, 16, 24 })
+        {
+            auto u = mk(hk::FX_Chroma); u->set(0, (float) pal); run(u, false, wL, wR);
+            double e = 0, r = 0; for (size_t i = 0; i < wL.size(); ++i) { const double d = wL[i] - inL[i]; e += d * d; r += (double) inL[i] * inL[i]; }
+            std::printf("Chroma paleta %d: cambio %.1f dB respecto a la señal\n", pal, 10.0 * std::log10((e + 1e-12) / (r + 1e-12)));
+            CHECK(e / r > 1.0e-3, "Chroma paleta %d casi no cambia el sonido", pal);
+        }
+        auto u = mk(hk::FX_Util); u->set(5, 200.f); run(u, true, wL, wR);
+        double eIn = 0, eOut = 0; { std::vector<float> a, b; auto n0 = mk(hk::FX_Util); run(n0, true, a, b); for (float v : a) eIn += (double) v * v; } for (float v : wL) eOut += (double) v * v;
+        std::printf("Mono Below 200 Hz sobre señal lado-puro: %.1f dB\n", 10.0 * std::log10((eOut + 1e-12) / (eIn + 1e-12)));
+        CHECK(eOut < eIn * 0.5, "Mono Below no reduce el lado grave");
+    }
     // ------------------------------------------------------------ v2.0: afinador, historial, dado, medidores, escucha M/S
     {
         std::printf("\n== v2.0 ==\n");

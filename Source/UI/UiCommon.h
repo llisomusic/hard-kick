@@ -174,7 +174,7 @@ inline int dstForParam(const String& id)
 // ------------------------------------------------------------------------ widgets de parámetro
 struct Knob : Component, DragAndDropTarget, Timer
 {
-    Slider s { Slider::RotaryHorizontalVerticalDrag, Slider::TextBoxBelow };
+    Slider s { Slider::RotaryVerticalDrag, Slider::TextBoxBelow };
     Label cap;
     std::unique_ptr<APVTS::SliderAttachment> att;
     HardKickProcessor* proc = nullptr; int dst = 0; bool hovering = false, hover = false; String name;

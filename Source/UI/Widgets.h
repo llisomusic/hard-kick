@@ -589,7 +589,7 @@ struct SubPreview : Component, Timer
 struct EnvEditor : Component, Timer
 {
     APVTS& apvts; StringArray ids;   // a, h, d, s, r, curve
-    float key = -1.f; int drag = -1; float kPx = 1.f; Colour colour = col::accent;
+    float key = -1.f; int drag = -1, hover = -1; float kPx = 1.f; Colour colour = col::accent;
     float v(int i) const { return *apvts.getRawParameterValue(ids[i]); }
     EnvEditor(APVTS& a, StringArray i) : apvts(a), ids(std::move(i)) { startTimerHz(20); }
     void timerCallback() override { float k = 0.f; for (int i = 0; i < ids.size(); ++i) k += v(i) * (float) (i + 1); if (std::abs(k - key) > 1.0e-4f) { key = k; repaint(); } }
@@ -631,18 +631,40 @@ struct EnvEditor : Component, Timer
         g.setColour(colour); g.strokePath(p, PathStrokeType(2.f));
         g.setColour(col::ink.withAlpha(0.19f)); for (auto pt : { n.a, n.h, n.d, n.s, n.r }) g.drawVerticalLine((int) pt.x, ar.getY(), ar.getBottom());
         auto dot = [&](Point<float> pt, bool sq, int id) { const float d2 = drag == id ? 12.f : 9.f; g.setColour(Colours::white); if (sq) g.fillRect(Rectangle<float>(d2, d2).withCentre(pt)); else g.fillEllipse(Rectangle<float>(d2, d2).withCentre(pt)); g.setColour(colour); g.drawEllipse(Rectangle<float>(d2 + 4.f, d2 + 4.f).withCentre(pt), 1.f); };
-        dot(n.a, false, 0); dot(n.h, false, 1); dot(n.d, false, 2); dot(n.r, false, 4); dot(n.c, true, 5);
+        dot(n.a, false, 0); dot(n.h, false, 1); dot(n.d, false, 2); dot(n.s, false, 3); dot(n.r, false, 4); dot(n.c, true, 5);
         g.setColour(col::dim); g.setFont(Font(FontOptions(10.f)));
         const int lenIdx = ids.size() > 6 ? (int) v(6) : 0; const double lb = hk::envLenBeats(lenIdx);
         auto fmt = [lb](float ms) { if (lb > 0.0) return String((double) ms / 1000.0 * lb, 2) + " bt"; return ms >= 1000.f ? String(ms / 1000.f, 2) + " s" : String(ms, ms < 10.f ? 1 : 0) + " ms"; };
         g.drawText("ATK " + fmt(A) + "     HOLD " + fmt(H) + "     DEC " + fmt(D) + "     SUS " + String((int) (S * 100.f)) + "%     REL " + fmt(R), getLocalBounds().reduced(8, 2), Justification::bottomLeft);
-        g.drawText("drag the dots  -  square dot: curve  -  double-click: reset", getLocalBounds().reduced(8, 2), Justification::topRight);
+        g.drawText("drag the dots: A attack, H hold, D decay + level, S sustain level, R release, square = curve  -  double-click: reset", getLocalBounds().reduced(8, 2), Justification::topRight);
+        // nombre de cada punto y, al pasar el raton o arrastrar, una burbuja con su valor
+        const Point<float> pts[] = { n.a, n.h, n.d, n.s, n.r, n.c };
+        static const char* nm[] = { "A", "H", "D", "S", "R", "~" };
+        static const char* full[] = { "Attack", "Hold", "Decay", "Sustain", "Release", "Curve" };
+        const int active = drag >= 0 ? drag : hover;
+        for (int i : { 0, 1, 2, 3, 4, 5 })
+        {
+            if (i == 1 && H <= 0.f && active != 1) continue;
+            g.setColour((i == active ? Colours::white : col::dim).withAlpha(i == active ? 1.f : 0.8f)); g.setFont(Font(FontOptions(i == active ? 12.f : 10.f, Font::bold)));
+            if (i != 3 || active == 3) g.drawText(nm[i], Rectangle<float>(16.f, 12.f).withCentre({ pts[i].x, pts[i].y - 15.f }).toNearestInt(), Justification::centred);
+        }
+        if (active >= 0)
+        {
+            const String val = active == 0 ? fmt(A) : active == 1 ? fmt(H) : active == 2 ? fmt(D) + "  level " + String((int) (S * 100.f)) + "%" : active == 3 ? "level " + String((int) (S * 100.f)) + "%" : active == 4 ? fmt(R) : String(cv, 2);
+            const String txt = String(full[active]) + "  " + val;
+            const float tw = (float) txt.length() * 6.4f + 12.f;
+            Rectangle<float> bub(tw, 18.f); bub.setCentre({ jlimit(tw * 0.5f + 2.f, (float) getWidth() - tw * 0.5f - 2.f, pts[active].x), jmax(12.f, pts[active].y - 36.f) });
+            g.setColour(Colours::black.withAlpha(0.85f)); g.fillRoundedRectangle(bub, 4.f);
+            g.setColour(Colours::white); g.setFont(Font(FontOptions(11.f))); g.drawText(txt, bub.toNearestInt(), Justification::centred);
+        }
     }
+    void mouseMove(const MouseEvent& e) override { const int h = hit(e.position, nodes(autoScale())); if (h != hover) { hover = h; setMouseCursor(h >= 0 ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor); repaint(); } }
+    void mouseExit(const MouseEvent&) override { if (hover != -1) { hover = -1; repaint(); } }
     int hit(Point<float> m, const Nodes& n) const
     {
         const Point<float> pts[] = { n.a, n.h, n.d, n.s, n.r, n.c };
         int best = -1; float bd = 14.f;
-        const int order[] = { 5, 2, 4, 1, 0 };
+        const int order[] = { 5, 2, 4, 1, 0, 3 };
         for (int i : order) { const float dd = m.getDistanceFrom(pts[i]); if (dd < bd) { bd = dd; best = i; } }
         return best;
     }
@@ -658,6 +680,7 @@ struct EnvEditor : Component, Timer
             case 0: set(0, jlimit(0.f, 500.f, inv(x - ar.getX()))); break;
             case 1: set(1, jlimit(0.f, 2000.f, inv(x - n.a.x))); break;
             case 2: set(2, jlimit(1.f, 30000.f, inv(x - n.h.x))); set(3, jlimit(0.f, 1.f, (ar.getBottom() - e.position.y) / ar.getHeight())); break;
+            case 3: set(3, jlimit(0.f, 1.f, (ar.getBottom() - e.position.y) / ar.getHeight())); break;
             case 4: set(4, jlimit(1.f, 30000.f, inv(x - n.s.x))); break;
             case 5: set(5, jlimit(-1.f, 1.f, v(5) + (e.position.y - n.c.y) / 60.f)); break;
             default: break;
@@ -668,7 +691,7 @@ struct EnvEditor : Component, Timer
     {
         const int h = hit(e.position, nodes(autoScale())); if (h < 0) return;
         auto reset = [&](int i) { if (auto* p = apvts.getParameter(ids[i])) p->setValueNotifyingHost(p->getDefaultValue()); };
-        if (h == 0) reset(0); else if (h == 1) reset(1); else if (h == 2) { reset(2); reset(3); } else if (h == 4) reset(4); else if (h == 5) reset(5);
+        if (h == 0) reset(0); else if (h == 1) reset(1); else if (h == 2) { reset(2); reset(3); } else if (h == 3) reset(3); else if (h == 4) reset(4); else if (h == 5) reset(5);
     }
 };
 
