@@ -296,7 +296,7 @@ int main()
         std::printf("Presets de efectos probados: %d\n", total);
         CHECK(allFinite, "Algun preset de efecto produce NaN/inf"); CHECK(total >= 120, "Faltan presets de efectos");
         // cada efecto nuevo modifica el audio y es estable
-        for (int ty = hk::FX_MbDist; ty <= hk::FX_Chroma; ++ty)
+        for (int ty = hk::FX_MbDist; ty <= hk::FX_Layer; ++ty)
         {
             p.resetToDefaults(); p.fx.clear(); p.setParamReal("m_limit", 0.f); p.doReset();
             auto a = renderKick(p, sr, 36, 0.25);
@@ -601,6 +601,24 @@ int main()
         }
     }
 
+
+
+    // ------------------------------------------------------------ EQ: banda solo en Side (p.ej. +9 dB a 300 Hz solo en el lado)
+    {
+        hk::FxChain ch; ch.prepare(sr, 2048); ch.clear(); auto u = ch.add(hk::FX_EQ);
+        u->set(0, 1.f); u->set(1, 0.f); u->set(2, 300.f); u->set(3, 9.f); u->set(4, 1.f); u->set(5, 2.f);   // banda 1: bell, 300 Hz, +9 dB, modo Side
+        auto rms = [&](bool sideSig)
+        {
+            std::vector<float> L(2048), R(2048);
+            for (int i = 0; i < 2048; ++i) { const float v = 0.3f * std::sin(6.2831853f * 300.f * (float) i / (float) sr); L[(size_t) i] = v; R[(size_t) i] = sideSig ? -v : v; }
+            ch.reset(); ch.process(L.data(), R.data(), 2048, hk::FxContext {});
+            double e = 0; for (int i = 1024; i < 2048; ++i) { const double m = 0.5 * (L[(size_t) i] + R[(size_t) i]), s = 0.5 * (L[(size_t) i] - R[(size_t) i]); e += (sideSig ? s * s : m * m); }
+            return std::sqrt(e / 1024.0);
+        };
+        const double ref = 0.3 / std::sqrt(2.0), sideGain = rms(true) / ref, midGain = rms(false) / ref;
+        std::printf("EQ banda en Side (300 Hz +9 dB): ganancia Side %.2f  Mid %.2f\n", sideGain, midGain);
+        CHECK(sideGain > 2.5 && std::abs(midGain - 1.0) < 0.05, "EQ Side-only: side %.2f mid %.2f", sideGain, midGain);
+    }
 
     // ------------------------------------------------------------ Mix generico (EQ y Utility)
     {

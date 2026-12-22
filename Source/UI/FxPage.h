@@ -509,10 +509,10 @@ struct FxViz : Component, Timer
             case hk::FX_Ring: return { 0, 2 }; case hk::FX_Hyper: return { 1, 3 }; case hk::FX_Decim: return { 0, 1 }; case hk::FX_Shaper: return { 0, 1 };
             case hk::FX_Util: return { 1, 2 }; case hk::FX_Conv: return { 3, 0 }; case hk::FX_MbDist: return { 1, 3 }; case hk::FX_Pitch: return { 0, 5 };
             case hk::FX_Formant: return { 0, 2 }; case hk::FX_Sat: return { 3, 1 }; case hk::FX_Crush: return { 1, 0 }; case hk::FX_Duck: return { 4, 0 };
-            case hk::FX_Widen: return { 0, 2 }; case hk::FX_Chroma: return { 1, 2 }; default: return { -1, -1 };
+            case hk::FX_Widen: return { 0, 2 }; case hk::FX_Chroma: return { 1, 2 }; case hk::FX_Layer: return { 5, 1 }; default: return { -1, -1 };
         }
     }
-    static bool hasTransfer(int t) { return t == hk::FX_Dist || t == hk::FX_Clip || t == hk::FX_Sat || t == hk::FX_MbDist || t == hk::FX_Crush || t == hk::FX_Decim || t == hk::FX_Chroma || t == hk::FX_Ring || t == hk::FX_Formant; }
+    static bool hasTransfer(int t) { return t == hk::FX_Dist || t == hk::FX_Clip || t == hk::FX_Sat || t == hk::FX_MbDist || t == hk::FX_Crush || t == hk::FX_Decim || t == hk::FX_Chroma || t == hk::FX_Ring || t == hk::FX_Formant || t == hk::FX_Layer; }
 
     explicit FxViz(std::shared_ptr<hk::FxUnit> u) : unit(std::move(u))
     {

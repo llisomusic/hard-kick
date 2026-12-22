@@ -49,6 +49,7 @@ Tip: 5-20 ms attack and 80-150 ms release for punch.
 
 OTT MULTIBAND MODE (parameters starting with "OTT"): upward + downward compression in 3 bands.
 The signal is split at Xover Lo / Xover Hi (Linkwitz-Riley 4th order, phase-coherent). In each band loud parts are pushed down and quiet parts are lifted, giving a dense, bright, loud result. Depth = amount, Time = speed, Low/Mid/High = band gains, Upward/Downward = amount of each side.
+Stereo = Mid / Side: the compressor works on the mid (centre) and side (width) signals separately. Then Low/Mid/High gain the MID, and Side Low/Mid/High gain only the SIDE. Example: Xover Lo 200 Hz, Xover Hi 1000 Hz and Side Mid +5 dB widens only the 200-1000 Hz area.
 Tip: Depth 30-50% on a kick tail brings out the ring without destroying the transient.)HKINFO"));
         case FX_OTT: return juce::String(juce::CharPointer_UTF8(R"HKINFO(OTT MULTIBAND - upward + downward compression in 3 bands.
 The signal is split at Xover Lo / Xover Hi (Linkwitz-Riley 4th order, phase-coherent). In each band, loud parts are compressed down and quiet parts are lifted up towards the same level. Result: dense, bright, aggressive sound where tails and details come forward.
@@ -148,6 +149,13 @@ Bits reduces the amplitude resolution (each bit = 6 dB of dynamic range; 8 bits 
         case FX_Duck: return juce::String(juce::CharPointer_UTF8(R"HKINFO(DUCKER - internal sidechain.
 Lowers the volume on every note start with an envelope: Delay (wait), Attack (how fast it goes down), Hold, Release (how long it takes to come back, shaped by Curve). Depth: how far it ducks. No external sidechain is needed: it is triggered by the note itself.
 Combine it with the SOURCES row to duck only the sub, the tail or the reverb.)HKINFO"));
+        case FX_Layer: return juce::String(juce::CharPointer_UTF8(R"HKINFO(LAYERED DISTORTION ("Logic Dist").
+Up to 4 distortion stages (layers) in one effect, the classic way old kick tutorials stacked several distortions: a soft overdrive for body, a clip for level and a fuzz or fold for the edge.
+
+Routing: Serial = each layer feeds the next one (the sound gets more and more saturated). Parallel = every layer distorts the clean input and they are summed (keeps the low end clean and adds colour).
+Each layer has: On, Type, Drive (how hard it is pushed), Color (a second control whose meaning depends on the type), Tone (low-pass after the distortion, tames fizz), Level (output of the layer) and Mix (how much of the layer replaces the incoming signal).
+Types: Overdrive (smooth tanh), Distortion (arctan, Color = asymmetry), Clip (hard clip, Color softens the knee), Fuzz (octave-ish fuzz), Tube (asymmetric, even harmonics), Bitcrusher (Drive = fewer bits, Color = lower sample rate), Ring Mod (Color = carrier frequency), Wavefold (folds the wave back on itself).
+Tip: a soft Overdrive first, then a Clip, then a gentle Tone low-pass makes a loud but controlled hardstyle kick. Keep Level of the last layer lower so you do not clip the output.)HKINFO"));
         case FX_Widen: return juce::String(juce::CharPointer_UTF8(R"HKINFO(STEREO WIDENER (per band).
 A 4th-order crossover splits the signal at Split. Each band is converted to Mid/Side and its Side level is scaled: Low Width (usually 0 = mono bass) and High Width (above 1 = wider top). Keeps the kick centred and solid while the highs become wide.)HKINFO"));
         case FX_Chroma: return juce::String(juce::CharPointer_UTF8(R"HKINFO(CHROMA - colour exciter.

@@ -13,7 +13,7 @@ constexpr int kEqOutIdx = 48;
 constexpr int kEqMixIdx = 50;      // Mix del EQ (dry/wet generico en la cadena)
 constexpr int kUtilMixIdx = 10;    // Mix del Utility
 
-enum FxType { FX_Dist, FX_Clip, FX_Comp, FX_OTT, FX_Reverb, FX_Punch, FX_Delay, FX_Chorus, FX_Flanger, FX_Phaser, FX_Filter, FX_EQ, FX_Util, FX_Conv, FX_Shaper, FX_Decim, FX_Gate, FX_Limiter, FX_Trem, FX_Ring, FX_MS, FX_Hyper, FX_MbDist, FX_Pitch, FX_Formant, FX_Sat, FX_Crush, FX_Duck, FX_Widen, FX_Chroma, FX_Count };
+enum FxType { FX_Dist, FX_Clip, FX_Comp, FX_OTT, FX_Reverb, FX_Punch, FX_Delay, FX_Chorus, FX_Flanger, FX_Phaser, FX_Filter, FX_EQ, FX_Util, FX_Conv, FX_Shaper, FX_Decim, FX_Gate, FX_Limiter, FX_Trem, FX_Ring, FX_MS, FX_Hyper, FX_MbDist, FX_Pitch, FX_Formant, FX_Sat, FX_Crush, FX_Duck, FX_Widen, FX_Chroma, FX_Layer, FX_Count };
 // categoria del menu "+ ADD FX" (FX_Punch ya no se ofrece: es el modo Punch del Reverb)
 const char* fxCategory(int type);
 int fxPunchToReverbIndex(int i);

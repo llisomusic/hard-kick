@@ -51,8 +51,9 @@ std::vector<FxParamInfo> buildInfo(int type)
         case FX_OTT:
             v = { F("Depth", 0, 1, 1), F("Time", 0, 1, 0.5f), F("In", -12, 12, 0, -1e9f, "dB"), F("Out", -12, 12, 0, -1e9f, "dB"),
                   F("Low", -12, 12, 0, -1e9f, "dB"), F("Mid", -12, 12, 0, -1e9f, "dB"), F("High", -12, 12, 0, -1e9f, "dB"),
-                  F("Xover Lo", 40, 400, 120, 120, "Hz"), F("Xover Hi", 1000, 8000, 2500, 2500, "Hz"), F("Mix", 0, 1, 1),
-                  C("Mode", { "Classic", "Soft", "Hard", "Upward only", "Downward only" }, 0), F("Upward", 0, 2, 1), F("Downward", 0, 2, 1) }; break;
+                  F("Xover Lo", 40, 800, 120, 120, "Hz"), F("Xover Hi", 400, 8000, 2500, 2500, "Hz"), F("Mix", 0, 1, 1),
+                  C("Mode", { "Classic", "Soft", "Hard", "Upward only", "Downward only" }, 0), F("Upward", 0, 2, 1), F("Downward", 0, 2, 1),
+                  C("Stereo", { "Stereo (L/R)", "Mid / Side" }, 0), F("Side Low", -18, 18, 0, -1e9f, "dB"), F("Side Mid", -18, 18, 0, -1e9f, "dB"), F("Side High", -18, 18, 0, -1e9f, "dB") }; break;
         case FX_Reverb:
             v = { F("Size", 0, 1, 0.5f), F("Damp", 0, 1, 0.5f), F("Width", 0, 1, 1), F("Mix", 0, 1, 0.25f),
                   F("Pre-delay", 0, 200, 0, 50, "ms"), F("Low Cut", 20, 2000, 100, 300, "Hz"), F("High Cut", 1000, 20000, 12000, 6000, "Hz"),
@@ -151,6 +152,24 @@ std::vector<FxParamInfo> buildInfo(int type)
                   F("Depth", 0, 1, 0.6f), F("Space", 0, 1, 0.2f), F("Resonate", 0, 1, 0.2f), F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1),
                   C("Chord", { "Free (Hue)", "Root", "Octaves", "Power (5th)", "Major", "Minor", "Sus2", "Sus4", "Major 7", "Minor 7", "Dominant 7", "Diminished", "Augmented", "Minor 9" }, 0),
                   C("Key", { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0), F("Octave", -1, 4, 1, 1), T("Follow Note", false) }; break;
+        case FX_Layer:
+        {
+            // Distorsion por capas (estilo "Logic Dist"): hasta 4 etapas de distorsion en serie o en paralelo, cada una con su tipo, drive, color, tono y nivel
+            const juce::StringArray tys = { "Overdrive", "Distortion", "Clip", "Fuzz", "Tube", "Bitcrusher", "Ring Mod", "Wavefold" };
+            v = { C("Routing", { "Serial (layers feed each other)", "Parallel (layers summed)" }, 0), F("Mix", 0, 1, 1), F("Output", -24, 12, 0, -1e9f, "dB") };
+            for (int l = 0; l < 4; ++l)
+            {
+                const juce::String n = "L" + juce::String(l + 1) + " ";
+                v.push_back(T((n + "On").toRawUTF8(), l < 2));
+                v.push_back(C((n + "Type").toRawUTF8(), tys, l == 0 ? 0 : l == 1 ? 2 : l == 2 ? 1 : 4));
+                v.push_back(F((n + "Drive").toRawUTF8(), 0, 1, 0.5f));
+                v.push_back(F((n + "Color").toRawUTF8(), 0, 1, 0.3f));
+                v.push_back(F((n + "Tone").toRawUTF8(), 200, 20000, 20000, 3000, "Hz"));
+                v.push_back(F((n + "Level").toRawUTF8(), -24, 12, 0, -1e9f, "dB"));
+                v.push_back(F((n + "Mix").toRawUTF8(), 0, 1, 1));
+            }
+            break;
+        }
         case FX_Widen:
             v = { F("Split", 80, 2000, 250, 300, "Hz"), F("Low Width", 0, 1.5f, 0), F("High Width", 0, 2, 1.3f), F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1) }; break;
         default: break;
@@ -161,7 +180,7 @@ std::vector<FxParamInfo> buildInfo(int type)
 
 const juce::String& fxName(int type)
 {
-    static const juce::String n[] = { "Distortion", "Clipper", "Compressor", "OTT Multiband", "Reverb", "Reverb Punch", "Delay", "Chorus", "Flanger", "Phaser", "Filter", "EQ", "Utility", "Convolver", "Transient Shaper", "Decimator", "Gate", "Limiter", "Tremolo / Auto-Pan", "Ring Mod", "Mid/Side", "Hyper / Dimension", "Multiband Distortion", "Pitch Shifter", "Formant Filter", "Saturator", "Bitcrusher", "Ducker (Sidechain)", "Stereo Widener", "Chroma (Colour)" };
+    static const juce::String n[] = { "Distortion", "Clipper", "Compressor", "OTT Multiband", "Reverb", "Reverb Punch", "Delay", "Chorus", "Flanger", "Phaser", "Filter", "EQ", "Utility", "Convolver", "Transient Shaper", "Decimator", "Gate", "Limiter", "Tremolo / Auto-Pan", "Ring Mod", "Mid/Side", "Hyper / Dimension", "Multiband Distortion", "Pitch Shifter", "Formant Filter", "Saturator", "Bitcrusher", "Ducker (Sidechain)", "Stereo Widener", "Chroma (Colour)", "Layered Distortion (Logic Dist)" };
     return n[juce::jlimit(0, (int) FX_Count - 1, type)];
 }
 
@@ -173,7 +192,7 @@ const char* fxCategory(int type)
     switch (type)
     {
         // "" = entrada directa del menu (sin submenu)
-        case FX_Dist: case FX_Sat: case FX_Chroma: case FX_EQ: case FX_Conv: case FX_Delay: case FX_Reverb: case FX_Punch: return "";
+        case FX_Dist: case FX_Sat: case FX_Chroma: case FX_Layer: case FX_EQ: case FX_Conv: case FX_Delay: case FX_Reverb: case FX_Punch: return "";
         case FX_Clip: case FX_Decim: case FX_Crush: case FX_MbDist: return "Lo-Fi / Waveshaping";
                 case FX_Comp: case FX_Gate: case FX_Limiter: case FX_OTT: case FX_Shaper: case FX_Duck: return "Dynamics";
         case FX_Filter: case FX_Formant: return "Filters";
@@ -365,7 +384,7 @@ public:
     {
         if (get(10) > 0.5f)   // modo OTT multibanda: se delega en la unidad OTT
         {
-            for (int i = 0; i < 13; ++i) ott->set(i, get(11 + i));
+            for (int i = 0; i < 17; ++i) ott->set(i, get(11 + i));
             ott->process(L, R, n, cx);
             return;
         }
@@ -418,6 +437,8 @@ public:
     {
         const float depth = get(0), time = get(1), inG = dbToGain(get(2)), outG = dbToGain(get(3)), mix = get(9);
         const float bandG[3] = { dbToGain(get(4)), dbToGain(get(5)), dbToGain(get(6)) };
+        const bool ms = get(13) > 0.5f;   // modo Mid/Side: canal 0 = Mid (usa Low/Mid/High), canal 1 = Side (usa Side Low/Mid/High)
+        const float sideG[3] = { dbToGain(get(14)), dbToGain(get(15)), dbToGain(get(16)) };
         const float k = 1.41421356f;
         auto coef = [&](float f, float& a1, float& a2, float& a3)
         { const float g = std::tan(3.14159265f * std::min(f, 0.45f * sr) / sr); a1 = 1.f / (1.f + g * (g + k)); a2 = g * a1; a3 = g * a2; };
@@ -435,7 +456,8 @@ public:
             float bands[3][2];
             for (int c = 0; c < 2; ++c)
             {
-                const float x = io[c][i] * inG;
+                const float src = ms ? (c == 0 ? 0.5f * (io[0][i] + io[1][i]) : 0.5f * (io[0][i] - io[1][i])) : io[c][i];
+                const float x = src * inG;
                 float bp, lp, lo1, lo2;
                 // split en f1: low = LP4 (2 SVF en cascada), rest = HP4
                 st[c][0][0].tick(x, la1, la2, la3, bp, lp); const float hp = x - k * bp - lp;
@@ -459,9 +481,10 @@ public:
                 float gdb = 0.f;
                 if (ldb > -20.f) gdb = -(ldb + 20.f) * downSlope;
                 else if (ldb < -45.f) gdb = std::min(18.f * depth, (-45.f - ldb) * upSlope);
-                const float g = dbToGain(gdb) * bandG[b];
-                outs[0] += bands[b][0] * g; outs[1] += bands[b][1] * g;
+                const float g = dbToGain(gdb);
+                outs[0] += bands[b][0] * g * bandG[b]; outs[1] += bands[b][1] * g * (ms ? sideG[b] : bandG[b]);
             }
+            if (ms) { const float m = outs[0], s = outs[1]; outs[0] = m + s; outs[1] = m - s; }
             for (int c = 0; c < 2; ++c) io[c][i] = lerpf(io[c][i], outs[c] * outG, mix);
         }
     }
@@ -1472,6 +1495,70 @@ private:
     float sr = 44100.f;
 };
 
+
+// ---------------------------------------------------------------- distorsion por capas ("Logic Dist")
+class LayerUnit : public FxUnit
+{
+public:
+    explicit LayerUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int) override { sr = (float) s; reset(); }
+    void reset() override { for (auto& a : lp) for (auto& b : a) b = 0.f; for (auto& a : dc) for (auto& b : a) b = 0.f; for (auto& a : hold) for (auto& b : a) b = 0.f; for (auto& a : cnt) for (auto& b : a) b = 0; ph = 0.f; }
+    void process(float* L, float* R, int n, const FxContext&) override
+    {
+        const bool par = get(0) > 0.5f; const float mix = get(1), og = dbToGain(get(2));
+        struct Ly { bool on; int type; float drive, color, a, lvl, lmix; };
+        Ly ly[4]; int active = 0;
+        for (int l = 0; l < 4; ++l)
+        {
+            const int b = 3 + 7 * l;
+            ly[l] = { get(b) > 0.5f, (int) std::lround(get(b + 1)), get(b + 2), get(b + 3), 1.f - std::exp(-6.2831853f * std::min(get(b + 4), 0.45f * sr) / sr), dbToGain(get(b + 5)), get(b + 6) };
+            active += ly[l].on ? 1 : 0;
+        }
+        if (active == 0) return;
+        const float parNorm = 1.f / std::sqrt((float) active);
+        float* io[2] = { L, R };
+        for (int i = 0; i < n; ++i)
+        {
+            ph += 6.2831853f * 220.f / sr; if (ph > 6.2831853f) ph -= 6.2831853f;
+            for (int c = 0; c < 2; ++c)
+            {
+                const float dry = io[c][i]; float y = dry, sum = 0.f;
+                for (int l = 0; l < 4; ++l)
+                {
+                    if (!ly[l].on) continue;
+                    const float in = par ? dry : y;
+                    float w = shape(ly[l].type, in, ly[l].drive, ly[l].color, c, l);
+                    lp[c][l] += ly[l].a * (w - lp[c][l]); w = lp[c][l];                     // tono: paso bajo tras la distorsion
+                    dc[c][l] += 0.0005f * (w - dc[c][l]); w -= dc[c][l];                    // quita el DC que crean las asimetrias
+                    w = in + (w * ly[l].lvl - in) * ly[l].lmix;
+                    if (par) sum += w; else y = w;
+                }
+                const float res = (par ? sum * parNorm : y) * og;
+                io[c][i] = dry + (res - dry) * mix;
+            }
+        }
+    }
+private:
+    float shape(int type, float x, float drive, float color, int c, int l)
+    {
+        const float g = dbToGain(drive * 48.f);
+        switch (type)
+        {
+            case 0: return fastTanh(x * g * 0.7f) * 0.9f;                                                       // Overdrive: curva suave
+            case 1: { const float v = x * g * (1.f + color); return 0.64f * std::atan(v * 1.4f + color * 0.2f) - 0.13f * color; }   // Distortion: arcotangente, color = asimetria
+            case 2: { const float v = x * g; const float hard = juce::jlimit(-1.f, 1.f, v); return hard + (fastTanh(v) - hard) * color * 0.8f; }  // Clip duro (color = codo mas suave)
+            case 3: { const float v = x * g; const float f = (1.f - std::exp(-std::abs(v) * 2.f)) * (v < 0.f ? -1.f : 1.f); return f + color * (std::abs(f) * 2.f - 1.f) * 0.3f; }  // Fuzz con octava
+            case 4: { const float bias = color * 0.35f; const float v = x * g * 0.8f + bias; return fastTanh(v) - fastTanh(bias) + 0.25f * color * v * v / (1.f + v * v); }  // Tube asimetrico
+            case 5: { const float steps = std::exp2(std::max(2.f, 16.f - drive * 13.f)); const int ds = 1 + (int) (color * 15.f);
+                      if (cnt[c][l]++ % ds == 0) hold[c][l] = std::round(x * steps * 0.5f) / (steps * 0.5f); return hold[c][l]; }   // Bitcrusher: drive = bits, color = reduccion de samplerate
+            case 6: { const float f = std::exp2(color * 6.f); return x + (x * std::sin(ph * f * 0.2272f * 4.f) - x) * std::min(1.f, drive * 1.5f); }   // Ring mod (portadora 50 Hz - 3 kHz segun color)
+            case 7: { const float v = x * (1.f + drive * 9.f) + color * 0.2f; return std::sin(v * 1.5707963f) * 0.95f; }   // Wavefold
+            default: return x;
+        }
+    }
+    float sr = 44100.f, ph = 0.f, lp[2][4] {}, dc[2][4] {}, hold[2][4] {}; int cnt[2][4] {};
+};
+
 // ---------------------------------------------------------------- stereo widener por bandas
 class WidenUnit : public FxUnit
 {
@@ -1621,6 +1708,7 @@ std::shared_ptr<FxUnit> FxUnit::create(int type)
         case FX_Duck: u = std::make_shared<DuckUnit>(type); break;
         case FX_Widen: u = std::make_shared<WidenUnit>(type); break;
         case FX_Chroma: u = std::make_shared<ChromaUnit>(type); break;
+        case FX_Layer: u = std::make_shared<LayerUnit>(type); break;
         default: u = std::make_shared<UtilUnit>(FX_Util); break;
     }
     u->setDefaults();
@@ -1647,7 +1735,7 @@ const std::vector<PresetDef>& presetDefs(int type)
     static const std::vector<PresetDef> clip { { "Soft Glue", "0:3 1:-1 2:0.6" }, { "Loud Hardstyle", "0:10 1:-0.3 2:0.2" }, { "Hard Brick", "0:14 1:-0.5 2:0.05" }, { "Gentle Touch", "0:2 1:-1 2:0.8" } };
     static const std::vector<PresetDef> comp { { "Punch Glue", "0:-14 1:3 2:20 3:100 8:1" }, { "Kick Squash", "0:-24 1:8 2:5 3:80 5:6 8:1" }, { "Smooth Opto", "0:-16 1:2.5 2:30 3:200 8:2" },
         { "Parallel Smash", "0:-30 1:10 2:1 3:60 5:8 6:0.4" }, { "Vintage Vari-Mu", "0:-18 1:3 2:15 3:150 8:3" } };
-    static const std::vector<PresetDef> ottRaw { { "Classic OTT", "0:1" }, { "Gentle OTT", "0:0.4 9:0.6" }, { "Hard Squash", "0:1 10:2" }, { "Soft Glue", "0:0.35 10:1" }, { "Upward Only", "10:3" }, { "Bass Heavy", "4:4 6:-2" } };
+    static const std::vector<PresetDef> ottRaw { { "Classic OTT", "0:1" }, { "Side Boost 200-1000 Hz (Mid/Side)", "0:0.3 13:1 7:200 8:1000 15:5 9:1" }, { "Wide Highs Only (Mid/Side)", "0:0.4 13:1 16:6" }, { "Gentle OTT", "0:0.4 9:0.6" }, { "Hard Squash", "0:1 10:2" }, { "Soft Glue", "0:0.35 10:1" }, { "Upward Only", "10:3" }, { "Bass Heavy", "4:4 6:-2" } };
     static const std::vector<PresetDef> compAll = [&]
     {
         auto v = comp;
@@ -1667,7 +1755,14 @@ const std::vector<PresetDef>& presetDefs(int type)
     static const std::vector<PresetDef> cho { { "Subtle Wide", "0:0.4 1:0.3 4:0.35" }, { "Lush Ensemble", "0:0.8 1:0.7 4:0.6 5:1" }, { "Vibrato", "0:5 1:0.4 4:1" } };
     static const std::vector<PresetDef> fla { { "Jet Sweep", "0:0.15 1:0.8 3:0.7" }, { "Soft Flange", "0:0.3 1:0.4 3:0.3 4:0.4" }, { "Metallic", "2:1 3:0.85 1:0.3" } };
     static const std::vector<PresetDef> pha { { "Slow Swirl", "0:0.2 1:0.7 2:800 3:0.5" }, { "Fast Wobble", "0:2 1:0.8 2:1500 3:0.3" }, { "Deep Sweep", "1:1 3:0.8" } };
-    static const std::vector<PresetDef> fil { { "Dark Low Pass", "0:1 1:800" }, { "Clean High Pass 30", "0:3 1:30 2:0.1" }, { "Telephone", "0:4 1:1500 2:0.4" }, { "Comb Metal", "0:7 1:400 2:0.7" }, { "Sub Cut 40", "0:3 1:40" } };
+    static const std::vector<PresetDef> fil { { "Dark Low Pass", "0:1 1:800" }, { "Clean High Pass 30", "0:3 1:30 2:0.1" }, { "Telephone", "0:4 1:1500 2:0.4" }, { "Comb Metal", "0:7 1:400 2:0.7" }, { "Sub Cut 40", "0:3 1:40" },
+        { "Acid Resonant Ladder", "0:10 1:900 2:0.8 3:0.4" }, { "Anti-Fizz LP 8k (steep)", "0:16 1:8000 2:0.05" }, { "Band Growl 800", "0:19 1:800 2:0.75 3:0.3" },
+        { "Comb Rain", "0:8 1:1500 2:0.6" }, { "Diode Squelch", "0:24 1:700 2:0.75 3:0.3" }, { "High Shelf Air", "0:22 1:8000 2:0.5" }, { "Kick Tail Dark LP48", "0:16 1:3500 2:0.1" },
+        { "Lo-Fi LP 6 dB", "0:11 1:2500" }, { "Low Shelf Boost 100", "0:21 1:100 2:0.55" }, { "Notch Boxy 400", "0:20 1:400 2:0.5" }, { "Phase Smear", "0:23 1:700 2:0.7" },
+        { "Phaser Notches", "0:13 1:1200 2:0.6" }, { "Radio", "0:19 1:1800 2:0.5" }, { "Remove Sub HP 150 (steep)", "0:17 1:150 2:0.1" }, { "Resonant Peak 250 (body)", "0:6 1:250 2:0.6" },
+        { "Resonant Peak 60 (sub)", "0:6 1:60 2:0.7" }, { "Ring Mod Metal", "0:14 1:300 2:0.5" }, { "Riser - HP Resonant (automate Cutoff)", "0:3 1:300 2:0.7" }, { "Rumble Cleaner HP 30 (steep)", "0:18 1:30 2:0.05" },
+        { "Sallen-Key Smooth", "0:25 1:2200 2:0.45" }, { "Sub Only LP 120", "0:15 1:120 2:0.1" }, { "Underwater", "0:15 1:500 2:0.35" }, { "Vowel Formant", "0:9 1:1000 2:0.6" },
+        { "Riser - LP Resonant (automate Cutoff)", "0:1 1:400 2:0.75" } };
     static const std::vector<PresetDef> eq { { "Air Shelf", "42:3 43:3" }, { "Kick Mid Scoop", "18:0 20:400 21:-5 22:1.2" }, { "Kick Sub Boost", "6:0 8:55 9:3 10:0.8 18:0 20:350 21:-3" },
         { "Low Cut 30", "1:3 2:30" }, { "Telephone", "1:3 2:500 43:4 44:3500" }, { "Tilt Bright", "3:-2 45:2" }, { "Top Click Boost", "36:0 38:5000 39:4 43:2 45:2" } };
     static const std::vector<PresetDef> util { { "-6 dB", "0:-6" }, { "Mono", "9:1" }, { "Mono Bass", "5:120" }, { "Wide", "2:1.4 5:120" } };
@@ -1687,6 +1782,13 @@ const std::vector<PresetDef>& presetDefs(int type)
     static const std::vector<PresetDef> sat { { "Diode Fuzz", "0:3 1:18" }, { "Subtle Glue", "1:3" }, { "Tape Soft", "0:1 1:8" }, { "Transistor Edge", "0:2 1:14" }, { "Warm Tube", "0:0 1:9" } };
     static const std::vector<PresetDef> cru { { "8-bit Console", "0:8 1:4" }, { "Destroyed", "0:4 1:16 4:6000" }, { "Digital Dirt", "0:10 1:1 3:6 5:0.5" }, { "Light Crush", "0:12 1:2" } };
     static const std::vector<PresetDef> duc { { "Classic Sidechain", "0:0.8 2:5 3:20 4:250 5:0.3" }, { "Fast Tight", "0:0.9 2:2 3:5 4:100" }, { "Gentle Duck", "0:0.4 4:200" }, { "Long Swell", "0:1 4:800 5:-0.4" }, { "Pumping", "0:1 4:400 5:0.6" } };
+    static const std::vector<PresetDef> lay {
+        { "Logic Kick Classic", "0:0 3:1 4:0 5:0.45 6:0.2 7:20000 8:0 9:1 10:1 11:2 12:0.7 13:0.25 14:20000 15:-3 16:1 17:1 18:1 19:0.55 20:0.3 21:9000 22:-2 23:1 24:0" },
+        { "Layered Crunch (parallel)", "0:1 3:1 4:0 5:0.5 6:0.3 7:20000 10:1 11:3 12:0.4 13:0.4 14:12000 15:-4 17:1 18:5 19:0.4 20:0.5 21:20000 22:-6 24:0" },
+        { "Tube then Fold", "0:0 3:1 4:4 5:0.5 6:0.5 7:20000 10:1 11:7 12:0.45 13:0.2 14:16000 15:-3 17:0 24:0" },
+        { "Gabber Stack", "0:0 3:1 4:2 5:0.8 6:0.2 7:20000 10:1 11:2 12:0.9 13:0.5 14:15000 15:-4 17:1 18:3 19:0.7 20:0.6 21:8000 22:-4 24:1 25:1 26:0.6 27:0.2 28:6000 29:-2 30:1" },
+        { "Subtle Warmth", "0:0 1:0.7 3:1 4:4 5:0.25 6:0.3 7:20000 10:0 17:0 24:0" },
+        { "Bit Layer on Top", "0:1 3:1 4:0 5:0.4 7:20000 10:1 11:5 12:0.55 13:0.4 14:20000 15:-8 17:0 24:0" } };
     static const std::vector<PresetDef> wid { { "Mono Bass, Wide Top", "1:0 2:1.3" }, { "Subtle", "2:1.15" }, { "Super Wide", "2:1.8" }, { "Wide Mids", "0:500 2:1.5" } };
     static const std::vector<PresetDef> chr { { "Bright Air", "0:13 2:0.3 3:0.5 4:0.7 5:0.3" }, { "Dark Warmth", "0:1 2:0.5 3:-0.3 4:0.7" }, { "Kick Colour - Orange", "0:29 2:0.6 4:0.7 6:0.2" },
         { "Kick Colour - Violet", "0:31 2:0.6 4:0.7 6:0.35 5:0.3" }, { "Rawstyle Edge", "0:26 2:0.9 4:0.8 6:0.3" }, { "Resonant Ring", "0:25 6:0.8 4:0.8" }, { "Chord - Minor Colour", "0:17 6:0.7 9:5 4:0.8" }, { "Chord - Follow Note Power", "0:29 6:0.7 9:3 12:1 11:2 4:0.8" }, { "Soft Glow", "0:22 2:0.3 4:0.5 5:0.3" },
@@ -1698,7 +1800,7 @@ const std::vector<PresetDef>& presetDefs(int type)
         case FX_Delay: return del; case FX_Chorus: return cho; case FX_Flanger: return fla; case FX_Phaser: return pha; case FX_Filter: return fil; case FX_EQ: return eq;
         case FX_Util: return util; case FX_Conv: return conv; case FX_Shaper: return shp; case FX_Decim: return dec; case FX_Gate: return gat; case FX_Limiter: return lim;
         case FX_Trem: return trm; case FX_MS: return ms; case FX_Ring: return rng; case FX_Hyper: return hyp; case FX_MbDist: return mb; case FX_Pitch: return pit;
-        case FX_Formant: return frm; case FX_Sat: return sat; case FX_Crush: return cru; case FX_Duck: return duc; case FX_Widen: return wid;
+        case FX_Formant: return frm; case FX_Sat: return sat; case FX_Crush: return cru; case FX_Duck: return duc; case FX_Widen: return wid; case FX_Layer: return lay;
         default: return none;
     }
 }
