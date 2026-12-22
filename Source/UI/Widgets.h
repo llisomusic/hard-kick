@@ -428,7 +428,7 @@ struct TransientPreview : Component, Timer
         const bool on = prm("t_on") > 0.5f;
         const int type = (int) std::lround(prm("t_type"));
         const float freq = prm("t_freq"), decS = std::max(0.0003f, prm("t_dec") * 0.001f), drop = 0.f, drive = prm("t_drive"), hpHz = prm("t_lc"), attS = prm("t_att") * 0.001f, dly = 0.f, lvl = prm("t_level");
-        const double sr = 48000.0; const float dur = jlimit(0.0025f, 0.25f, dly + attS + decS * 3.4f);
+        const double sr = 48000.0; const float dur = jlimit(0.0015f, 0.25f, dly + attS + decS * 1.7f);
         const int N = (int) (dur * (float) sr), W = jmax(2, (int) r.getWidth());
         float ph = 0.f, lp = 0.f, hps = 0.f; bool imp = true; juce::Random rng(5); hk::TransientGen tgen;
         std::shared_ptr<const hk::SampleData> sd; if (shared != nullptr) { const SpinLock::ScopedLockType l(shared->lock); sd = shared->samples[3]; }
