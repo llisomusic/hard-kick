@@ -138,7 +138,7 @@ void HardKickProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         const int evPos = std::min(n, std::max(pos, meta.samplePosition));
         if (evPos > pos) { stemPtrs(pos, useStems, sL, sR); engine.render(L + pos, R + pos, evPos - pos, useStems ? sL : nullptr, useStems ? sR : nullptr); pos = evPos; }
         const auto msg = meta.getMessage();
-        if (msg.isNoteOn()) { engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity()); noteSamples = -(juce::int64) evPos; }
+        if (msg.isNoteOn()) { engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity()); fxCtx.note = msg.getNoteNumber(); noteSamples = -(juce::int64) evPos; }
         else if (msg.isNoteOff()) engine.noteOff(msg.getNoteNumber());
         else if (msg.isAllNotesOff() || msg.isAllSoundOff()) engine.allNotesOff();
     }
@@ -520,7 +520,7 @@ bool HardKickProcessor::renderKickBuffer(const ExportOptions& o, juce::AudioBuff
     while (pos < maxTotal)
     {
         const int c = std::min(256, maxTotal - pos);
-        if (!noteOn) { engine.noteOn(note, 1.f); noteSamples = 0; noteOn = true; }
+        if (!noteOn) { engine.noteOn(note, 1.f); fxCtx.note = note; noteSamples = 0; noteOn = true; }
         if (!noteOffDone && pos >= holdAt) { engine.noteOff(note); noteOffDone = true; }
         float* L = out.getWritePointer(0) + pos;
         float* R = out.getWritePointer(1) + pos;

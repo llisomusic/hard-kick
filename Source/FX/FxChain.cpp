@@ -142,7 +142,9 @@ std::vector<FxParamInfo> buildInfo(int type)
                   F("Release", 5, 1500, 250, 250, "ms"), F("Curve", -1, 1, 0.3f) }; break;
         case FX_Chroma:
             v = { C("Palette", chromaNames(), 0), F("Hue", 0, 360, 0, -1e9f, "deg"), F("Saturation", 0, 1, 0.5f), F("Luminance", -1, 1, 0),
-                  F("Depth", 0, 1, 0.6f), F("Space", 0, 1, 0.2f), F("Resonate", 0, 1, 0.2f), F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1) }; break;
+                  F("Depth", 0, 1, 0.6f), F("Space", 0, 1, 0.2f), F("Resonate", 0, 1, 0.2f), F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1),
+                  C("Chord", { "Free (Hue)", "Root", "Octaves", "Power (5th)", "Major", "Minor", "Sus2", "Sus4", "Major 7", "Minor 7", "Dominant 7", "Diminished", "Augmented", "Minor 9" }, 0),
+                  C("Key", { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0), F("Octave", -1, 4, 1, 1), T("Follow Note", false) }; break;
         case FX_Widen:
             v = { F("Split", 80, 2000, 250, 300, "Hz"), F("Low Width", 0, 1.5f, 0), F("High Width", 0, 2, 1.3f), F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1) }; break;
         default: break;
@@ -1455,7 +1457,7 @@ public:
         sr = s; for (auto& d : dl) d.assign((size_t) (s * 0.06) + 8, 0.f);
         reset();
     }
-    void reset() override { for (auto& d : dl) std::fill(d.begin(), d.end(), 0.f); wp = 0; for (auto& a : flt) for (auto& b : a) b.reset(); cnt = 0; hpS[0] = hpS[1] = lpS[0] = lpS[1] = 0.f; }
+    void reset() override { for (auto& d : dl) std::fill(d.begin(), d.end(), 0.f); wp = 0; for (auto& a : rc) for (auto& b : a) b.reset(); for (auto& a : flt) for (auto& b : a) b.reset(); cnt = 0; hpS[0] = hpS[1] = lpS[0] = lpS[1] = 0.f; }
     struct Prof { float low, high, mid, sat, even, tail; };
     static Prof profile(int k)
     {
@@ -1468,7 +1470,7 @@ public:
             default: return { 1.f, 2.f, 2.5f + 2.f * u, 0.85f, 0.15f, 0.5f };                   // vivos: presencia y armonicos impares
         }
     }
-    void process(float* L, float* R, int n, const FxContext&) override
+    void process(float* L, float* R, int n, const FxContext& cx) override
     {
         const int k = juce::jlimit(0, 31, (int) std::lround(get(0)));
         const auto pf = profile(k);
@@ -1481,6 +1483,20 @@ public:
                        cm = BiquadCoef::make(0, sr, focus, pf.mid * depth * 2.f, 0.9);
             const auto r1 = BiquadCoef::make(6, sr, focus, 0, 6.0 + res * 24.0), r2 = BiquadCoef::make(6, sr, std::min(focus * 2.f, 15000.f), 0, 6.0 + res * 24.0);
             for (int c = 0; c < 2; ++c) { flt[c][0].c = cl; flt[c][1].c = ch; flt[c][2].c = cm; flt[c][3].c = r1; flt[c][4].c = r2; }
+            static const int iv[14][4] = { { 0, 0, 0, 0 }, { 0, 0, 0, 0 }, { 0, 12, 24, 36 }, { 0, 7, 12, 19 }, { 0, 4, 7, 12 }, { 0, 3, 7, 12 }, { 0, 2, 7, 12 }, { 0, 5, 7, 12 },
+                                           { 0, 4, 7, 11 }, { 0, 3, 7, 10 }, { 0, 4, 7, 10 }, { 0, 3, 6, 9 }, { 0, 4, 8, 12 }, { 0, 3, 7, 14 } };
+            chordOn = get(9) > 0.5f;
+            if (chordOn)
+            {
+                const int ch = juce::jlimit(1, 13, (int) std::lround(get(9)));
+                float root;
+                if (get(12) < 0.5f) root = 65.406f * std::exp2((float) (int) std::lround(get(10)) / 12.f) * std::exp2(std::round(get(11)));
+                else root = 440.f * std::exp2(((float) cx.note - 69.f) / 12.f) * std::exp2(std::round(get(11)) - 1.f);
+                const int nn = ch == 1 ? 1 : 4;
+                for (int c2 = 0; c2 < 2; ++c2) for (int q = 0; q < 4; ++q)
+                    rc[c2][q].c = BiquadCoef::make(6, sr, juce::jlimit(30.f, 16000.f, root * std::exp2((float) iv[ch][q] / 12.f)), 0, 10.0 + res * 40.0);
+                nChord = nn;
+            }
             hpA = 1.f - std::exp(-6.2831853f * std::max(400.f, focus * 0.6f) / (float) sr);
             lpA = 1.f - std::exp(-6.2831853f * juce::jlimit(2000.f, 12000.f, focus * 2.5f) / (float) sr);
             cnt = 16;
@@ -1501,7 +1517,8 @@ public:
                 hpS[c] += hpA * (shaped - hpS[c]);
                 const float exc = shaped - hpS[c];
                 y += exc * sat * depth * 0.8f;
-                y += (flt[c][3].process(y) + 0.6f * flt[c][4].process(y)) * res * 1.6f;
+                if (chordOn) { float rs = 0.f; for (int q = 0; q < nChord; ++q) rs += rc[c][q].process(y); y += rs * res * (nChord > 1 ? 0.9f : 1.6f); }
+                else y += (flt[c][3].process(y) + 0.6f * flt[c][4].process(y)) * res * 1.6f;
                 // espacio: primeras reflexiones
                 const int wpi = (wp + i) % len; dl[c][(size_t) wpi] = y;
                 float sp = 0.f;
@@ -1514,7 +1531,7 @@ public:
         wp = (wp + n) % len;
     }
 private:
-    double sr = 44100.0; std::vector<float> dl[2]; int wp = 0, cnt = 0; Biquad flt[2][5]; float hpS[2] {}, lpS[2] {}, hpA = 0.1f, lpA = 0.3f;
+    double sr = 44100.0; std::vector<float> dl[2]; int wp = 0, cnt = 0; Biquad flt[2][5]; Biquad rc[2][4]; float hpS[2] {}, lpS[2] {}, hpA = 0.1f, lpA = 0.3f; bool chordOn = false; int nChord = 4;
 };
 
 std::shared_ptr<FxUnit> makePunchUnit() { return std::make_shared<PunchUnit>(FX_Punch); }
@@ -1608,7 +1625,7 @@ const std::vector<PresetDef>& presetDefs(int type)
     static const std::vector<PresetDef> duc { { "Classic Sidechain", "0:0.8 2:5 3:20 4:250 5:0.3" }, { "Fast Tight", "0:0.9 2:2 3:5 4:100" }, { "Gentle Duck", "0:0.4 4:200" }, { "Long Swell", "0:1 4:800 5:-0.4" }, { "Pumping", "0:1 4:400 5:0.6" } };
     static const std::vector<PresetDef> wid { { "Mono Bass, Wide Top", "1:0 2:1.3" }, { "Subtle", "2:1.15" }, { "Super Wide", "2:1.8" }, { "Wide Mids", "0:500 2:1.5" } };
     static const std::vector<PresetDef> chr { { "Bright Air", "0:13 2:0.3 3:0.5 4:0.7 5:0.3" }, { "Dark Warmth", "0:1 2:0.5 3:-0.3 4:0.7" }, { "Kick Colour - Orange", "0:29 2:0.6 4:0.7 6:0.2" },
-        { "Kick Colour - Violet", "0:31 2:0.6 4:0.7 6:0.35 5:0.3" }, { "Rawstyle Edge", "0:26 2:0.9 4:0.8 6:0.3" }, { "Resonant Ring", "0:25 6:0.8 4:0.8" }, { "Soft Glow", "0:22 2:0.3 4:0.5 5:0.3" },
+        { "Kick Colour - Violet", "0:31 2:0.6 4:0.7 6:0.35 5:0.3" }, { "Rawstyle Edge", "0:26 2:0.9 4:0.8 6:0.3" }, { "Resonant Ring", "0:25 6:0.8 4:0.8" }, { "Chord - Minor Colour", "0:17 6:0.7 9:5 4:0.8" }, { "Chord - Follow Note Power", "0:29 6:0.7 9:3 12:1 11:2 4:0.8" }, { "Soft Glow", "0:22 2:0.3 4:0.5 5:0.3" },
         { "Subtle Presence", "0:10 2:0.25 4:0.4" }, { "Wide Space", "0:9 5:0.8 4:0.7" } };
     switch (type)
     {

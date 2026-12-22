@@ -31,7 +31,7 @@ const juce::String& fxName(int type);
 const std::vector<FxParamInfo>& fxParams(int type);
 inline float dbToGain(float db) noexcept { return std::pow(10.f, db * 0.05f); }
 
-struct FxContext { double bpm = 140.0; double noteTime = 0.0; };   // noteTime: segundos desde el ultimo note-on (inicio del bloque)
+struct FxContext { double bpm = 140.0; double noteTime = 0.0; int note = 36; };   // noteTime: segundos desde el ultimo note-on (inicio del bloque)
 
 class FxUnit
 {
