@@ -10,9 +10,32 @@ using APVTS = AudioProcessorValueTreeState;
 
 namespace col
 {
-const Colour bg { 0xff131416 }, panel { 0xff1e2024 }, panel2 { 0xff2a2d33 }, line { 0xff0b0c0e }, text { 0xffdfe3ea }, dim { 0xff8d94a0 },
-             accent { 0xff9b6bff }, accent2 { 0xffd2b8ff }, knobTrack { 0xff35383f }, warn { 0xffff4d5e };
+// Colores del skin activo (se cambian con applySkin; la interfaz se reconstruye al cambiar).
+inline Colour bg { 0xff131416 }, panel { 0xff1e2024 }, panel2 { 0xff2a2d33 }, line { 0xff0b0c0e }, text { 0xffdfe3ea }, dim { 0xff8d94a0 },
+              accent { 0xff9b6bff }, accent2 { 0xffd2b8ff }, knobTrack { 0xff35383f }, warn { 0xffff4d5e },
+              deep { 0xff15161b }, deep2 { 0xff1d1f26 }, grid { 0xff2d303a }, ink { 0xffffffff };   // ink: blanco en skins oscuros, oscuro en el claro
 }
+
+struct Skin { const char* name; juce::uint32 bg, panel, panel2, line, text, dim, accent, accent2, knobTrack, warn, deep, deep2, grid, ink; };
+inline const std::vector<Skin>& skins()
+{
+    static const std::vector<Skin> s {
+        { "Violet Night (default)", 0xff131416, 0xff1e2024, 0xff2a2d33, 0xff0b0c0e, 0xffdfe3ea, 0xff8d94a0, 0xff9b6bff, 0xffd2b8ff, 0xff35383f, 0xffff4d5e, 0xff15161b, 0xff1d1f26, 0xff2d303a, 0xffffffff },
+        { "Light (white + red)",    0xffeceef2, 0xffffffff, 0xffe3e6eb, 0xffc4c8d0, 0xff1c1e23, 0xff6a7180, 0xffe0283f, 0xffff8c9a, 0xffd3d7de, 0xffb00020, 0xfff4f5f8, 0xffeceef2, 0xffd6d9e0, 0xff000000 },
+        { "Ocean (navy + cyan)",    0xff0c1420, 0xff13202f, 0xff1d2e42, 0xff060b12, 0xffdbe9f5, 0xff7f97ad, 0xff27d3ee, 0xff9aeaf7, 0xff25384d, 0xffff5a6a, 0xff0e1926, 0xff122030, 0xff22344a, 0xffffffff },
+        { "Toxic (black + green)",  0xff0b0d0b, 0xff151915, 0xff202620, 0xff050605, 0xffe0eadf, 0xff84938a, 0xff5dff6e, 0xffb6ffbd, 0xff2a332a, 0xffff4d5e, 0xff0f120f, 0xff131713, 0xff252d25, 0xffffffff } };
+    return s;
+}
+inline File skinFile() { return File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("skin.txt"); }
+inline void applySkin(int i)
+{
+    const auto& s = skins()[(size_t) jlimit(0, (int) skins().size() - 1, i)];
+    col::bg = Colour(s.bg); col::panel = Colour(s.panel); col::panel2 = Colour(s.panel2); col::line = Colour(s.line); col::text = Colour(s.text); col::dim = Colour(s.dim);
+    col::accent = Colour(s.accent); col::accent2 = Colour(s.accent2); col::knobTrack = Colour(s.knobTrack); col::warn = Colour(s.warn);
+    col::deep = Colour(s.deep); col::deep2 = Colour(s.deep2); col::grid = Colour(s.grid); col::ink = Colour(s.ink);
+}
+inline int loadSkinIndex() { const int i = skinFile().existsAsFile() ? skinFile().loadFileAsString().trim().getIntValue() : 0; return jlimit(0, (int) skins().size() - 1, i); }
+inline void saveSkinIndex(int i) { skinFile().getParentDirectory().createDirectory(); skinFile().replaceWithText(String(i)); }
 
 class Look : public LookAndFeel_V4
 {
@@ -62,9 +85,9 @@ public:
             const float br = rad - 5.f;
             if (br > 3.f)
             {
-                g.setGradientFill(ColourGradient(Colour(0xff3a3e46), c.x - br * 0.5f, c.y - br * 0.7f, Colour(0xff1b1d21), c.x + br * 0.6f, c.y + br * 0.8f, false));
+                g.setGradientFill(ColourGradient(col::panel2.interpolatedWith(col::ink, 0.10f), c.x - br * 0.5f, c.y - br * 0.7f, col::panel.interpolatedWith(col::knobTrack, 0.2f), c.x + br * 0.6f, c.y + br * 0.8f, false));
                 g.fillEllipse(c.x - br, c.y - br, br * 2.f, br * 2.f);
-                g.setColour(Colour(0xff0b0c0e)); g.drawEllipse(c.x - br, c.y - br, br * 2.f, br * 2.f, 1.f);
+                g.setColour(col::line); g.drawEllipse(c.x - br, c.y - br, br * 2.f, br * 2.f, 1.f);
             }
         }
         Path p; p.addRoundedRectangle(-1.2f, -rad + 5.f, 2.4f, rad * 0.4f, 1.f);
@@ -371,14 +394,14 @@ struct Panel : Component
         if (title.isNotEmpty())
         {
             auto h = r.withHeight(20.f);
-            g.setGradientFill(ColourGradient(Colour(0xff2c2f36), 0.f, h.getY(), Colour(0xff23262b), 0.f, h.getBottom(), false));
+            g.setGradientFill(ColourGradient(col::panel2.interpolatedWith(col::ink, 0.03f), 0.f, h.getY(), col::panel2, 0.f, h.getBottom(), false));
             g.fillRoundedRectangle(h, 3.f); g.fillRect(h.withTrimmedTop(10.f));
             g.setColour(accent); g.fillRect(h.getX() + 6.f, h.getY() + 6.f, 2.f, 9.f);
             g.setColour(col::text.withAlpha(0.85f)); g.setFont(Font(FontOptions(11.f, Font::bold)));
             g.drawText(title.toUpperCase(), 14, 2, getWidth() - 24, 16, Justification::left);
         }
         g.setColour(col::line); g.drawRoundedRectangle(r.reduced(0.5f), 3.f, 1.f);
-        g.setColour(Colour(0x0fffffff)); g.drawLine(r.getX() + 2.f, r.getY() + 1.5f, r.getRight() - 2.f, r.getY() + 1.5f, 1.f);
+        g.setColour(col::ink.withAlpha(0.06f)); g.drawLine(r.getX() + 2.f, r.getY() + 1.5f, r.getRight() - 2.f, r.getY() + 1.5f, 1.f);
     }
     Rectangle<int> body() const { return getLocalBounds().reduced(6).withTrimmedTop(title.isNotEmpty() ? 20 : 0); }
 };

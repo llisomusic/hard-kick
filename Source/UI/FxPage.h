@@ -1,6 +1,7 @@
 #pragma once
 #include <map>
 #include "Widgets.h"
+#include "../FX/FxInfo.h"
 
 namespace hkui
 {
@@ -454,6 +455,225 @@ struct FxParamsView : Component
     }
 };
 
+
+// ====================================================================== visualizacion del efecto (respuesta real + arrastre XY)
+struct FxViz : Component, Timer
+{
+    std::shared_ptr<hk::FxUnit> unit, scratch;
+    std::function<void()> onEdit;
+    dsp::FFT fft { 12 };
+    dsp::WindowingFunction<float> window { 4096, dsp::WindowingFunction<float>::hann };
+    static constexpr int kSr = 44100, kLen = kSr + kSr / 2;
+    std::vector<float> in, out;
+    std::array<float, 2048> specIn {}, specOut {};
+    std::vector<float> envIn, envOut;
+    std::vector<std::pair<float, float>> transfer;
+    float lastHash = -1.f;
+    bool dragging = false;
+
+    struct Map { int x, y; };
+    static Map mapFor(int t)
+    {
+        switch (t)
+        {
+            case hk::FX_Dist: return { 3, 1 }; case hk::FX_Clip: return { 2, 0 }; case hk::FX_Comp: return { 1, 0 }; case hk::FX_Delay: return { 0, 3 };
+            case hk::FX_Chorus: case hk::FX_Flanger: case hk::FX_Phaser: return { 0, 1 }; case hk::FX_Filter: return { 1, 2 }; case hk::FX_Reverb: return { 0, 3 };
+            case hk::FX_Gate: return { 0, 4 }; case hk::FX_Limiter: return { 0, 1 }; case hk::FX_Trem: return { 0, 3 }; case hk::FX_MS: return { 2, 0 };
+            case hk::FX_Ring: return { 0, 2 }; case hk::FX_Hyper: return { 1, 3 }; case hk::FX_Decim: return { 0, 1 }; case hk::FX_Shaper: return { 0, 1 };
+            case hk::FX_Util: return { 1, 2 }; case hk::FX_Conv: return { 3, 0 }; case hk::FX_MbDist: return { 1, 3 }; case hk::FX_Pitch: return { 0, 5 };
+            case hk::FX_Formant: return { 0, 2 }; case hk::FX_Sat: return { 3, 1 }; case hk::FX_Crush: return { 1, 0 }; case hk::FX_Duck: return { 4, 0 };
+            case hk::FX_Widen: return { 0, 2 }; case hk::FX_Chroma: return { 1, 2 }; default: return { -1, -1 };
+        }
+    }
+    static bool hasTransfer(int t) { return t == hk::FX_Dist || t == hk::FX_Clip || t == hk::FX_Sat || t == hk::FX_MbDist || t == hk::FX_Crush || t == hk::FX_Decim || t == hk::FX_Chroma || t == hk::FX_Ring || t == hk::FX_Formant; }
+
+    explicit FxViz(std::shared_ptr<hk::FxUnit> u) : unit(std::move(u))
+    {
+        in.assign((size_t) kLen, 0.f); out.assign((size_t) kLen, 0.f);
+        scratch = hk::FxUnit::create(unit->type);
+        // senal de prueba: kick con barrido + ruido, para ver filtros/colores en el espectro
+        juce::Random rnd(7); double ph = 0;
+        for (int i = 0; i < kLen; ++i)
+        {
+            const double t = (double) i / kSr;
+            ph += 6.283185307 * (45.0 + 105.0 * std::exp(-t * 30.0)) / kSr;
+            const float k = (float) ((std::sin(ph) + 0.4 * std::sin(2 * ph) + 0.25 * std::sin(3 * ph)) * std::exp(-t * 4.5));
+            const float n = (rnd.nextFloat() * 2.f - 1.f) * (float) (0.22 * std::exp(-t * 2.0));
+            in[(size_t) i] = 0.7f * k + n;
+        }
+        startTimerHz(14);
+    }
+    ~FxViz() override { stopTimer(); }
+
+    float paramHash() const { float h = 0; for (int i = 0; i < hk::kFxParams; ++i) h += unit->get(i) * (float) (i % 7 + 1) + (float) i * 0.001f * unit->get(i); return h; }
+
+    void recompute()
+    {
+        scratch = hk::FxUnit::create(unit->type);
+        scratch->prepare((double) kSr, 512);
+        for (int i = 0; i < hk::kFxParams; ++i) scratch->set(i, unit->get(i));
+        scratch->reset();
+        std::array<float, 512> L, R;
+        for (int s = 0; s < kLen; s += 512)
+        {
+            const int n = std::min(512, kLen - s);
+            for (int i = 0; i < n; ++i) L[(size_t) i] = R[(size_t) i] = in[(size_t) (s + i)];
+            hk::FxContext cx; cx.noteTime = (double) s / kSr;
+            scratch->process(L.data(), R.data(), n, cx);
+            for (int i = 0; i < n; ++i) out[(size_t) (s + i)] = 0.5f * (L[(size_t) i] + R[(size_t) i]);
+        }
+        auto spec = [this](const std::vector<float>& x, std::array<float, 2048>& dst)
+        {
+            std::array<float, 8192> b {}; const int off = 200;
+            for (int i = 0; i < 4096; ++i) b[(size_t) i] = x[(size_t) (off + i)];
+            window.multiplyWithWindowingTable(b.data(), 4096); fft.performFrequencyOnlyForwardTransform(b.data());
+            for (int i = 0; i < 2048; ++i) dst[(size_t) i] = Decibels::gainToDecibels(b[(size_t) i] / 512.f, -100.f);
+        };
+        spec(in, specIn); spec(out, specOut);
+        const int cols = 600; envIn.assign((size_t) cols, 0.f); envOut.assign((size_t) cols, 0.f);
+        for (int c = 0; c < cols; ++c)
+        {
+            const int a = (int) ((int64) c * kLen / cols), b = (int) ((int64) (c + 1) * kLen / cols);
+            float mi = 0, mo = 0; for (int i = a; i < b; ++i) { mi = std::max(mi, std::abs(in[(size_t) i])); mo = std::max(mo, std::abs(out[(size_t) i])); }
+            envIn[(size_t) c] = mi; envOut[(size_t) c] = mo;
+        }
+        transfer.clear();
+        if (hasTransfer(unit->type))
+        {
+            scratch = hk::FxUnit::create(unit->type); scratch->prepare((double) kSr, 512);
+            for (int i = 0; i < hk::kFxParams; ++i) scratch->set(i, unit->get(i));
+            scratch->reset();
+            std::vector<float> a(4096), b(4096);
+            for (int i = 0; i < 4096; ++i) a[(size_t) i] = b[(size_t) i] = (float) i / 4096.f * 1.2f * std::sin(6.283185f * 220.f * (float) i / kSr * 6.f);
+            std::vector<float> src = a;
+            for (int s = 0; s < 4096; s += 512) { hk::FxContext cx; cx.noteTime = 0.5; scratch->process(a.data() + s, b.data() + s, 512, cx); }
+            for (int i = 1024; i < 4096; i += 3) transfer.push_back({ src[(size_t) i], a[(size_t) i] });
+        }
+        repaint();
+    }
+
+    void timerCallback() override { const float h = paramHash(); if (h != lastHash) { lastHash = h; recompute(); } }
+
+    Rectangle<float> plot() const { return getLocalBounds().toFloat().reduced(6.f); }
+    Rectangle<float> specArea() const
+    {
+        auto p = plot(); auto left = hasTransfer(unit->type) ? p.withTrimmedRight(p.getHeight() * 0.62f + 10.f) : p;
+        return left.withTrimmedBottom(left.getHeight() * 0.36f);
+    }
+    Rectangle<float> waveArea() const { auto p = plot(); auto left = hasTransfer(unit->type) ? p.withTrimmedRight(p.getHeight() * 0.62f + 10.f) : p; return left.removeFromBottom(left.getHeight() * 0.32f); }
+    Rectangle<float> xferArea() const { auto p = plot(); const float s = p.getHeight() * 0.62f; return Rectangle<float>(p.getRight() - s, p.getY(), s, s).withY(p.getCentreY() - s * 0.5f); }
+
+    static float freqToX(float f, Rectangle<float> r) { return r.getX() + r.getWidth() * std::log(f / 20.f) / std::log(1000.f); }
+
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        g.setColour(col::deep); g.fillRoundedRectangle(r, 6.f);
+        g.setColour(col::line); g.drawRoundedRectangle(r.reduced(0.5f), 6.f, 1.f);
+        // espectro
+        auto sa = specArea();
+        g.setColour(col::grid);
+        for (float f : { 50.f, 100.f, 200.f, 500.f, 1000.f, 2000.f, 5000.f, 10000.f })
+        {
+            const float x = freqToX(f, sa); g.drawVerticalLine((int) x, sa.getY(), sa.getBottom());
+            g.setColour(col::dim); g.setFont(10.f); g.drawText(f >= 1000 ? String((int) (f / 1000)) + "k" : String((int) f), (int) x + 2, (int) sa.getBottom() - 12, 28, 12, Justification::left);
+            g.setColour(col::grid);
+        }
+        auto path = [&](const std::array<float, 2048>& s, bool fill)
+        {
+            Path p; bool first = true;
+            for (int px = 0; px < (int) sa.getWidth(); px += 2)
+            {
+                const float f = 20.f * std::pow(1000.f, (float) px / sa.getWidth());
+                const int bin = juce::jlimit(1, 2047, (int) (f / (kSr * 0.5f) * 2048.f));
+                float m = -100.f; for (int b = bin; b <= std::min(2047, bin + std::max(0, (int) (bin * 0.04f))); ++b) m = std::max(m, s[(size_t) b]);
+                const float y = sa.getBottom() - sa.getHeight() * juce::jlimit(0.f, 1.f, (m + 100.f) / 95.f);
+                if (first) { p.startNewSubPath(sa.getX() + (float) px, y); first = false; } else p.lineTo(sa.getX() + (float) px, y);
+            }
+            if (fill) { p.lineTo(sa.getRight(), sa.getBottom()); p.lineTo(sa.getX(), sa.getBottom()); p.closeSubPath(); }
+            return p;
+        };
+        g.setColour(col::ink.withAlpha(0.19f)); g.fillPath(path(specIn, true));
+        g.setColour(col::accent.withAlpha(0.22f)); g.fillPath(path(specOut, true));
+        g.setColour(col::accent); g.strokePath(path(specOut, false), PathStrokeType(1.6f));
+        // forma de onda (envolvente)
+        auto wa = waveArea();
+        g.setColour(col::deep2); g.fillRoundedRectangle(wa, 4.f);
+        if (!envOut.empty())
+        {
+            const float mid = wa.getCentreY(); const float hh = wa.getHeight() * 0.46f; const int cols = (int) envOut.size();
+            Path pi, po;
+            for (int c = 0; c < cols; ++c) { const float x = wa.getX() + wa.getWidth() * (float) c / cols; pi.addLineSegment(Line<float>(x, mid - envIn[(size_t) c] * hh, x, mid + envIn[(size_t) c] * hh), 0.6f); po.addLineSegment(Line<float>(x, mid - juce::jmin(1.f, envOut[(size_t) c]) * hh, x, mid + juce::jmin(1.f, envOut[(size_t) c]) * hh), 0.6f); }
+            g.setColour(col::ink.withAlpha(0.33f)); g.fillPath(pi); g.setColour(col::accent); g.fillPath(po);
+        }
+        g.setColour(col::dim); g.setFont(10.f); g.drawText("input (grey)  /  output (colour)", wa.toNearestInt().reduced(4, 1), Justification::topRight);
+        // curva de transferencia
+        if (hasTransfer(unit->type) && !transfer.empty())
+        {
+            auto xa = xferArea();
+            g.setColour(col::deep2); g.fillRoundedRectangle(xa, 4.f);
+            g.setColour(col::grid); g.drawLine(xa.getX(), xa.getCentreY(), xa.getRight(), xa.getCentreY()); g.drawLine(xa.getCentreX(), xa.getY(), xa.getCentreX(), xa.getBottom());
+            g.setColour(col::dim.withAlpha(0.4f)); g.drawLine(xa.getX(), xa.getBottom(), xa.getRight(), xa.getY());
+            Path p; bool first = true;
+            std::vector<std::pair<float, float>> pts = transfer; std::sort(pts.begin(), pts.end());
+            for (auto& q : pts)
+            {
+                const float x = xa.getCentreX() + juce::jlimit(-1.f, 1.f, q.first / 1.2f) * xa.getWidth() * 0.5f, y = xa.getCentreY() - juce::jlimit(-1.f, 1.f, q.second / 1.2f) * xa.getHeight() * 0.5f;
+                if (first) { p.startNewSubPath(x, y); first = false; } else p.lineTo(x, y);
+            }
+            g.setColour(col::accent); g.strokePath(p, PathStrokeType(2.f));
+            g.setColour(col::dim); g.setFont(10.f); g.drawText("transfer curve", xa.toNearestInt().reduced(4, 2), Justification::topLeft);
+        }
+        // cursor XY
+        const auto m = mapFor(unit->type);
+        if (m.x >= 0)
+        {
+            const auto& info = hk::fxParams(unit->type);
+            auto cp = cursorPos(info);
+            g.setColour(col::ink.withAlpha(0.2f)); g.drawVerticalLine((int) cp.x, sa.getY(), sa.getBottom()); g.drawHorizontalLine((int) cp.y, sa.getX(), sa.getRight());
+            g.setColour(col::accent); g.fillEllipse(cp.x - 7, cp.y - 7, 14, 14); g.setColour(Colours::white); g.drawEllipse(cp.x - 7, cp.y - 7, 14, 14, 1.5f);
+            g.setFont(Font(FontOptions(11.f))); g.setColour(col::text);
+            g.drawText(info[(size_t) m.x].name + " / " + info[(size_t) m.y].name + "  -  drag the dot", sa.toNearestInt().reduced(6, 2), Justification::topLeft);
+        }
+    }
+
+    static float norm(const hk::FxParamInfo& i, float v)
+    {
+        NormalisableRange<double> nr((double) i.mn, (double) i.mx);
+        if (i.centre > i.mn && i.centre < i.mx) nr.setSkewForCentre((double) i.centre);
+        return (float) nr.convertTo0to1((double) juce::jlimit(i.mn, i.mx, v));
+    }
+    static float denorm(const hk::FxParamInfo& i, float n)
+    {
+        NormalisableRange<double> nr((double) i.mn, (double) i.mx);
+        if (i.centre > i.mn && i.centre < i.mx) nr.setSkewForCentre((double) i.centre);
+        return (float) nr.convertFrom0to1((double) juce::jlimit(0.f, 1.f, n));
+    }
+    Point<float> cursorPos(const std::vector<hk::FxParamInfo>& info) const
+    {
+        const auto m = mapFor(unit->type); auto sa = specArea();
+        return { sa.getX() + sa.getWidth() * norm(info[(size_t) m.x], unit->get(m.x)), sa.getBottom() - sa.getHeight() * norm(info[(size_t) m.y], unit->get(m.y)) };
+    }
+    void drag(const MouseEvent& e)
+    {
+        const auto m = mapFor(unit->type); if (m.x < 0) return;
+        const auto& info = hk::fxParams(unit->type); auto sa = specArea();
+        const float nx = (e.position.x - sa.getX()) / sa.getWidth(), ny = 1.f - (e.position.y - sa.getY()) / sa.getHeight();
+        auto setp = [&](int idx, float n) { const auto& pi = info[(size_t) idx]; float v = denorm(pi, n); if (pi.kind == 1) v = std::round(v); unit->set(idx, v); };
+        setp(m.x, nx); setp(m.y, ny);
+        if (onEdit) onEdit();
+        repaint();
+    }
+    void mouseDown(const MouseEvent& e) override { if (specArea().contains(e.position)) { dragging = true; drag(e); } }
+    void mouseDrag(const MouseEvent& e) override { if (dragging) drag(e); }
+    void mouseUp(const MouseEvent&) override { dragging = false; }
+    void mouseDoubleClick(const MouseEvent&) override
+    {
+        const auto m = mapFor(unit->type); if (m.x < 0) return;
+        const auto& info = hk::fxParams(unit->type); unit->set(m.x, info[(size_t) m.x].def); unit->set(m.y, info[(size_t) m.y].def); if (onEdit) onEdit(); repaint();
+    }
+};
+
 // ====================================================================== lista de efectos (reordenable, ilimitada)
 struct FxList : Component
 {
@@ -544,6 +764,8 @@ struct FxPage : Component, Timer
     static File chainDir() { return File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("FX Chains"); }
     SpectrumView spectrum;
     std::unique_ptr<FxParamsView> params;
+    std::unique_ptr<FxViz> viz;
+    TextButton learnBtn { "LEARN" }; TextEditor info;
     Label title;
     int lastRev = -1;
     std::shared_ptr<hk::FxUnit> shown;
@@ -572,6 +794,9 @@ struct FxPage : Component, Timer
             PopupMenu m; auto files = chainDir().findChildFiles(File::findFiles, false, "*.hkfx");
             struct Cmp { static int cmp(const File& a, const File& b) { return a.getFileNameWithoutExtension().compareNatural(b.getFileNameWithoutExtension(), false); } };
             std::sort(files.begin(), files.end(), [](const File& a, const File& b) { return Cmp::cmp(a, b) < 0; });
+            m.addSectionHeader("Factory chains");
+            for (int i = 0; i < (int) factoryChains().size(); ++i) m.addItem(2000 + i, factoryChains()[(size_t) i].name);
+            m.addSeparator(); m.addSectionHeader("Your chains");
             for (int i = 0; i < files.size(); ++i) m.addItem(1000 + i, files[i].getFileNameWithoutExtension());
             if (files.isEmpty()) m.addItem(1, "(no saved chains yet)", false);
             m.addSeparator(); m.addItem(2, "Load chain from file..."); m.addItem(3, "Clear chain");
@@ -581,7 +806,8 @@ struct FxPage : Component, Timer
                 if (sp == nullptr || r == 0) return;
                 auto load = [sp](const File& f)
                 { if (auto xml = XmlDocument::parse(f)) { sp->proc.fx.fromValueTree(ValueTree::fromXml(*xml)); sp->list.selected = nullptr; sp->list.refresh(); sp->rebuild(); } };
-                if (r >= 1000) load(files[r - 1000]);
+                if (r >= 2000) { sp->loadFactory(r - 2000); }
+                else if (r >= 1000) load(files[r - 1000]);
                 else if (r == 3) { sp->proc.fx.clear(); sp->list.selected = nullptr; sp->list.refresh(); sp->rebuild(); }
                 else if (r == 2)
                 {
@@ -590,6 +816,12 @@ struct FxPage : Component, Timer
                 }
             });
         };
+        addAndMakeVisible(learnBtn); learnBtn.setClickingTogglesState(true); learnBtn.setColour(TextButton::buttonOnColourId, col::accent);
+        learnBtn.setTooltip("LEARN mode: explains, technically, what this effect does and what each control means");
+        learnBtn.onClick = [this] { updateLearn(); resized(); };
+        addChildComponent(info); info.setMultiLine(true, true); info.setReadOnly(true); info.setScrollbarsShown(true); info.setFont(Font(FontOptions(14.f)));
+        info.setColour(TextEditor::backgroundColourId, col::deep); info.setColour(TextEditor::textColourId, col::text); info.setColour(TextEditor::outlineColourId, col::line);
+        info.setColour(TextEditor::highlightColourId, col::accent.withAlpha(0.4f)); info.setIndents(14, 12);
         title.setFont(Font(FontOptions(15.f, Font::bold))); title.setColour(Label::textColourId, col::accent);
         list.onSelect = [this] { rebuild(); };
         list.onStructure = [this] { rebuild(); };
@@ -620,20 +852,50 @@ struct FxPage : Component, Timer
         if (rev != lastRev) { lastRev = rev; list.refresh(); rebuild(); }
     }
 
+    struct FChain { const char* name; std::vector<std::pair<int, const char*>> fx; };
+    static const std::vector<FChain>& factoryChains()
+    {
+        static const std::vector<FChain> v {
+            { "Clean Punchy Kick", { { hk::FX_Comp, "Punch Glue" }, { hk::FX_Shaper, "More Punch" }, { hk::FX_EQ, "Low Cut 30" }, { hk::FX_Util, "Mono Bass" }, { hk::FX_Limiter, "Transparent" } } },
+            { "Euphoric Kick + Tail", { { hk::FX_Sat, "Warm Tube" }, { hk::FX_Reverb, "Punch - Euphoric" }, { hk::FX_EQ, "Kick Sub Boost" }, { hk::FX_Clip, "Soft Glue" } } },
+            { "Rawstyle Screech", { { hk::FX_MbDist, "Screech Highs" }, { hk::FX_Formant, "Screech Morph" }, { hk::FX_Chroma, "Rawstyle Edge" }, { hk::FX_EQ, "Kick Mid Scoop" }, { hk::FX_Clip, "Loud Hardstyle" } } },
+            { "Raw Hardstyle Master", { { hk::FX_Dist, "Hardstyle Raw" }, { hk::FX_EQ, "Kick Mid Scoop" }, { hk::FX_Comp, "Kick Squash" }, { hk::FX_Clip, "Loud Hardstyle" } } },
+            { "Wide & Dirty Top", { { hk::FX_Dist, "Gritty Diode" }, { hk::FX_Hyper, "Hyper Wide" }, { hk::FX_Widen, "Mono Bass, Wide Top" }, { hk::FX_Limiter, "Loud" } } } };
+        return v;
+    }
+    void loadFactory(int i)
+    {
+        proc.fx.clear();
+        for (auto& e : factoryChains()[(size_t) i].fx)
+        {
+            auto u = proc.fx.add(e.first); const auto names = hk::fxPresetNames(e.first);
+            for (int k = 0; k < names.size(); ++k) if (names[k] == e.second) hk::fxApplyPreset(*u, k);
+        }
+        list.selected = nullptr; list.refresh(); rebuild();
+    }
+    void updateLearn()
+    {
+        const bool on = learnBtn.getToggleState() && shown != nullptr;
+        info.setVisible(on);
+        if (on) { info.setText(hk::fxInfo(shown->type), false); info.moveCaretToTop(false); }
+        if (params != nullptr) params->setVisible(!on);
+    }
+
     void rebuild()
     {
         list.refresh();
         if (list.selected == shown && params != nullptr) { list.repaint(); return; }
         shown = list.selected;
-        params.reset();
+        params.reset(); viz.reset();
         if (shown != nullptr)
         {
             params = std::make_unique<FxParamsView>(proc, shown);
             addAndMakeVisible(*params);
+            if (shown->type != hk::FX_EQ) { viz = std::make_unique<FxViz>(shown); addAndMakeVisible(*viz); viz->onEdit = [this] { if (params) params->refreshAll(); }; }
             title.setText(hk::fxName(shown->type), dontSendNotification);
         }
         else title.setText("", dontSendNotification);
-        resized(); repaint();
+        updateLearn(); resized(); repaint();
     }
 
     void paint(Graphics& g) override
@@ -654,11 +916,12 @@ struct FxPage : Component, Timer
         list.setSize(vp.getMaximumVisibleWidth(), list.getHeight());
         r.removeFromLeft(10);
         auto inner = r.reduced(8);
-        title.setBounds(inner.removeFromTop(22));
+        { auto tr = inner.removeFromTop(24); learnBtn.setBounds(tr.removeFromRight(90).reduced(0, 1)); title.setBounds(tr); }
         const bool isEq = shown != nullptr && shown->type == hk::FX_EQ;
-        spectrum.setVisible(!isEq);
-        if (!isEq) spectrum.setBounds(inner.removeFromTop(jmax(60, inner.getHeight() / 5)).reduced(0, 2));
+        spectrum.setVisible(false);
+        if (viz != nullptr) viz->setBounds(inner.removeFromTop(jmax(160, inner.getHeight() * 45 / 100)).reduced(0, 2));
         if (params != nullptr) params->setBounds(inner);
+        info.setBounds(inner);
     }
 };
 } // namespace hkui

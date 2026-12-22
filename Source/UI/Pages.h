@@ -809,7 +809,7 @@ struct TimingPanel : Panel
             auto line = Rectangle<float>(ar.getX() - 48.f, ar.getY() + rh * (float) i, ar.getWidth() + 88.f, rh);
             g.setColour(on ? col::text : col::dim); g.setFont(Font(FontOptions(10.f, Font::bold)));
             g.drawText(r.name, line.withWidth(46.f).toNearestInt(), Justification::centredLeft);
-            g.setColour(Colour(0x14ffffff)); g.fillRect(ar.getX(), line.getY() + rh * 0.5f - 0.5f, ar.getWidth(), 1.f);
+            g.setColour(col::ink.withAlpha(0.08f)); g.fillRect(ar.getX(), line.getY() + rh * 0.5f - 0.5f, ar.getWidth(), 1.f);
             const float x = ar.getX() + val(i) / kMaxMs * ar.getWidth();
             const float bw = ar.getWidth() * 0.22f;
             auto bar = Rectangle<float>(x, line.getY() + 2.f, jmin(bw, ar.getRight() - x + 4.f), rh - 4.f);
@@ -888,7 +888,7 @@ struct ModBar : Component, Timer
     }
     void paint(Graphics& g) override
     {
-        g.setColour(Colour(0xff181a1e)); g.fillRect(getLocalBounds());
+        g.setColour(col::deep); g.fillRect(getLocalBounds());
         g.setColour(col::line); g.drawHorizontalLine(getHeight() - 1, 0.f, (float) getWidth());
         g.setColour(col::accent2); g.setFont(Font(FontOptions(11.f, Font::bold)));
         g.drawText("MODULATION", 12, 0, 90, getHeight(), Justification::centredLeft);
@@ -964,7 +964,7 @@ struct MiniStrip : Component, Timer
             m.h = std::make_unique<DragHandle>(p, hk::S_Macro1 + i); addAndMakeVisible(*m.h);
             m.name.setText(p.macroNames[i], dontSendNotification); m.name.setEditable(true, true, false);
             m.name.setJustificationType(Justification::centred); m.name.setFont(Font(FontOptions(10.f))); m.name.setColour(Label::textColourId, col::dim);
-            m.name.setTooltip("Click and type a name for this macro"); m.name.setColour(Label::backgroundColourId, Colour(0xff1c1d24)); m.name.setColour(Label::outlineColourId, Colour(0xff3a3c48)); m.name.setColour(Label::textColourId, Colours::white.withAlpha(0.85f)); m.name.setColour(Label::backgroundWhenEditingColourId, Colour(0xff2a2c36)); m.name.setColour(Label::textWhenEditingColourId, Colours::white);
+            m.name.setTooltip("Click and type a name for this macro"); m.name.setColour(Label::backgroundColourId, col::deep); m.name.setColour(Label::outlineColourId, col::line); m.name.setColour(Label::textColourId, col::text); m.name.setColour(Label::backgroundWhenEditingColourId, col::panel2); m.name.setColour(Label::textWhenEditingColourId, col::text);
             m.name.onTextChange = [this, i] { auto t = mac[i].name.getText().trim(); if (t.isEmpty()) t = "Macro " + String(i + 1); proc.macroNames[i] = t; mac[i].name.setText(t, dontSendNotification); };
             addAndMakeVisible(m.name);
         }
@@ -1092,7 +1092,8 @@ struct GlobalPage : Component
     Panel panel { "GLOBAL" };
     TextButton panic { "PANIC  -  stop all sound" }, tour { "Replay introduction tour" }, folder { "Open presets folder" }, sz[4];
     Label szLbl, note, srcLbl; std::unique_ptr<DragHandle> hVel, hKey, hRnd;
-    std::function<void()> onPanic, onTour; std::function<void(int)> onSize;
+    std::function<void()> onPanic, onTour; std::function<void(int)> onSize, onSkin;
+    ComboBox skinBox; Label skinLbl;
     explicit GlobalPage(HardKickProcessor& p)
     {
         hVel = std::make_unique<DragHandle>(p, hk::S_Vel, "VELOCITY"); hKey = std::make_unique<DragHandle>(p, hk::S_Key, "KEY"); hRnd = std::make_unique<DragHandle>(p, hk::S_Rand, "RANDOM");
@@ -1106,6 +1107,11 @@ struct GlobalPage : Component
         panic.onClick = [this] { if (onPanic) onPanic(); }; tour.onClick = [this] { if (onTour) onTour(); };
         folder.onClick = [] { HardKickProcessor::presetsRoot().revealToUser(); };
         szLbl.setText("PLUGIN SIZE", dontSendNotification); szLbl.setColour(Label::textColourId, col::dim); panel.addAndMakeVisible(szLbl);
+        skinLbl.setText("SKIN  (colour theme)", dontSendNotification); skinLbl.setColour(Label::textColourId, col::dim); panel.addAndMakeVisible(skinLbl);
+        panel.addAndMakeVisible(skinBox);
+        for (size_t i = 0; i < skins().size(); ++i) skinBox.addItem(skins()[i].name, (int) i + 1);
+        skinBox.setSelectedId(loadSkinIndex() + 1, dontSendNotification);
+        skinBox.onChange = [this] { if (onSkin) onSkin(skinBox.getSelectedId() - 1); };
         note.setText("Buffer size and audio device are controlled by your DAW (plugin) or by the Options menu (Standalone).", dontSendNotification);
         note.setColour(Label::textColourId, col::dim); panel.addAndMakeVisible(note);
     }
@@ -1117,6 +1123,7 @@ struct GlobalPage : Component
         szLbl.setBounds(r.removeFromTop(20));
         auto row = r.removeFromTop(36); for (int i = 0; i < 4; ++i) sz[i].setBounds(row.removeFromLeft(190).reduced(2));
         r.removeFromTop(24);
+        skinLbl.setBounds(r.removeFromTop(20)); skinBox.setBounds(r.removeFromTop(32).removeFromLeft(320).reduced(2)); r.removeFromTop(24);
         auto row2 = r.removeFromTop(36); tour.setBounds(row2.removeFromLeft(220).reduced(2)); folder.setBounds(row2.removeFromLeft(220).reduced(2));
         r.removeFromTop(24); srcLbl.setBounds(r.removeFromTop(20));
         auto row3 = r.removeFromTop(36); hVel->setBounds(row3.removeFromLeft(140).reduced(2)); hKey->setBounds(row3.removeFromLeft(140).reduced(2)); hRnd->setBounds(row3.removeFromLeft(140).reduced(2));

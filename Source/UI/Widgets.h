@@ -594,7 +594,7 @@ struct EnvEditor : Component, Timer
     {
         g.setColour(col::panel2); g.fillRoundedRectangle(getLocalBounds().toFloat(), 4.f);
         auto ar = area(); const float k = drag >= 0 ? kPx : autoScale();
-        g.setColour(Colour(0x14ffffff)); for (int i = 0; i <= 4; ++i) g.drawHorizontalLine((int) (ar.getY() + ar.getHeight() * (float) i / 4.f), ar.getX(), ar.getRight());
+        g.setColour(col::ink.withAlpha(0.08f)); for (int i = 0; i <= 4; ++i) g.drawHorizontalLine((int) (ar.getY() + ar.getHeight() * (float) i / 4.f), ar.getX(), ar.getRight());
         const auto n = nodes(k); const float A = v(0), H = v(1), D = v(2), S = v(3), R = v(4), cv = v(5);
         auto Y = [&](float lv) { return ar.getBottom() - lv * ar.getHeight(); };
         Path p; p.startNewSubPath(ar.getX(), ar.getBottom()); p.lineTo(n.a);
@@ -605,7 +605,7 @@ struct EnvEditor : Component, Timer
         Path f(p); f.lineTo(n.r.x, ar.getBottom()); f.closeSubPath();
         g.setGradientFill(ColourGradient(colour.withAlpha(0.35f), 0.f, ar.getY(), colour.withAlpha(0.03f), 0.f, ar.getBottom(), false)); g.fillPath(f);
         g.setColour(colour); g.strokePath(p, PathStrokeType(2.f));
-        g.setColour(Colour(0x30ffffff)); for (auto pt : { n.a, n.h, n.d, n.s, n.r }) g.drawVerticalLine((int) pt.x, ar.getY(), ar.getBottom());
+        g.setColour(col::ink.withAlpha(0.19f)); for (auto pt : { n.a, n.h, n.d, n.s, n.r }) g.drawVerticalLine((int) pt.x, ar.getY(), ar.getBottom());
         auto dot = [&](Point<float> pt, bool sq, int id) { const float d2 = drag == id ? 12.f : 9.f; g.setColour(Colours::white); if (sq) g.fillRect(Rectangle<float>(d2, d2).withCentre(pt)); else g.fillEllipse(Rectangle<float>(d2, d2).withCentre(pt)); g.setColour(colour); g.drawEllipse(Rectangle<float>(d2 + 4.f, d2 + 4.f).withCentre(pt), 1.f); };
         dot(n.a, false, 0); dot(n.h, false, 1); dot(n.d, false, 2); dot(n.r, false, 4); dot(n.c, true, 5);
         g.setColour(col::dim); g.setFont(Font(FontOptions(10.f)));

@@ -190,7 +190,7 @@ struct IntroOverlay : Component
             g.setColour(col::accent); g.drawRoundedRectangle(hr, 6.f, 2.5f);
         }
         auto card = cardRect().toFloat();
-        g.setColour(Colour(0xff1a1b1f)); g.fillRoundedRectangle(card, 10.f);
+        g.setColour(col::panel); g.fillRoundedRectangle(card, 10.f);
         g.setGradientFill(ColourGradient(col::accent.withAlpha(0.35f), card.getX(), card.getY(), Colours::transparentBlack, card.getX(), card.getY() + 60.f, false));
         g.fillRoundedRectangle(card.withHeight(60.f), 10.f);
         g.setColour(col::accent); g.drawRoundedRectangle(card, 10.f, 1.5f);
@@ -243,6 +243,7 @@ public:
         volKnob = std::make_unique<Knob>(p.apvts, "m_gain", "VOL", " dB"); addAndMakeVisible(*volKnob);
         globalPg.onPanic = [this] { proc.panic(); kickBtn.setToggleState(false, dontSendNotification); playing = -1; };
         globalPg.onTour = [this] { intro.start(); };
+        globalPg.onSkin = [this](int i) { if (onSkin) onSkin(i); };
         globalPg.onSize = [this](int k) { static const int ws[] = { 1100, 1400, 1700, 2000 }, hs[] = { 760, 940, 1100, 1250 }; if (auto* ed = findParentComponentOfClass<AudioProcessorEditor>()) ed->setSize(ws[k], hs[k]); else if (auto* t = getTopLevelComponent()) t->setSize(ws[k], hs[k]); };
         addChildComponent(strip);
         addAndMakeVisible(helpBtn); addChildComponent(intro);
@@ -394,6 +395,7 @@ public:
         intro.setBounds(getLocalBounds());
     }
 
+    std::function<void(int)> onSkin;
 private:
     Look lnf;
     IntroOverlay intro; TextButton helpBtn { "?" };
@@ -414,17 +416,33 @@ private:
 
 HardKickEditor::HardKickEditor(HardKickProcessor& p) : AudioProcessorEditor(&p), proc(p)
 {
-    view = std::make_unique<hkui::MainView>(p);
-    addAndMakeVisible(*view);
+    hkui::applySkin(hkui::loadSkinIndex());
+    makeView();
     setResizable(true, true);
     setResizeLimits(1100, 760, 2400, 1500);
     setSize(1400, 940);
 }
 
 HardKickEditor::~HardKickEditor() = default;
+void HardKickEditor::makeView()
+{
+    view = std::make_unique<hkui::MainView>(proc);
+    addAndMakeVisible(*view);
+    static_cast<hkui::MainView*>(view.get())->onSkin = [this](int i)
+    {
+        hkui::saveSkinIndex(i);
+        juce::Component::SafePointer<HardKickEditor> sp(this);
+        juce::MessageManager::callAsync([sp, i]
+        {
+            if (sp == nullptr) return;
+            hkui::applySkin(i);
+            sp->view.reset(); sp->makeView(); sp->resized(); sp->repaint();
+        });
+    };
+}
 void HardKickEditor::paint(juce::Graphics& g)
 {
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff1a1b20), 0.f, 0.f, juce::Colour(0xff0e0f11), 0.f, (float) getHeight(), false));
+    g.setGradientFill(juce::ColourGradient(hkui::col::bg.interpolatedWith(hkui::col::ink, 0.03f), 0.f, 0.f, hkui::col::bg, 0.f, (float) getHeight(), false));
     g.fillAll();
 }
 void HardKickEditor::resized() { if (view != nullptr) view->setBounds(getLocalBounds()); }
