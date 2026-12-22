@@ -58,6 +58,7 @@ void HardKickProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     for (int i = 0; i < 8; ++i) fx.autoSrc[i] = &fxEff[i];
     master.prepare(sampleRate);
     limiter.prepare(sampleRate);
+    kmeter.prepare(sampleRate);
 }
 
 void HardKickProcessor::doReset()
@@ -110,7 +111,7 @@ void HardKickProcessor::renderBlock(float* L, float* R, int n, bool writeScope, 
         pl = std::max(pl, std::abs(L[i])); pr = std::max(pr, std::abs(R[i]));
         if (writeScope) { scope[(size_t) p].store(0.5f * (L[i] + R[i]), std::memory_order_relaxed); scopeSide[(size_t) p].store(0.5f * (L[i] - R[i]), std::memory_order_relaxed); p = (p + 1) % kScopeSize; }
     }
-    if (writeScope) scopePos.store(p, std::memory_order_release);
+    if (writeScope) { scopePos.store(p, std::memory_order_release); kmeter.process(L, R, n, meters); }
     peakL.store(pl); peakR.store(pr);
 }
 
@@ -146,6 +147,12 @@ void HardKickProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     if (pos < n) { stemPtrs(pos, useStems, sL, sR); engine.render(L + pos, R + pos, n - pos, useStems ? sL : nullptr, useStems ? sR : nullptr); }
     stemPtrs(0, useStems, sL, sR);
     renderBlock(L, R, n, true, useStems ? sL : nullptr, useStems ? sR : nullptr);
+    if (const int mm = monitorMode.load(std::memory_order_relaxed); mm != 0 && L != R)
+        for (int i = 0; i < n; ++i)
+        {
+            const float v = mm == 1 ? 0.5f * (L[i] + R[i]) : 0.5f * (L[i] - R[i]);
+            L[i] = R[i] = v;
+        }
 }
 
 juce::AudioProcessorEditor* HardKickProcessor::createEditor()
@@ -225,7 +232,8 @@ void HardKickProcessor::resetToDefaults()
 
 juce::StringArray HardKickProcessor::factoryPresetNames()
 {
-    return { "Init Kick", "Raw Hardstyle Kick", "Euphoric Kick", "Gated Punch Kick", "Rawstyle Screech Kick", "Long Tail Harmonic Kick", "Asym Crunch Kick", "Hybrid Reverb Kick", "Punch Shaper Kick", "Lo-Fi Crunch Kick", "Melodic Drop Kick", "Old School 2010 Kick", "Reverse Bass Kick" };
+    return { "Init Kick", "Raw Hardstyle Kick", "Euphoric Kick", "Gated Punch Kick", "Rawstyle Screech Kick", "Long Tail Harmonic Kick", "Asym Crunch Kick", "Hybrid Reverb Kick", "Punch Shaper Kick", "Lo-Fi Crunch Kick", "Melodic Drop Kick", "Old School 2010 Kick", "Reverse Bass Kick",
+             "Frenchcore Distorted", "Hardcore Gabber", "Uptempo Industrial", "Euphoric Wide Lead Tail", "Rawstyle Growl", "Sub Boom Intro", "Clean Tight Kick", "Hybrid Click Layer", "Bouncy Pumping Kick", "Wide Euphoric", "Distorted Chorus Kick", "Pitch Dive Screech", "Bright Tilt Raw", "Old School Gabber 90s", "Dark Rumble Kick", "Ring Metal Kick", "Short Gated Raw", "Modern Raw Mid Scoop", "Phased Atmosphere Kick", "Tape Warm Kick" };
 }
 
 void HardKickProcessor::applyFactoryPreset(int idx)
@@ -236,7 +244,9 @@ void HardKickProcessor::applyFactoryPreset(int idx)
     presetInfo = { factoryPresetDesc(idx), idx == 0 ? juce::String() : "Any (set Root)", idx == 0 ? juce::String() : "150-160", "Factory" };
     auto S = [this](const char* id, float v) { setParamReal(id, v); };
     auto add = [this](int type, std::initializer_list<std::pair<int, float>> ps)
-    { auto u = fx.add(type); for (auto& pr : ps) u->set(type == hk::FX_Punch ? hk::fxPunchToReverbIndex(pr.first) : pr.first, pr.second); return u; };
+    { auto u = fx.add(type); for (auto& pr : ps) u->set(type == hk::FX_Punch ? hk::fxPunchToReverbIndex(pr.first) : type == hk::FX_OTT ? hk::fxOttToCompIndex(pr.first) : pr.first, pr.second); return u; };
+
+    auto P = [this](int type, int presetIdx) { auto u = fx.add(type); hk::fxApplyPreset(*u, presetIdx); return u; };
 
     switch (idx)
     {
@@ -350,6 +360,67 @@ void HardKickProcessor::applyFactoryPreset(int idx)
             add(hk::FX_Conv, { { 0, 0.55f }, { 2, 9 }, { 3, 1.1f }, { 4, 0.3f }, { 5, 80 } });
             add(hk::FX_Clip, { { 0, 2 }, { 1, -1.0f } });
             break;
+
+        case 13: // Frenchcore Distorted
+            S("g_root", 31); S("pe_amt", 56); S("pe_time", 80); S("a_dec", 260); S("a_curve", -0.5f); S("o1_level", 0.9f); S("t_level", 0.25f); S("t_freq", 4800);
+            P(hk::FX_Dist, 1); add(hk::FX_Dist, { { 0, 14 }, { 1, 14 } }); P(hk::FX_Clip, 2); break;
+        case 14: // Hardcore Gabber
+            S("g_root", 30); S("pe_amt", 54); S("pe_time", 110); S("a_dec", 700); S("a_curve", -0.3f); S("o1_level", 0.85f); S("o2_on", 1); S("o2_level", 0.25f); S("o2_w1m", hk::W_Fold); S("o2_w1a", 0.35f);
+            P(hk::FX_Dist, 5); P(hk::FX_MbDist, 2); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
+        case 15: // Uptempo Industrial
+            S("g_root", 31); S("pe_amt", 50); S("pe_time", 100); S("a_dec", 380); S("a_curve", -0.4f); S("o1_level", 0.85f); S("n_on", 1); S("n_level", 0.1f); S("n_dec", 90); S("n_hp", 1800);
+            P(hk::FX_Dist, 4); P(hk::FX_Crush, 1); P(hk::FX_EQ, 1); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
+        case 16: // Euphoric Wide Lead Tail
+            S("g_root", 32); S("pe_amt", 38); S("pe_time", 95); S("a_dec", 900); S("a_curve", -0.2f); S("o1_level", 0.85f); S("o1_uni", 4); S("o1_det", 0.1f); S("o1_blend", 0.5f); S("s_on", 1); S("s_level", 0.3f); S("s_oct", -1);
+            P(hk::FX_Sat, 2); P(hk::FX_Chroma, 0); P(hk::FX_Conv, 1); P(hk::FX_Hyper, 1); P(hk::FX_Clip, 0); break;
+        case 17: // Rawstyle Growl
+            S("g_root", 30); S("pe_amt", 52); S("pe_time", 150); S("a_dec", 560); S("a_curve", -0.3f); S("o1_level", 0.85f); S("o2_on", 1); S("o2_level", 0.3f); S("o2_w1m", hk::W_Sync); S("o2_w1a", 0.3f);
+            P(hk::FX_Dist, 2); P(hk::FX_Formant, 0); P(hk::FX_MbDist, 3); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
+        case 18: // Sub Boom Intro
+            S("g_root", 29); S("pe_amt", 24); S("pe_time", 120); S("a_dec", 1400); S("a_curve", -0.15f); S("o1_level", 0.7f); S("s_on", 1); S("s_level", 0.6f); S("s_oct", -1); S("t_level", 0.15f);
+            P(hk::FX_Sat, 1); P(hk::FX_Clip, 3); break;
+        case 19: // Clean Tight Kick
+            S("g_root", 31); S("pe_amt", 44); S("pe_time", 70); S("a_dec", 320); S("a_curve", -0.45f); S("o1_level", 0.9f); S("t_level", 0.2f); S("t_freq", 5000);
+            P(hk::FX_Dist, 0); P(hk::FX_Comp, 0); P(hk::FX_Clip, 0); break;
+        case 20: // Hybrid Click Layer
+            S("g_root", 30); S("pe_amt", 48); S("pe_time", 120); S("a_dec", 450); S("a_curve", -0.35f); S("o1_level", 0.85f); S("t_level", 0.5f); S("t_freq", 6000); S("t_dec", 3);
+            P(hk::FX_Shaper, 0); P(hk::FX_Dist, 1); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
+        case 21: // Bouncy Pumping Kick
+            S("g_root", 31); S("pe_amt", 46); S("pe_time", 100); S("a_dec", 600); S("a_curve", -0.25f); S("o1_level", 0.85f); S("s_on", 1); S("s_level", 0.3f); S("s_oct", -1);
+            P(hk::FX_Dist, 3); P(hk::FX_Duck, 4); P(hk::FX_Comp, 1); P(hk::FX_Clip, 0); break;
+        case 22: // Wide Euphoric
+            S("g_root", 31); S("pe_amt", 40); S("pe_time", 90); S("a_dec", 520); S("a_curve", -0.3f); S("o1_level", 0.85f); S("o1_uni", 3); S("o1_det", 0.08f);
+            P(hk::FX_Dist, 8); P(hk::FX_Chroma, 3); P(hk::FX_Punch, 4); P(hk::FX_Widen, 0); P(hk::FX_Clip, 0); break;
+        case 23: // Distorted Chorus Kick
+            S("g_root", 30); S("pe_amt", 50); S("pe_time", 130); S("a_dec", 500); S("a_curve", -0.35f); S("o1_level", 0.85f); S("t_level", 0.25f);
+            P(hk::FX_Dist, 7); P(hk::FX_Chorus, 0); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
+        case 24: // Pitch Dive Screech
+            S("g_root", 31); S("pe_amt", 52); S("pe_time", 140); S("a_dec", 560); S("a_curve", -0.3f); S("o1_level", 0.85f);
+            P(hk::FX_Pitch, 1); P(hk::FX_Dist, 2); P(hk::FX_Comp, 5); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
+        case 25: // Tilt Bright Raw
+            S("g_root", 31); S("pe_amt", 50); S("pe_time", 120); S("a_dec", 420); S("a_curve", -0.35f); S("o1_level", 0.85f);
+            P(hk::FX_Dist, 1); P(hk::FX_EQ, 5); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
+        case 26: // Old School Gabber 90s
+            S("g_root", 33); S("pe_amt", 58); S("pe_time", 150); S("a_dec", 520); S("a_curve", -0.4f); S("o1_level", 0.9f);
+            P(hk::FX_Dist, 1); P(hk::FX_Decim, 3); P(hk::FX_Clip, 2); break;
+        case 27: // Dark Rumble Kick
+            S("g_root", 28); S("pe_amt", 36); S("pe_time", 130); S("a_dec", 1000); S("a_curve", -0.2f); S("o1_level", 0.85f); S("s_on", 1); S("s_level", 0.4f);
+            P(hk::FX_Sat, 4); P(hk::FX_Conv, 2); P(hk::FX_Filter, 0); P(hk::FX_Clip, 3); break;
+        case 28: // Ring Metal Kick
+            S("g_root", 31); S("pe_amt", 48); S("pe_time", 100); S("a_dec", 400); S("a_curve", -0.4f); S("o1_level", 0.85f);
+            P(hk::FX_Dist, 1); P(hk::FX_Ring, 1); P(hk::FX_EQ, 1); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
+        case 29: // Short Gated Raw
+            S("g_root", 30); S("pe_amt", 52); S("pe_time", 100); S("a_dec", 300); S("a_curve", -0.55f); S("o1_level", 0.9f); S("t_level", 0.35f); S("t_freq", 4500);
+            P(hk::FX_Dist, 5); P(hk::FX_Gate, 2); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
+        case 30: // Modern Raw Mid Scoop
+            S("g_root", 30); S("pe_amt", 51); S("pe_time", 140); S("a_dec", 540); S("a_curve", -0.3f); S("o1_level", 0.85f); S("o2_on", 1); S("o2_level", 0.25f); S("o2_pos", 0.5f);
+            P(hk::FX_MbDist, 0); P(hk::FX_EQ, 1); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
+        case 31: // Phased Atmosphere Kick
+            S("g_root", 31); S("pe_amt", 42); S("pe_time", 110); S("a_dec", 800); S("a_curve", -0.25f); S("o1_level", 0.85f);
+            P(hk::FX_Dist, 3); P(hk::FX_Phaser, 0); P(hk::FX_Reverb, 1); P(hk::FX_Clip, 0); break;
+        case 32: // Tape Warm Kick
+            S("g_root", 31); S("pe_amt", 42); S("pe_time", 100); S("a_dec", 480); S("a_curve", -0.3f); S("o1_level", 0.85f); S("t_level", 0.15f);
+            P(hk::FX_Sat, 2); P(hk::FX_Comp, 4); P(hk::FX_Clip, 3); break;
         default: break;
     }
 }
@@ -389,6 +460,26 @@ juce::String HardKickProcessor::factoryPresetDesc(int idx)
         case 10: return "Melodic drop kick with a tonal tail. Works best on the root note of the drop.";
         case 11: return "Old-school 2010 hardstyle kick, short and hard.";
         case 12: return "Kick for reverse-bass style tracks, with a reversed swell tail.";
+        case 13: return "French-style short and very distorted kick for fast, hard sections.";
+        case 14: return "Hardcore gabber kick with a long distorted body.";
+        case 15: return "Industrial kick with bit-crushed grit for uptempo.";
+        case 16: return "Euphoric kick with a wide, chroma-coloured tail.";
+        case 17: return "Rawstyle kick with a vocal growl formant.";
+        case 18: return "Very long sub boom for intros and breakdowns.";
+        case 19: return "Clean, tight and punchy kick without much distortion.";
+        case 20: return "Kick body with a strong click layer on top.";
+        case 21: return "Kick with built-in sidechain pumping.";
+        case 22: return "Wide euphoric kick with colour and reverb punch.";
+        case 23: return "Distorted kick thickened by a chorus.";
+        case 24: return "Screech kick with a pitch dive layer.";
+        case 25: return "Raw kick tilted towards the highs for more bite.";
+        case 26: return "90s gabber style kick with decimator crunch.";
+        case 27: return "Dark, rumbling kick with a harmonic tail.";
+        case 28: return "Kick with a metallic ring-modulated layer.";
+        case 29: return "Short gated raw kick, very tight.";
+        case 30: return "Modern raw kick with scooped mids and multiband distortion.";
+        case 31: return "Atmospheric kick with phaser and a big reverb.";
+        case 32: return "Warm tape-saturated kick, glued and smooth.";
     }
     return {};
 }
@@ -406,6 +497,132 @@ bool HardKickProcessor::loadPreset(const juce::File& f)
     auto par = f.getParentDirectory();
     presetInfo.folder = (par == presetsRoot()) ? juce::String() : par.getFileName();
     return true;
+}
+
+
+// ====================================================================== historial deshacer / rehacer
+void HardKickProcessor::historyTick()
+{
+    juce::MemoryBlock now; getStateInformation(now);
+    if (!hInit) { hCur = now; hInit = true; return; }
+    if (now.getSize() == hCur.getSize() && std::memcmp(now.getData(), hCur.getData(), now.getSize()) == 0) return;
+    hPast.push_back(hCur); if (hPast.size() > 80) hPast.erase(hPast.begin());
+    hFuture.clear(); hCur = now;
+}
+bool HardKickProcessor::undo()
+{
+    historyTick();
+    if (hPast.empty()) return false;
+    hFuture.push_back(hCur); hCur = hPast.back(); hPast.pop_back();
+    setStateInformation(hCur.getData(), (int) hCur.getSize());
+    juce::MemoryBlock norm; getStateInformation(norm); hCur = norm;
+    return true;
+}
+bool HardKickProcessor::redo()
+{
+    historyTick();
+    if (hFuture.empty()) return false;
+    hPast.push_back(hCur); hCur = hFuture.back(); hFuture.pop_back();
+    setStateInformation(hCur.getData(), (int) hCur.getSize());
+    juce::MemoryBlock norm; getStateInformation(norm); hCur = norm;
+    return true;
+}
+
+// ====================================================================== asistente de kick
+juce::StringArray HardKickProcessor::wizardStyles()
+{ return { "Raw Hardstyle", "Euphoric", "Rawstyle Screech", "Hardcore / Gabber", "Frenchcore", "Uptempo Industrial", "Reverse Bass", "Clean Modern" }; }
+
+void HardKickProcessor::applyWizard(int style, int punch, int dirt, int tail, int pitchClass)
+{
+    static const char* base[] = { "Raw Hardstyle Kick", "Euphoric Kick", "Rawstyle Screech Kick", "Hardcore Gabber", "Frenchcore Distorted", "Uptempo Industrial", "Reverse Bass Kick", "Clean Tight Kick" };
+    const auto names = factoryPresetNames();
+    const int idx = std::max(0, names.indexOf(base[juce::jlimit(0, 7, style)]));
+    applyFactoryPreset(idx);
+    presetName = "Wizard - " + wizardStyles()[juce::jlimit(0, 7, style)];
+    presetInfo.folder = {};
+    static const float tl[] = { 0.12f, 0.3f, 0.5f }, dr[] = { 4.f, 10.f, 17.f, 27.f }, dc[] = { 280.f, 480.f, 800.f, 1400.f };
+    setParamReal("t_level", tl[juce::jlimit(0, 2, punch)]);
+    setParamReal("a_dec", dc[juce::jlimit(0, 3, tail)]);
+    bool done = false;
+    for (auto& u : fx.snapshot()) if (u->type == hk::FX_Dist && !done) { u->set(1, dr[juce::jlimit(0, 3, dirt)]); done = true; }
+    if (!done && dirt > 0) { auto u = fx.add(hk::FX_Dist, 0); u->set(1, dr[juce::jlimit(0, 3, dirt)]); }
+    pitchClass = juce::jlimit(0, 11, pitchClass);
+    setParamReal("g_root", (float) (28 + ((pitchClass - 4 + 12) % 12)));
+    setParamReal("g_tune", 0.f);
+    tuneToNote(pitchClass);
+}
+
+// ====================================================================== comparador A/B
+void HardKickProcessor::abSelect(int slot)
+{
+    slot = juce::jlimit(0, 1, slot);
+    if (slot == abCur) return;
+    historyTick();
+    juce::MemoryBlock now; getStateInformation(now);
+    abSlot[abCur] = now; abCur = slot;
+    if (abSlot[slot].getSize() == 0) abSlot[slot] = now;
+    else setStateInformation(abSlot[slot].getData(), (int) abSlot[slot].getSize());
+    historyTick();
+}
+void HardKickProcessor::abCopyToOther() { juce::MemoryBlock now; getStateInformation(now); abSlot[1 - abCur] = now; }
+
+// ====================================================================== afinador
+float HardKickProcessor::tuneToNote(int pitchClass)
+{
+    float lastErr = 9999.f;
+    for (int pass = 0; pass < 3; ++pass)
+    {
+        const auto a = analyseKick();
+        if (!a.valid || a.f0 < 10.f) return 9999.f;
+        const double midi = 69.0 + 12.0 * std::log2((double) a.f0 / 440.0);
+        double target = std::round(midi);
+        if (pitchClass >= 0) target = std::round((midi - pitchClass) / 12.0) * 12.0 + pitchClass;
+        const double diff = target - midi;
+        lastErr = (float) (-diff * 100.0);
+        if (std::abs(diff) < 0.02) break;
+        const float cur = *apvts.getRawParameterValue("g_tune");
+        setParamReal("g_tune", juce::jlimit(-24.f, 24.f, cur + (float) diff));
+    }
+    return lastErr;
+}
+
+// ====================================================================== dado por zona
+juce::StringArray HardKickProcessor::zoneIds() { return { "o1_", "o2_", "o3_", "n_", "t_", "s_", "f1_", "f2_", "pe_", "a_", "fx" }; }
+
+void HardKickProcessor::randomizeZone(const juce::String& zone, float amount)
+{
+    static juce::Random rnd;
+    amount = juce::jlimit(0.f, 1.f, amount);
+    auto skip = [](const juce::String& id)
+    { return id.endsWith("_on") || id.endsWith("_inv") || id.contains("_src") || id.contains("_dst") || id.endsWith("_rmode") || id.endsWith("_level") || id.endsWith("_mode") || id.endsWith("_delay"); };
+    if (zone == "fx")
+    {
+        for (auto& u : fx.snapshot())
+        {
+            const auto& ps = hk::fxParams(u->type);
+            for (int i = 0; i < (int) ps.size(); ++i)
+            {
+                const auto& pi = ps[(size_t) i];
+                if (pi.kind != 0 || u->assign[i].load() != 0) continue;
+                const juce::String nm = pi.name.toLowerCase();
+                if (nm.contains("output") || nm.contains("gain") || nm.contains("mix") || nm.contains("volume") || nm.contains("level")) continue;
+                const float span = pi.mx - pi.mn; if (span <= 0.f) continue;
+                const float v = (u->get(i) - pi.mn) / span;
+                u->set(i, pi.mn + juce::jlimit(0.f, 1.f, v + (rnd.nextFloat() * 2.f - 1.f) * amount * 0.5f) * span);
+            }
+        }
+        return;
+    }
+    for (auto* par : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*>(par))
+        {
+            const juce::String id = rp->getParameterID();
+            if (!id.startsWith(zone) || skip(id)) continue;
+            if (dynamic_cast<juce::AudioParameterBool*>(rp) != nullptr) continue;
+            if (dynamic_cast<juce::AudioParameterChoice*>(rp) != nullptr || dynamic_cast<juce::AudioParameterInt*>(rp) != nullptr)
+            { if (rnd.nextFloat() < amount * 0.35f) rp->setValueNotifyingHost(rnd.nextFloat()); continue; }
+            rp->setValueNotifyingHost(juce::jlimit(0.f, 1.f, rp->getValue() + (rnd.nextFloat() * 2.f - 1.f) * amount * 0.5f));
+        }
 }
 
 // ====================================================================== estado

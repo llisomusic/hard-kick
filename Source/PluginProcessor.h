@@ -4,6 +4,7 @@
 #include "Params.h"
 #include "DSP/Engine.h"
 #include "FX/FxChain.h"
+#include "DSP/Meters.h"
 
 class HardKickProcessor : public juce::AudioProcessor
 {
@@ -70,6 +71,27 @@ public:
     void regenerate(float amount = 0.18f);
     bool undoRegenerate();
     int regenDepth() const { return (int) regenStack.size(); }
+    // ---- medidores en vivo del master (hilo de audio -> UI) y escucha Mid/Side
+    hk::LiveMeters meters;
+    void resetTruePeak() { meters.tp.store(0.f); }
+    std::atomic<int> monitorMode { 0 };      // 0 = estereo, 1 = solo Mid, 2 = solo Side (solo para escuchar; no afecta al export)
+    // ---- historial de deshacer / rehacer (instantaneas del estado; llamar a historyTick() desde la UI cada ~300 ms)
+    void historyTick();
+    bool undo(); bool redo();
+    bool canUndo() const { return !hPast.empty(); }
+    bool canRedo() const { return !hFuture.empty(); }
+    // ---- afinar el kick a una nota (pitchClass 0..11, o -1 = la mas cercana). Devuelve el error final en cents (o 9999 si falla).
+    float tuneToNote(int pitchClass = -1);
+    // ---- asistente de kick: elige un punto de partida segun estilo/punch/suciedad/cola y lo afina a la nota elegida
+    static juce::StringArray wizardStyles();
+    void applyWizard(int style, int punch, int dirt, int tail, int pitchClass);
+    // ---- comparador A/B (no se guarda en el estado del plugin)
+    int abCurrent() const { return abCur; }
+    void abSelect(int slot);
+    void abCopyToOther();
+    // ---- dado: aleatoriza una zona con una cantidad 0..1 alrededor del valor actual
+    static juce::StringArray zoneIds();
+    void randomizeZone(const juce::String& zone, float amount);
     struct ExportResult { bool ok = false; float seconds = 0.f; float peakDb = -100.f; juce::String error; };
     ExportResult exportKick(const juce::File& f, const ExportOptions& o);
     bool exportKick(const juce::File& f, float seconds, int note);
@@ -117,6 +139,9 @@ private:
     };
 
     std::vector<juce::MemoryBlock> regenStack; bool prepared = false;
+    std::vector<juce::MemoryBlock> hPast, hFuture; juce::MemoryBlock hCur; bool hInit = false;
+    hk::KMeter kmeter;
+    juce::MemoryBlock abSlot[2]; int abCur = 0;
     bool renderKickBuffer(const ExportOptions& o, juce::AudioBuffer<float>& out, int& total);
     juce::int64 noteSamples = (juce::int64) 1 << 40;   // muestras desde el ultimo note-on (hilo de audio)
     double sr = 44100.0;

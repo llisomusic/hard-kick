@@ -1,3 +1,5 @@
+#include <deque>
+#include <string>
 #include "FxChain.h"
 #include <juce_dsp/juce_dsp.h>
 
@@ -42,7 +44,10 @@ std::vector<FxParamInfo> buildInfo(int type)
             v = { F("Threshold", -60, 0, -18, -1e9f, "dB"), F("Ratio", 1, 20, 4, 4), F("Attack", 0.05f, 200, 10, 10, "ms"),
                   F("Release", 5, 1000, 120, 100, "ms"), F("Knee", 0, 24, 6, -1e9f, "dB"), F("Makeup", 0, 24, 0, -1e9f, "dB"),
                   F("Mix", 0, 1, 1), C("Detect", { "Peak", "RMS" }, 0),
-                  C("Type", { "Clean", "FET (punchy)", "Opto (smooth)", "Vari-Mu (vintage)" }, 0), F("SC High-pass", 20, 500, 20, 100, "Hz") }; break;
+                  C("Type", { "Clean", "FET (punchy)", "Opto (smooth)", "Vari-Mu (vintage)" }, 0), F("SC High-pass", 20, 500, 20, 100, "Hz"),
+                  C("Mode", { "Compressor", "OTT multiband" }, 0) };
+            for (auto p : buildInfo(FX_OTT)) { p.name = "OTT " + p.name; v.push_back(p); }   // indices 11..23 = parametros del modo OTT
+            break;
         case FX_OTT:
             v = { F("Depth", 0, 1, 1), F("Time", 0, 1, 0.5f), F("In", -12, 12, 0, -1e9f, "dB"), F("Out", -12, 12, 0, -1e9f, "dB"),
                   F("Low", -12, 12, 0, -1e9f, "dB"), F("Mid", -12, 12, 0, -1e9f, "dB"), F("High", -12, 12, 0, -1e9f, "dB"),
@@ -159,6 +164,7 @@ const juce::String& fxName(int type)
     return n[juce::jlimit(0, (int) FX_Count - 1, type)];
 }
 
+int fxOttToCompIndex(int i) { return 11 + juce::jlimit(0, 12, i); }
 int fxPunchToReverbIndex(int i) { static const int map[11] = { 0, 1, 9, 10, 4, 5, 6, 3, 11, 2, 12 }; return map[juce::jlimit(0, 10, i)]; }
 
 const char* fxCategory(int type)
@@ -347,14 +353,21 @@ private:
 };
 
 // ---------------------------------------------------------------- compresor
+std::shared_ptr<FxUnit> makeOttUnit();
 class CompUnit : public FxUnit
 {
 public:
-    explicit CompUnit(int t) : FxUnit(t) {}
-    void prepare(double s, int) override { sr = (float) s; reset(); }
-    void reset() override { envDb = -90.f; grDb = 0.f; rms = 0.f; scLp[0] = scLp[1] = 0.f; }
-    void process(float* L, float* R, int n, const FxContext&) override
+    explicit CompUnit(int t) : FxUnit(t) { ott = makeOttUnit(); }
+    void prepare(double s, int mb) override { sr = (float) s; ott->prepare(s, mb); reset(); }
+    void reset() override { ott->reset(); envDb = -90.f; grDb = 0.f; rms = 0.f; scLp[0] = scLp[1] = 0.f; }
+    void process(float* L, float* R, int n, const FxContext& cx) override
     {
+        if (get(10) > 0.5f)   // modo OTT multibanda: se delega en la unidad OTT
+        {
+            for (int i = 0; i < 13; ++i) ott->set(i, get(11 + i));
+            ott->process(L, R, n, cx);
+            return;
+        }
         const int ctype = (int) std::lround(get(8));
         const float thr = get(0), makeup = dbToGain(get(5)), mix = get(6);
         float ratio = std::max(1.f, get(1)), knee = get(4), atkMs = std::max(0.05f, get(2)), relMs = std::max(1.f, get(3));
@@ -388,6 +401,7 @@ public:
         }
     }
 private:
+    std::shared_ptr<FxUnit> ott;
     float sr = 44100.f, envDb = -90.f, grDb = 0.f, rms = 0.f, scLp[2] {};
 };
 
@@ -1544,6 +1558,7 @@ private:
     double sr = 44100.0; std::vector<float> dl[2]; int wp = 0, cnt = 0; Biquad flt[2][5]; Biquad rc[2][4]; float hpS[2] {}, lpS[2] {}, hpA = 0.1f, lpA = 0.3f; bool chordOn = false; int nChord = 4;
 };
 
+std::shared_ptr<FxUnit> makeOttUnit() { return std::make_shared<OttUnit>(FX_OTT); }
 std::shared_ptr<FxUnit> makePunchUnit() { return std::make_shared<PunchUnit>(FX_Punch); }
 
 } // namespace
@@ -1555,7 +1570,7 @@ std::shared_ptr<FxUnit> FxUnit::create(int type)
     {
         case FX_Dist: case FX_Clip: u = std::make_shared<DistUnit>(type); break;
         case FX_Comp: u = std::make_shared<CompUnit>(type); break;
-        case FX_OTT: u = std::make_shared<OttUnit>(type); break;
+        case FX_OTT: u = std::make_shared<CompUnit>(FX_Comp); break;   // compatibilidad: ahora es el modo OTT del Compresor
         case FX_Reverb: u = std::make_shared<ReverbUnit>(type); break;
         case FX_Punch: u = std::make_shared<ReverbUnit>(FX_Reverb); break;   // compatibilidad: ahora es el modo Punch del Reverb
         case FX_Delay: u = std::make_shared<DelayUnit>(type); break;
@@ -1583,6 +1598,7 @@ std::shared_ptr<FxUnit> FxUnit::create(int type)
         default: u = std::make_shared<UtilUnit>(FX_Util); break;
     }
     u->setDefaults();
+    if (type == FX_OTT) u->set(10, 1.f);
     if (type == FX_Punch)
     {
         const float d[13] = { 0.35f, 0.5f, 1.f, 0.35f, 0.f, 150.f, 9000.f, 0.f, 1.f, 180.f, 40.f, 0.3f, -30.f };
@@ -1605,7 +1621,19 @@ const std::vector<PresetDef>& presetDefs(int type)
     static const std::vector<PresetDef> clip { { "Soft Glue", "0:3 1:-1 2:0.6" }, { "Loud Hardstyle", "0:10 1:-0.3 2:0.2" }, { "Hard Brick", "0:14 1:-0.5 2:0.05" }, { "Gentle Touch", "0:2 1:-1 2:0.8" } };
     static const std::vector<PresetDef> comp { { "Punch Glue", "0:-14 1:3 2:20 3:100 8:1" }, { "Kick Squash", "0:-24 1:8 2:5 3:80 5:6 8:1" }, { "Smooth Opto", "0:-16 1:2.5 2:30 3:200 8:2" },
         { "Parallel Smash", "0:-30 1:10 2:1 3:60 5:8 6:0.4" }, { "Vintage Vari-Mu", "0:-18 1:3 2:15 3:150 8:3" } };
-    static const std::vector<PresetDef> ott { { "Classic OTT", "0:1" }, { "Gentle OTT", "0:0.4 9:0.6" }, { "Hard Squash", "0:1 10:2" }, { "Soft Glue", "0:0.35 10:1" }, { "Upward Only", "10:3" }, { "Bass Heavy", "4:4 6:-2" } };
+    static const std::vector<PresetDef> ottRaw { { "Classic OTT", "0:1" }, { "Gentle OTT", "0:0.4 9:0.6" }, { "Hard Squash", "0:1 10:2" }, { "Soft Glue", "0:0.35 10:1" }, { "Upward Only", "10:3" }, { "Bass Heavy", "4:4 6:-2" } };
+    static const std::vector<PresetDef> compAll = [&]
+    {
+        auto v = comp;
+        for (auto& p : ottRaw)
+        {
+            static std::deque<std::string> pool;   // los PresetDef guardan const char*: el texto debe vivir siempre
+            juce::String s = "10:1";
+            for (auto& t : juce::StringArray::fromTokens(p.vals, " ", "")) s << " " << (11 + t.upToFirstOccurrenceOf(":", false, false).getIntValue()) << ":" << t.fromFirstOccurrenceOf(":", false, false);
+            pool.push_back(("OTT - " + juce::String(p.name)).toStdString()); const char* nm = pool.back().c_str(); pool.push_back(s.toStdString()); v.push_back({ nm, pool.back().c_str() });
+        }
+        return v;
+    }();
     static const std::vector<PresetDef> rev { { "Bright Plate", "0:0.45 7:2 3:0.25" }, { "Cathedral", "0:0.9 7:3 3:0.35 4:30" }, { "Freeze Pad", "7:5 3:0.4" }, { "Punch - 80s Gate", "8:1 0:0.5 9:200 10:8 3:0.5" },
         { "Punch - Euphoric", "8:1 0:0.45 9:260 10:60 3:0.4 11:0.4" }, { "Punch - Long", "8:1 0:0.6 9:500 10:150 3:0.45" }, { "Punch - Raw Tail", "8:1 0:0.3 9:180 10:40 11:0.3 5:200" },
         { "Punch - Tight", "8:1 0:0.2 9:120 10:25 3:0.3" }, { "Small Room", "0:0.25 7:1 3:0.2" }, { "Warm Hall", "0:0.8 1:0.7 3:0.3" } };
@@ -1640,7 +1668,7 @@ const std::vector<PresetDef>& presetDefs(int type)
     switch (type)
     {
         case FX_Chroma: return chr;
-        case FX_Dist: return dist; case FX_Clip: return clip; case FX_Comp: return comp; case FX_OTT: return ott; case FX_Reverb: case FX_Punch: return rev;
+        case FX_Dist: return dist; case FX_Clip: return clip; case FX_Comp: case FX_OTT: return compAll; case FX_Reverb: case FX_Punch: return rev;
         case FX_Delay: return del; case FX_Chorus: return cho; case FX_Flanger: return fla; case FX_Phaser: return pha; case FX_Filter: return fil; case FX_EQ: return eq;
         case FX_Util: return util; case FX_Conv: return conv; case FX_Shaper: return shp; case FX_Decim: return dec; case FX_Gate: return gat; case FX_Limiter: return lim;
         case FX_Trem: return trm; case FX_MS: return ms; case FX_Ring: return rng; case FX_Hyper: return hyp; case FX_MbDist: return mb; case FX_Pitch: return pit;
@@ -1688,7 +1716,7 @@ void FxChain::prepare(double s, int mb)
     cached = current;
 }
 
-void FxChain::reset() { for (auto& u : snapshot()) u->reset(); }
+void FxChain::reset() { for (auto& u : snapshot()) { u->reset(); u->quietRun = 0; } }
 
 int FxChain::splitMask()
 {
@@ -1726,6 +1754,17 @@ void FxChain::applyAutomation(FxUnit* u)
 }
 
 void FxChain::runUnit(FxUnit* u, float* L, float* R, int c, int offset, const FxContext& cx)
+{
+    // ahorro de CPU: si la entrada lleva 10 s en silencio absoluto y el efecto ya no emite nada, no se procesa hasta que vuelva la señal
+    float pin = 0.f; for (int i = 0; i < c; ++i) pin = std::max(pin, std::max(std::abs(L[i]), std::abs(R[i])));
+    const bool silentIn = pin < 1.0e-7f;
+    if (silentIn && u->quietRun > (int) (10.0 * sr)) return;
+    runUnitInner(u, L, R, c, offset, cx);
+    if (silentIn) { float po = 0.f; for (int i = 0; i < c; ++i) po = std::max(po, std::max(std::abs(L[i]), std::abs(R[i]))); u->quietRun = po < 1.0e-7f ? u->quietRun + c : 0; }
+    else u->quietRun = 0;
+}
+
+void FxChain::runUnitInner(FxUnit* u, float* L, float* R, int c, int offset, const FxContext& cx)
 {
     if (u->envOn.load(std::memory_order_relaxed) && (int) envDry[0].size() >= c)
     {
@@ -1867,9 +1906,11 @@ void FxChain::fromValueTree(const juce::ValueTree& t)
         u->prepare(sr, maxBlock);
         u->bypass.store((bool) n.getProperty("bypass"));
         const auto toks = juce::StringArray::fromTokens(n.getProperty("params").toString(), " ", "");
+        const bool oldOtt = type == FX_OTT;
         const bool oldPunch = type == FX_Punch;   // presets antiguos: Reverb Punch -> Reverb en modo Punch
-        for (int i = 0; i < toks.size() && i < kFxParams; ++i) { if (oldPunch) { if (i < 11) u->set(fxPunchToReverbIndex(i), toks[i].getFloatValue()); } else u->set(i, toks[i].getFloatValue()); }
-        { const auto at = juce::StringArray::fromTokens(n.getProperty("assign").toString(), " ", ""); for (int i = 0; i < at.size() && i < kFxParams; ++i) u->assign[oldPunch ? fxPunchToReverbIndex(i) : i].store(at[i].getIntValue()); }
+        for (int i = 0; i < toks.size() && i < kFxParams; ++i) { if (oldPunch) { if (i < 11) u->set(fxPunchToReverbIndex(i), toks[i].getFloatValue()); } else if (oldOtt) { if (i < 13) u->set(fxOttToCompIndex(i), toks[i].getFloatValue()); } else u->set(i, toks[i].getFloatValue()); }
+        if (oldOtt) u->set(10, 1.f);
+        { const auto at = juce::StringArray::fromTokens(n.getProperty("assign").toString(), " ", ""); for (int i = 0; i < at.size() && i < kFxParams; ++i) u->assign[oldPunch ? fxPunchToReverbIndex(i) : oldOtt ? fxOttToCompIndex(i) : i].store(at[i].getIntValue()); }
         u->extra = n.getProperty("extra").toString(); u->restoreExtra();
         if (n.hasProperty("srcMask")) u->srcMask.store((int) n.getProperty("srcMask") & 63);
         if ((bool) n.getProperty("envOn")) { u->envOn.store(true); u->envTime.store((float) n.getProperty("envTime")); u->envCurve.fromString(n.getProperty("envCurve").toString()); }

@@ -15,6 +15,7 @@ enum FxType { FX_Dist, FX_Clip, FX_Comp, FX_OTT, FX_Reverb, FX_Punch, FX_Delay, 
 // categoria del menu "+ ADD FX" (FX_Punch ya no se ofrece: es el modo Punch del Reverb)
 const char* fxCategory(int type);
 int fxPunchToReverbIndex(int i);
+int fxOttToCompIndex(int i);          // presets antiguos: parametro i del OTT -> indice en el Compresor (modo OTT)
 juce::StringArray fxPresetNames(int type);          // presets de un tipo de efecto (orden de definicion)
 void fxApplyPreset(class FxUnit& u, int index);   // indice de parametro del antiguo Reverb Punch -> Reverb (modo Punch)
 
@@ -46,6 +47,7 @@ public:
     float get(int i) const noexcept { return p[i].load(std::memory_order_relaxed); }
     void set(int i, float v) noexcept { p[i].store(v, std::memory_order_relaxed); }
     // Mix Envelope: curva (tiempo desde la nota) que mezcla seco/efecto, p.ej. para un Reverb Punch que solo suena al inicio
+    int quietRun = 0;                        // muestras seguidas con entrada y salida en silencio (solo hilo de audio)
     std::atomic<int> srcMask { 63 };        // fuentes que entran en este efecto: bit0..5 = Osc1, Osc2, Osc3, Noise, Transient, Sub
     std::atomic<bool> envOn { false };
     std::atomic<float> envTime { 400.f };   // ms que abarca la curva
@@ -99,6 +101,7 @@ public:
 private:
     void applyAutomation(FxUnit* u);
     void runUnit(FxUnit* u, float* L, float* R, int c, int offset, const FxContext& cx);
+    void runUnitInner(FxUnit* u, float* L, float* R, int c, int offset, const FxContext& cx);
     void publish(std::shared_ptr<Vec> v);
     double sr = 44100.0; int maxBlock = 512;
     std::shared_ptr<const Vec> current;

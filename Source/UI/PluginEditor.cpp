@@ -54,7 +54,7 @@ struct InflatorPanel : Panel
 
 struct KickInfoPanel : Panel
 {
-    HardKickProcessor& proc; TextButton btn { "ANALYZE" }; Label key, freq, len, peak, lufsI, lufsM; Label cap[6];
+    HardKickProcessor& proc; TextButton btn { "ANALYZE" }, tuneBtn { "TUNE TO NOTE  v" }; Label key, freq, len, peak, lufsI, lufsM; Label cap[6];
     explicit KickInfoPanel(HardKickProcessor& p) : Panel("KICK ANALYSIS"), proc(p)
     {
         addAndMakeVisible(btn);
@@ -67,6 +67,22 @@ struct KickInfoPanel : Panel
             cap[i].setText(names[i], dontSendNotification); cap[i].setFont(Font(FontOptions(10.f, Font::bold))); cap[i].setColour(Label::textColourId, col::dim); cap[i].setJustificationType(Justification::centred);
         }
         btn.onClick = [this] { analyse(); };
+        addAndMakeVisible(tuneBtn);
+        tuneBtn.setTooltip("Tunes the kick (Master Tune) so its body lands exactly on a note. Hardstyle kicks should be in key with the track.");
+        tuneBtn.onClick = [this]
+        {
+            PopupMenu m; m.addItem(100, "Nearest note (fix the cents)"); m.addSeparator();
+            static const char* nn[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+            for (int i = 0; i < 12; ++i) m.addItem(1 + i, String("Tune to ") + nn[i]);
+            m.showMenuAsync(PopupMenu::Options().withTargetComponent(&tuneBtn), [this](int r)
+            {
+                if (r == 0) return;
+                MouseCursor::showWaitCursor(); proc.historyTick();
+                const float err = proc.tuneToNote(r == 100 ? -1 : r - 1);
+                proc.historyTick(); MouseCursor::hideWaitCursor(); analyse();
+                if (err > 9000.f) AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, "Tune", "Could not detect the pitch of this kick (is it silent?).");
+            });
+        };
     }
     void analyse()
     {
@@ -81,22 +97,89 @@ struct KickInfoPanel : Panel
     }
     void resized() override
     {
-        auto r = body(); btn.setBounds(r.removeFromRight(110).reduced(4, 10));
+        auto r = body(); { auto side = r.removeFromRight(130); btn.setBounds(side.removeFromTop(side.getHeight() / 2).reduced(4, 2)); tuneBtn.setBounds(side.reduced(4, 2)); }
         Label* v[] = { &key, &freq, &len, &peak, &lufsI, &lufsM };
         const int w = r.getWidth() / 6;
         for (int i = 0; i < 6; ++i) { auto c = Rectangle<int>(r.getX() + i * w, r.getY(), w, r.getHeight()); cap[i].setBounds(c.removeFromTop(16)); v[i]->setBounds(c); }
     }
 };
 
+// medidores en vivo + escucha Mid/Side
+struct MeterPanel : Panel, Timer
+{
+    HardKickProcessor& proc; TextButton mon[3] { TextButton("STEREO"), TextButton("MID"), TextButton("SIDE") }, resetBtn { "RESET PEAK" };
+    explicit MeterPanel(HardKickProcessor& p) : Panel("LIVE METERS  /  LISTEN"), proc(p)
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            mon[i].setClickingTogglesState(true); mon[i].setRadioGroupId(5151); mon[i].setToggleState(i == p.monitorMode.load(), dontSendNotification);
+            mon[i].setColour(TextButton::buttonOnColourId, i == 0 ? col::accent : col::warn); addAndMakeVisible(mon[i]);
+            mon[i].onClick = [this, i] { proc.monitorMode = i; repaint(); };
+        }
+        mon[0].setTooltip("Normal stereo output"); mon[1].setTooltip("Listen to the MID only (L+R)/2 - mono content, where the kick lives");
+        mon[2].setTooltip("Listen to the SIDE only (L-R)/2 - what makes the sound wide. Only for monitoring: export is not affected.");
+        addAndMakeVisible(resetBtn); resetBtn.onClick = [this] { proc.resetTruePeak(); };
+        startTimerHz(20);
+    }
+    ~MeterPanel() override { proc.monitorMode = 0; }   // nunca dejar el plugin en Mid/Side al cerrar la ventana
+    void timerCallback() override { if (isShowing()) repaint(); }
+    void resized() override
+    {
+        auto r = body(); auto row = r.removeFromBottom(26);
+        for (auto& b : mon) b.setBounds(row.removeFromLeft(80).reduced(2, 2));
+        resetBtn.setBounds(row.removeFromRight(100).reduced(2, 2));
+    }
+    static String db(float v) { return v <= -99.f ? String("-inf") : String(v, 1); }
+    void paintOverChildren(Graphics& g) override
+    {
+        auto r = body().withTrimmedBottom(28).toFloat();
+        const float lm = proc.meters.lufsM.load(), ls = proc.meters.lufsS.load(), corr = proc.meters.corr.load();
+        const float tp = Decibels::gainToDecibels(proc.meters.tp.load(), -100.f);
+        auto cell = [&](Rectangle<float> c, const String& cap, const String& val, Colour colr)
+        {
+            g.setColour(col::dim); g.setFont(Font(FontOptions(10.f, Font::bold))); g.drawText(cap, c.removeFromTop(13.f), Justification::centred);
+            g.setColour(colr); g.setFont(Font(FontOptions(19.f, Font::bold))); g.drawText(val, c, Justification::centred);
+        };
+        const float w = r.getWidth() * 0.55f / 3.f;
+        cell(r.removeFromLeft(w), "LUFS MOMENTARY", db(lm), col::accent2);
+        cell(r.removeFromLeft(w), "LUFS SHORT (3 s)", db(ls), col::accent2);
+        cell(r.removeFromLeft(w), "TRUE PEAK dBTP", db(tp), tp > -0.1f ? col::warn : col::accent2);
+        // correlacion + barras RMS
+        auto c = r.reduced(10.f, 0.f);
+        g.setColour(col::dim); g.setFont(Font(FontOptions(10.f, Font::bold)));
+        g.drawText("-1      PHASE CORRELATION      +1", c.removeFromTop(13.f), Justification::centred);
+        auto cb = c.removeFromTop(13.f);
+        g.setColour(col::knobTrack); g.fillRoundedRectangle(cb, 3.f);
+        const float cx = cb.getCentreX(); const float px = cx + juce::jlimit(-1.f, 1.f, corr) * cb.getWidth() * 0.5f;
+        g.setColour(corr < 0.f ? col::warn : col::accent); g.fillRect(Rectangle<float>(jmin(cx, px), cb.getY(), std::abs(px - cx), cb.getHeight()));
+        g.setColour(col::text); g.drawVerticalLine((int) cx, cb.getY(), cb.getBottom());
+        c.removeFromTop(4.f);
+        g.setColour(col::dim); g.drawText("LEVEL  L / R (RMS)", c.removeFromTop(13.f), Justification::centred);
+        const float rl = Decibels::gainToDecibels(proc.meters.rmsL.load(), -80.f), rr = Decibels::gainToDecibels(proc.meters.rmsR.load(), -80.f);
+        for (int k = 0; k < 2; ++k)
+        {
+            auto b = c.removeFromTop(10.f); c.removeFromTop(2.f);
+            g.setColour(col::knobTrack); g.fillRoundedRectangle(b, 2.f);
+            const float f = jlimit(0.f, 1.f, ((k == 0 ? rl : rr) + 60.f) / 60.f);
+            g.setColour(f > 0.95f ? col::warn : col::accent2.withAlpha(0.85f)); g.fillRoundedRectangle(b.withWidth(b.getWidth() * f), 2.f);
+        }
+        if (proc.monitorMode.load() != 0)
+        {
+            g.setColour(col::warn); g.setFont(Font(FontOptions(11.f, Font::bold)));
+            g.drawText(proc.monitorMode.load() == 1 ? "LISTENING TO MID ONLY" : "LISTENING TO SIDE ONLY", getLocalBounds().withTrimmedTop(2).withTrimmedRight(30), Justification::topRight);
+        }
+    }
+};
+
 struct MasterPage : Component
 {
-    UtilityPanel util; InflatorPanel infl; LimiterPanel lim; KickInfoPanel info;
+    UtilityPanel util; InflatorPanel infl; LimiterPanel lim; KickInfoPanel info; MeterPanel meters;
     ScopeView scope; SpectrumView spec; TextButton mB { "MID" }, sB { "SIDE" }, bB { "MID + SIDE" };
     Panel scopeP { "OSCILLOSCOPE" }, specP { "SPECTRUM" };
     bool analysed = false;
-    explicit MasterPage(HardKickProcessor& p) : util(p), infl(p), lim(p), info(p), scope(p), spec(p)
+    explicit MasterPage(HardKickProcessor& p) : util(p), infl(p), lim(p), info(p), meters(p), scope(p), spec(p)
     {
-        addAndMakeVisible(util); addAndMakeVisible(infl); addAndMakeVisible(lim); addAndMakeVisible(info); addAndMakeVisible(scopeP); addAndMakeVisible(specP);
+        addAndMakeVisible(util); addAndMakeVisible(infl); addAndMakeVisible(lim); addAndMakeVisible(info); addAndMakeVisible(meters); addAndMakeVisible(scopeP); addAndMakeVisible(specP);
         addAndMakeVisible(scope); addAndMakeVisible(spec);
         spec.mode = 2;
         int k = 0; for (auto* b : { &mB, &sB, &bB })
@@ -116,6 +199,7 @@ struct MasterPage : Component
         infl.setBounds(left.removeFromTop((int) (h * 0.30f)).reduced(3));
         lim.setBounds(left.reduced(3));
         info.setBounds(r.removeFromTop(86).reduced(3));
+        meters.setBounds(r.removeFromTop(134).reduced(3));
         auto top = r.removeFromTop((int) (r.getHeight() * 0.5f)).reduced(3);
         scopeP.setBounds(top); scope.setBounds(top.reduced(6).withTrimmedTop(20));
         auto bot = r.reduced(3);
@@ -222,10 +306,20 @@ public:
         saveBtn.onClick = [this] { openBrowser(); }; loadBtn.onClick = [this] { openBrowser(); };
         saveBtn.setTooltip("Open the preset browser: save into your own folders, add info (note, BPM, description)");
         exportBtn.onClick = [this] { exportWav(); };
-        for (auto* b : { &prevBtn, &nextBtn, &saveBtn, &loadBtn, &exportBtn, &kickBtn, &regenBtn, &undoBtn }) addAndMakeVisible(*b);
-        regenBtn.setTooltip("Keeps a copy of your sound and creates a similar variation. UNDO goes back."); undoBtn.setEnabled(false);
-        regenBtn.onClick = [this] { proc.regenerate(0.18f); undoBtn.setEnabled(true); };
-        undoBtn.onClick = [this] { proc.undoRegenerate(); undoBtn.setEnabled(proc.regenDepth() > 0); };
+        for (auto* b : { &prevBtn, &nextBtn, &loadBtn, &exportBtn, &kickBtn, &regenBtn, &undoBtn, &redoBtn, &abBtn[0], &abBtn[1], &abCopyBtn }) addAndMakeVisible(*b);
+        regenBtn.setTooltip("Creates a similar variation of your sound. UNDO (Ctrl+Z) goes back, REDO (Ctrl+Y) forward.");
+        undoBtn.setTooltip("Undo the last change (Ctrl+Z). Works for every knob, FX and preset change."); redoBtn.setTooltip("Redo (Ctrl+Y)");
+        undoBtn.setEnabled(false); redoBtn.setEnabled(false);
+        regenBtn.onClick = [this] { proc.historyTick(); proc.regenerate(0.18f); proc.historyTick(); };
+        undoBtn.onClick = [this] { proc.undo(); refreshAfterState(); };
+        redoBtn.onClick = [this] { proc.redo(); refreshAfterState(); };
+        for (int k = 0; k < 2; ++k)
+        {
+            abBtn[k].setClickingTogglesState(true); abBtn[k].setRadioGroupId(9191); abBtn[k].setToggleState(k == 0, dontSendNotification);
+            abBtn[k].setTooltip("A/B compare: two versions of your sound. Click to switch; the first time B starts as a copy of A.");
+            abBtn[k].onClick = [this, k] { proc.abSelect(k); refreshAfterState(); };
+        }
+        abCopyBtn.setTooltip("Copy the current side (A or B) onto the other one"); abCopyBtn.onClick = [this] { proc.abCopyToOther(); };
         kickBtn.onStateChange = [this]
         {
             if (kickBtn.isDown() && playing < 0) { playing = (int) rawParam(proc.apvts, "g_root"); proc.keyState.noteOn(1, playing, 1.f); }
@@ -243,6 +337,7 @@ public:
         volKnob = std::make_unique<Knob>(p.apvts, "m_gain", "VOL", " dB"); addAndMakeVisible(*volKnob);
         globalPg.onPanic = [this] { proc.panic(); kickBtn.setToggleState(false, dontSendNotification); playing = -1; };
         globalPg.onTour = [this] { intro.start(); };
+        globalPg.onWizard = [this] { runKickWizard(proc, [this] { refreshAfterState(); }); };
         globalPg.onSkin = [this](int i) { if (onSkin) onSkin(i); };
         globalPg.onSize = [this](int k) { static const int ws[] = { 1100, 1400, 1700, 2000 }, hs[] = { 760, 940, 1100, 1250 }; if (auto* ed = findParentComponentOfClass<AudioProcessorEditor>()) ed->setSize(ws[k], hs[k]); else if (auto* t = getTopLevelComponent()) t->setSize(ws[k], hs[k]); };
         addChildComponent(strip);
@@ -361,6 +456,17 @@ public:
     void timerCallback() override
     {
         if (presetBox.getText() != proc.presetName) presetBox.setText(proc.presetName, dontSendNotification);
+        // historial: se anota el estado cuando no hay un raton arrastrando (cada ~300 ms)
+        if (++histTick >= 3 && !ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown()) { histTick = 0; proc.historyTick(); }
+        undoBtn.setEnabled(proc.canUndo()); redoBtn.setEnabled(proc.canRedo());
+        for (int k = 0; k < 2; ++k) if (abBtn[k].getToggleState() != (proc.abCurrent() == k)) abBtn[k].setToggleState(proc.abCurrent() == k, dontSendNotification);
+    }
+    void refreshAfterState() { fxPage.refreshState(); repaint(); }
+    bool keyPressed(const KeyPress& k) override
+    {
+        if (k.getModifiers().isCommandDown() && k.getKeyCode() == 'Z') { if (k.getModifiers().isShiftDown()) proc.redo(); else proc.undo(); refreshAfterState(); return true; }
+        if (k.getModifiers().isCommandDown() && k.getKeyCode() == 'Y') { proc.redo(); refreshAfterState(); return true; }
+        return false;
     }
 
     void paint(Graphics& g) override
@@ -374,15 +480,17 @@ public:
     {
         auto r = getLocalBounds();
         auto bar = r.removeFromTop(48).reduced(8, 7);
-        titleLbl.setBounds(bar.removeFromLeft(118));
-        prevBtn.setBounds(bar.removeFromLeft(26)); presetBox.setBounds(bar.removeFromLeft(190).reduced(2, 0)); nextBtn.setBounds(bar.removeFromLeft(26));
+        titleLbl.setBounds(bar.removeFromLeft(112));
+        prevBtn.setBounds(bar.removeFromLeft(26)); presetBox.setBounds(bar.removeFromLeft(176).reduced(2, 0)); nextBtn.setBounds(bar.removeFromLeft(26));
         bar.removeFromLeft(6);
-        saveBtn.setBounds(bar.removeFromLeft(50).reduced(2, 0)); loadBtn.setBounds(bar.removeFromLeft(50).reduced(2, 0));
-        regenBtn.setBounds(bar.removeFromLeft(100).reduced(2, 0)); undoBtn.setBounds(bar.removeFromLeft(56).reduced(2, 0));
-        exportBtn.setBounds(bar.removeFromRight(110).reduced(2, 0));
+        loadBtn.setBounds(bar.removeFromLeft(62).reduced(2, 0));
+        regenBtn.setBounds(bar.removeFromLeft(62).reduced(2, 0)); undoBtn.setBounds(bar.removeFromLeft(46).reduced(2, 0)); redoBtn.setBounds(bar.removeFromLeft(46).reduced(2, 0));
+        bar.removeFromLeft(4);
+        abBtn[0].setBounds(bar.removeFromLeft(24).reduced(1, 0)); abBtn[1].setBounds(bar.removeFromLeft(24).reduced(1, 0)); abCopyBtn.setBounds(bar.removeFromLeft(22).reduced(1, 0));
+        exportBtn.setBounds(bar.removeFromRight(100).reduced(2, 0));
         volKnob->setBounds(bar.removeFromRight(60));
         helpBtn.setBounds(bar.removeFromRight(32).reduced(2, 0));
-        kickBtn.setBounds(bar.removeFromRight(80).reduced(2, 0));
+        kickBtn.setBounds(bar.removeFromRight(66).reduced(2, 0));
         bar.removeFromRight(10);
         const int tw = jmin(88, bar.getWidth() / 8);
         const int total = tw * 8;
@@ -402,7 +510,8 @@ private:
     HardKickProcessor& proc;
     Label titleLbl;
     ComboBox presetBox; std::vector<int> presetOrder;
-    TextButton prevBtn { "<" }, nextBtn { ">" }, saveBtn { "Save" }, loadBtn { "Presets" }, exportBtn { "Export WAV" }, kickBtn { "KICK" }, regenBtn { "REGENERATE" }, undoBtn { "UNDO" };
+    TextButton prevBtn { "<" }, nextBtn { ">" }, saveBtn { "Save" }, loadBtn { "Presets" }, exportBtn { "Export WAV" }, kickBtn { "KICK" }, regenBtn { "REGEN" }, undoBtn { "UNDO" }, redoBtn { "REDO" }, abBtn[2] { TextButton("A"), TextButton("B") }, abCopyBtn { ">" };
+    int histTick = 0;
     TextButton tabs[8];
     SoundPage sound; EnvPage env; LfoPage lfoPg; ModPage mod; FxPage fxPage; MasterPage masterPg; MixPage mixPg; GlobalPage globalPg; MiniStrip strip;
     std::unique_ptr<Knob> volKnob;

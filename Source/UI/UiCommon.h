@@ -394,6 +394,26 @@ struct Panel : Component
     std::vector<std::unique_ptr<Component>> owned;
     explicit Panel(const String& t = {}) : title(t) {}
 
+    // dado: aleatoriza la zona con una cantidad elegida en un menu
+    std::function<void(float)> onDice;
+    Rectangle<int> diceRect() const { return { getWidth() - 24, 2, 18, 16 }; }
+    static void showDiceMenu(Component* target, std::function<void(float)> apply)
+    {
+        PopupMenu m; m.addSectionHeader("Randomize (around the current sound)");
+        m.addItem(1, "Subtle  (10%)"); m.addItem(2, "Medium  (30%)"); m.addItem(3, "Wild  (65%)"); m.addItem(4, "Insane  (100%)");
+        m.showMenuAsync(PopupMenu::Options().withTargetComponent(target), [apply](int r) { static const float a[] = { 0.f, 0.1f, 0.3f, 0.65f, 1.f }; if (r >= 1 && r <= 4 && apply) apply(a[r]); });
+    }
+    static void drawDice(Graphics& g, Rectangle<float> d, Colour c)
+    {
+        g.setColour(c.withAlpha(0.18f)); g.fillRoundedRectangle(d, 3.f);
+        g.setColour(c.withAlpha(0.85f)); g.drawRoundedRectangle(d, 3.f, 1.f);
+        const float s = d.getWidth() * 0.2f, cx = d.getCentreX(), cy = d.getCentreY();
+        for (auto p : { Point<float>(-1, -1), Point<float>(1, -1), Point<float>(0, 0), Point<float>(-1, 1), Point<float>(1, 1) })
+            g.fillEllipse(cx + p.x * s * 1.3f - 1.2f, cy + p.y * s * 1.3f - 1.2f, 2.4f, 2.4f);
+    }
+    void mouseUp(const MouseEvent& e) override { if (onDice && e.mouseWasClicked() && diceRect().contains(e.getPosition())) showDiceMenu(this, onDice); }
+    void mouseMove(const MouseEvent& e) override { setMouseCursor(onDice && diceRect().contains(e.getPosition()) ? MouseCursor::PointingHandCursor : MouseCursor::NormalCursor); }
+
     template <typename T, typename... Args>
     T& add(Args&&... args)
     {
@@ -416,12 +436,41 @@ struct Panel : Component
             g.setColour(accent); g.fillRect(h.getX() + 6.f, h.getY() + 6.f, 2.f, 9.f);
             g.setColour(col::text.withAlpha(0.85f)); g.setFont(Font(FontOptions(11.f, Font::bold)));
             g.drawText(title.toUpperCase(), 14, 2, getWidth() - 24, 16, Justification::left);
+            if (onDice) drawDice(g, diceRect().toFloat(), accent);
         }
         g.setColour(col::line); g.drawRoundedRectangle(r.reduced(0.5f), 3.f, 1.f);
         g.setColour(col::ink.withAlpha(0.06f)); g.drawLine(r.getX() + 2.f, r.getY() + 1.5f, r.getRight() - 2.f, r.getY() + 1.5f, 1.f);
     }
     Rectangle<int> body() const { return getLocalBounds().reduced(6).withTrimmedTop(title.isNotEmpty() ? 20 : 0); }
 };
+
+
+// asistente de kick: 5 preguntas y deja un punto de partida afinado a la nota elegida
+inline void runKickWizard(HardKickProcessor& proc, std::function<void()> done = {})
+{
+    auto* w = new AlertWindow("Kick wizard", "Answer 5 quick questions and HardKick builds a starting point, tuned to your key.", MessageBoxIconType::NoIcon);
+    w->addComboBox("style", HardKickProcessor::wizardStyles(), "1. Style");
+    w->addComboBox("punch", { "Soft click", "Medium click", "Hard click" }, "2. Punch (transient click)");
+    w->addComboBox("dirt", { "Clean", "Warm", "Dirty", "Destroyed" }, "3. Distortion");
+    w->addComboBox("tail", { "Short", "Medium", "Long", "Huge" }, "4. Tail length");
+    w->addComboBox("key", { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, "5. Key of your track");
+    w->getComboBoxComponent("punch")->setSelectedItemIndex(1); w->getComboBoxComponent("dirt")->setSelectedItemIndex(2);
+    w->getComboBoxComponent("tail")->setSelectedItemIndex(1); w->getComboBoxComponent("key")->setSelectedItemIndex(5);
+    w->addButton("Create kick", 1); w->addButton("Cancel", 0);
+    w->enterModalState(true, ModalCallbackFunction::create([&proc, w, done](int r)
+    {
+        if (r == 1)
+        {
+            MouseCursor::showWaitCursor(); proc.historyTick();
+            proc.applyWizard(w->getComboBoxComponent("style")->getSelectedItemIndex(), w->getComboBoxComponent("punch")->getSelectedItemIndex(),
+                             w->getComboBoxComponent("dirt")->getSelectedItemIndex(), w->getComboBoxComponent("tail")->getSelectedItemIndex(),
+                             w->getComboBoxComponent("key")->getSelectedItemIndex());
+            proc.historyTick(); MouseCursor::hideWaitCursor();
+            if (done) done();
+        }
+        delete w;
+    }), false);
+}
 
 inline void grid(Rectangle<int> r, int cols, const std::vector<Component*>& cs, int gap = 4)
 {

@@ -791,7 +791,7 @@ struct FxPage : Component, Timer
     SpectrumView spectrum;
     std::unique_ptr<FxParamsView> params;
     std::unique_ptr<FxViz> viz;
-    TextButton learnBtn { "LEARN" }; TextEditor info;
+    TextButton learnBtn { "LEARN" }, diceBtn { "DICE" }; TextEditor info;
     Label title;
     int lastRev = -1;
     std::shared_ptr<hk::FxUnit> shown;
@@ -842,6 +842,19 @@ struct FxPage : Component, Timer
                 }
             });
         };
+        addAndMakeVisible(diceBtn); diceBtn.setTooltip("Randomize this effect's parameters (around the current values). Ctrl+Z undoes it.");
+        diceBtn.onClick = [this]
+        {
+            if (shown == nullptr) return;
+            Panel::showDiceMenu(&diceBtn, [this](float amt)
+            {
+                proc.historyTick();
+                randomizeShown(amt);
+                proc.historyTick();
+                if (params) params->refreshAll();
+                if (viz) viz->repaint();
+            });
+        };
         addAndMakeVisible(learnBtn); learnBtn.setClickingTogglesState(true); learnBtn.setColour(TextButton::buttonOnColourId, col::accent);
         learnBtn.setTooltip("LEARN mode: explains, technically, what this effect does and what each control means");
         learnBtn.onClick = [this] { updateLearn(); resized(); };
@@ -856,7 +869,7 @@ struct FxPage : Component, Timer
             PopupMenu m;
             {
                 std::vector<int> all;
-                for (int t = 0; t < hk::FX_Count; ++t) if (t != hk::FX_Punch) all.push_back(t);
+                for (int t = 0; t < hk::FX_Count; ++t) if (t != hk::FX_Punch && t != hk::FX_OTT) all.push_back(t);
                 std::sort(all.begin(), all.end(), [](int a, int b) { return hk::fxName(a).compareIgnoreCase(hk::fxName(b)) < 0; });
                 for (int t : all) m.addItem(t + 1, hk::fxName(t));
             }
@@ -907,6 +920,24 @@ struct FxPage : Component, Timer
         if (params != nullptr) params->setVisible(!on);
     }
 
+    // dado del efecto seleccionado: mueve sus parametros continuos alrededor del valor actual (no toca mezcla ni niveles)
+    void randomizeShown(float amount)
+    {
+        static juce::Random rnd;
+        const auto& ps = hk::fxParams(shown->type);
+        for (int i = 0; i < (int) ps.size(); ++i)
+        {
+            const auto& pi = ps[(size_t) i];
+            if (pi.kind != 0 || shown->assign[i].load() != 0) continue;
+            const juce::String nm = pi.name.toLowerCase();
+            if (nm.contains("output") || nm.contains("gain") || nm.contains("mix") || nm.contains("volume") || nm.contains("level") || nm.contains("makeup")) continue;
+            const float span = pi.mx - pi.mn; if (span <= 0.f) continue;
+            const float v = (shown->get(i) - pi.mn) / span;
+            shown->set(i, pi.mn + juce::jlimit(0.f, 1.f, v + (rnd.nextFloat() * 2.f - 1.f) * amount * 0.5f) * span);
+        }
+    }
+    void refreshState() { rebuild(); if (params) params->refreshAll(); }
+
     void rebuild()
     {
         list.refresh();
@@ -942,7 +973,7 @@ struct FxPage : Component, Timer
         list.setSize(vp.getMaximumVisibleWidth(), list.getHeight());
         r.removeFromLeft(10);
         auto inner = r.reduced(8);
-        { auto tr = inner.removeFromTop(24); learnBtn.setBounds(tr.removeFromRight(90).reduced(0, 1)); title.setBounds(tr); }
+        { auto tr = inner.removeFromTop(24); learnBtn.setBounds(tr.removeFromRight(90).reduced(0, 1)); diceBtn.setBounds(tr.removeFromRight(64).reduced(2, 1)); title.setBounds(tr); }
         const bool isEq = shown != nullptr && shown->type == hk::FX_EQ;
         spectrum.setVisible(false);
         if (viz != nullptr) viz->setBounds(inner.removeFromTop(jmax(160, inner.getHeight() * 45 / 100)).reduced(0, 2));

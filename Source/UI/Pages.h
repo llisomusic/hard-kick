@@ -1090,7 +1090,8 @@ struct MixPage : Component
 struct GlobalPage : Component
 {
     Panel panel { "GLOBAL" };
-    TextButton panic { "PANIC  -  stop all sound" }, tour { "Replay introduction tour" }, folder { "Open presets folder" }, sz[4];
+    TextButton panic { "PANIC  -  stop all sound" }, tour { "Replay introduction tour" }, folder { "Open presets folder" }, wizard { "Kick wizard..." }, sz[4];
+    std::function<void()> onWizard;
     Label szLbl, note, srcLbl; std::unique_ptr<DragHandle> hVel, hKey, hRnd;
     std::function<void()> onPanic, onTour; std::function<void(int)> onSize, onSkin;
     ComboBox skinBox; Label skinLbl;
@@ -1102,7 +1103,8 @@ struct GlobalPage : Component
         addAndMakeVisible(panel);
         const char* n[] = { "Small  1100x760", "Medium  1400x940", "Large  1700x1100", "Extra large  2000x1250" };
         for (int i = 0; i < 4; ++i) { sz[i].setButtonText(n[i]); panel.addAndMakeVisible(sz[i]); sz[i].onClick = [this, i] { if (onSize) onSize(i); }; }
-        for (auto* b : { &panic, &tour, &folder }) panel.addAndMakeVisible(*b);
+        for (auto* b : { &panic, &tour, &folder, &wizard }) panel.addAndMakeVisible(*b);
+        wizard.setTooltip("Answer 5 questions (style, punch, distortion, tail, key) and get a kick tuned to your track"); wizard.onClick = [this] { if (onWizard) onWizard(); };
         panic.setColour(TextButton::buttonColourId, col::warn.darker(0.5f)); panic.setColour(TextButton::textColourOffId, Colours::white);
         panic.onClick = [this] { if (onPanic) onPanic(); }; tour.onClick = [this] { if (onTour) onTour(); };
         folder.onClick = [] { HardKickProcessor::presetsRoot().revealToUser(); };
@@ -1124,7 +1126,7 @@ struct GlobalPage : Component
         auto row = r.removeFromTop(36); for (int i = 0; i < 4; ++i) sz[i].setBounds(row.removeFromLeft(190).reduced(2));
         r.removeFromTop(24);
         skinLbl.setBounds(r.removeFromTop(20)); skinBox.setBounds(r.removeFromTop(32).removeFromLeft(320).reduced(2)); r.removeFromTop(24);
-        auto row2 = r.removeFromTop(36); tour.setBounds(row2.removeFromLeft(220).reduced(2)); folder.setBounds(row2.removeFromLeft(220).reduced(2));
+        auto row2 = r.removeFromTop(36); tour.setBounds(row2.removeFromLeft(220).reduced(2)); folder.setBounds(row2.removeFromLeft(220).reduced(2)); wizard.setBounds(row2.removeFromLeft(220).reduced(2));
         r.removeFromTop(24); srcLbl.setBounds(r.removeFromTop(20));
         auto row3 = r.removeFromTop(36); hVel->setBounds(row3.removeFromLeft(140).reduced(2)); hKey->setBounds(row3.removeFromLeft(140).reduced(2)); hRnd->setBounds(row3.removeFromLeft(140).reduced(2));
         r.removeFromTop(24); note.setBounds(r.removeFromTop(24));
@@ -1142,6 +1144,11 @@ struct SoundPage : Component
         { auto c = std::make_unique<TransientPanel>(p); trans = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
         { auto c = std::make_unique<SubPanel>(p); sub = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
         { auto c = std::make_unique<FilterSection>(p); filt = c.get(); addAndMakeVisible(*c); kids.push_back(std::move(c)); }
+        // dado de cada panel: aleatoriza solo esa zona (el historial permite deshacer)
+        auto dice = [&p](Panel& pn, std::vector<String> zones)
+        { pn.onDice = [&p, zones](float amt) { p.historyTick(); for (auto& z : zones) p.randomizeZone(z, amt); p.historyTick(); }; };
+        for (int i = 0; i < 3; ++i) dice(*osc[i], { "o" + String(i + 1) + "_" });
+        dice(*noise, { "n_" }); dice(*trans, { "t_" }); dice(*sub, { "s_" }); dice(filt->f1, { "f1_" }); dice(filt->f2, { "f2_" });
     }
     void resized() override
     {

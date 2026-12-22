@@ -22,7 +22,8 @@ public:
         descEd.setMultiLine(true, true); descEd.setReturnKeyStartsNewLine(true);
         for (auto* e : { &nameEd, &noteEd, &bpmEd }) addAndMakeVisible(*e);
         addAndMakeVisible(descEd);
-        for (auto* b : { &newFolderBtn, &delFolderBtn, &saveBtn, &moveBtn, &delBtn, &loadBtn }) addAndMakeVisible(*b);
+        for (auto* b : { &newFolderBtn, &delFolderBtn, &saveBtn, &moveBtn, &delBtn, &loadBtn, &wizBtn }) addAndMakeVisible(*b);
+        wizBtn.onClick = [this] { runKickWizard(proc, [this] { if (onPresetLoaded) onPresetLoaded(); say("Wizard kick created."); }); };
         newFolderBtn.onClick = [this] { newFolder(); };
         delFolderBtn.onClick = [this] { deleteFolder(); };
         saveBtn.onClick = [this] { saveCurrent(); };
@@ -30,13 +31,21 @@ public:
         moveBtn.onClick = [this] { moveSelected(); };
         delBtn.onClick = [this] { deleteSelected(); };
         status.setColour(juce::Label::textColourId, col::accent2); addAndMakeVisible(status);
+        addAndMakeVisible(searchEd); searchEd.setTextToShowWhenEmpty("Search name, style, tag...", col::dim);
+        searchEd.onTextChange = [this] { refreshPresets(); };
+        addAndMakeVisible(favBtn); favBtn.onClick = [this] { toggleFav(); };
+        favBtn.setTooltip("Mark / unmark the selected preset as a favorite (they all appear in the Favorites folder)");
+        { static const char* tg[] = { "raw", "euphoric", "screech", "sub", "hybrid", "clean" };
+          for (int i = 0; i < 6; ++i) { auto& t = tagBtn[i]; t.setButtonText(juce::String(tg[i]).toUpperCase()); t.setClickingTogglesState(true); t.setColour(juce::TextButton::buttonOnColourId, col::accent);
+            addAndMakeVisible(t); t.onClick = [this, i, tg] { for (int k = 0; k < 6; ++k) if (k != i) tagBtn[k].setToggleState(false, juce::dontSendNotification); searchEd.setText(tagBtn[i].getToggleState() ? juce::String(tg[i]) : juce::String(), true); }; } }
+        loadFavs();
         refreshFolders();
         nameEd.setText(proc.presetName, false); descEd.setText(proc.presetInfo.desc, false);
         noteEd.setText(proc.presetInfo.note, false); bpmEd.setText(proc.presetInfo.bpm, false);
         // seleccionar la carpeta del preset actual
         const juce::String cur = proc.presetInfo.folder.isEmpty() ? juce::String("Unsorted") : proc.presetInfo.folder;
         const int idx = folders.indexOf(cur); folderList.selectRow(idx >= 0 ? idx : 0);
-        setSize(820, 480);
+        setSize(820, 520);
     }
 
     void paint(juce::Graphics& g) override { g.fillAll(col::bg); }
@@ -47,10 +56,12 @@ public:
         auto left = r.removeFromLeft(180); r.removeFromLeft(8);
         auto mid = r.removeFromLeft(240); r.removeFromLeft(8);
         hFolders.setBounds(left.removeFromTop(18));
-        auto lb = left.removeFromBottom(28); delFolderBtn.setBounds(lb.removeFromRight(80).reduced(2)); newFolderBtn.setBounds(lb.reduced(2));
+        wizBtn.setBounds(left.removeFromBottom(28).reduced(2)); auto lb = left.removeFromBottom(28); delFolderBtn.setBounds(lb.removeFromRight(80).reduced(2)); newFolderBtn.setBounds(lb.reduced(2));
         folderList.setBounds(left);
         hPresets.setBounds(mid.removeFromTop(18));
-        auto mb = mid.removeFromBottom(28); loadBtn.setBounds(mb.reduced(2));
+        searchEd.setBounds(mid.removeFromTop(24).reduced(1, 0)); mid.removeFromTop(2);
+        for (int row = 0; row < 2; ++row) { auto tr = mid.removeFromTop(22); const int tw = tr.getWidth() / 3; for (int i = 0; i < 3; ++i) tagBtn[row * 3 + i].setBounds(tr.removeFromLeft(tw).reduced(1, 1)); } mid.removeFromTop(3);
+        auto mb = mid.removeFromBottom(28); favBtn.setBounds(mb.removeFromRight(86).reduced(2)); loadBtn.setBounds(mb.reduced(2));
         presetList.setBounds(mid);
         hInfo.setBounds(r.removeFromTop(18));
         status.setBounds(r.removeFromBottom(20));
@@ -66,12 +77,14 @@ private:
     HardKickProcessor& proc;
     juce::ListBox folderList, presetList;
     juce::StringArray folders;                 // "Factory", "Unsorted", carpetas de usuario (ordenadas)
-    struct Entry { juce::String name; juce::File file; int factoryIdx = -1; };
+    struct Entry { juce::String name; juce::File file; int factoryIdx = -1; juce::String desc; juce::String key() const { return factoryIdx >= 0 ? "F:" + name : "U:" + file.getFullPathName(); } };
     std::vector<Entry> entries;
     juce::Label hFolders, hPresets, hInfo, hName, hDesc, hNote, hBpm, status;
-    juce::TextEditor nameEd, noteEd, bpmEd, descEd;
+    juce::TextEditor nameEd, noteEd, bpmEd, descEd, searchEd;
+    juce::TextButton favBtn { "Favorite" }, tagBtn[6];
+    juce::StringArray favs;
     juce::TextButton newFolderBtn { "New folder" }, delFolderBtn { "Delete" }, saveBtn { "Save current here" }, moveBtn { "Move to..." },
-                     delBtn { "Delete preset" }, loadBtn { "LOAD" };
+                     delBtn { "Delete preset" }, loadBtn { "LOAD" }, wizBtn { "Wizard..." };
 
     juce::String selFolder() const { const int i = folderList.getSelectedRow(); return i >= 0 && i < folders.size() ? folders[i] : juce::String(); }
     juce::File folderDir(const juce::String& f) const { return f == "Unsorted" ? HardKickProcessor::presetsRoot() : HardKickProcessor::presetsRoot().getChildFile(f); }
@@ -83,27 +96,56 @@ private:
         juce::StringArray user;
         for (auto& d : HardKickProcessor::presetsRoot().findChildFiles(juce::File::findDirectories, false)) user.add(d.getFileName());
         user.sortNatural();
-        folders.clear(); folders.add("Factory"); folders.add("Unsorted"); folders.addArray(user);
+        folders.clear(); folders.add("Favorites"); folders.add("Factory"); folders.add("Unsorted"); folders.addArray(user);
         folderList.updateContent(); folderList.repaint();
         if (keep.isNotEmpty()) { const int i = folders.indexOf(keep); if (i >= 0) folderList.selectRow(i); }
         refreshPresets();
     }
+    void loadFavs() { favs.clear(); auto f = favFile(); if (f.existsAsFile()) favs.addLines(f.loadFileAsString()); favs.removeEmptyStrings(); }
+    void saveFavs() { auto f = favFile(); f.getParentDirectory().createDirectory(); f.replaceWithText(favs.joinIntoString("\n")); }
+    static juce::File favFile() { return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("favorites.txt"); }
+    void toggleFav()
+    {
+        auto* e = selEntry(); if (e == nullptr) { say("Select a preset first."); return; }
+        const auto k = e->key();
+        if (favs.contains(k)) { favs.removeString(k); say("Removed from favorites."); } else { favs.add(k); say("Added to favorites."); }
+        saveFavs(); const int keep = presetList.getSelectedRow(); refreshPresets(); presetList.selectRow(keep);
+    }
+    void collectAll(std::vector<Entry>& out)
+    {
+        auto names = HardKickProcessor::factoryPresetNames();
+        for (int i : sortedOrder(names)) out.push_back({ names[i], {}, i, HardKickProcessor::factoryPresetDesc(i) });
+        auto files = HardKickProcessor::presetsRoot().findChildFiles(juce::File::findFiles, true, "*.hkp");
+        std::sort(files.begin(), files.end(), [](const juce::File& a, const juce::File& b) { return a.getFileNameWithoutExtension().compareNatural(b.getFileNameWithoutExtension()) < 0; });
+        for (auto& x : files) out.push_back({ x.getFileNameWithoutExtension(), x, -1, HardKickProcessor::readPresetInfo(x).desc });
+    }
     void refreshPresets()
     {
         entries.clear();
-        const auto f = selFolder();
-        if (f == "Factory")
+        const auto f = selFolder(); const auto q = searchEd.getText().trim().toLowerCase();
+        if (q.isNotEmpty() || f == "Favorites")
+        {
+            std::vector<Entry> all; collectAll(all);   // la busqueda mira en TODAS las carpetas (nombre + descripcion)
+            for (auto& e : all)
+            {
+                if (f == "Favorites" && !favs.contains(e.key())) continue;
+                if (q.isNotEmpty() && !(e.name.toLowerCase().contains(q) || e.desc.toLowerCase().contains(q))) continue;
+                entries.push_back(e);
+            }
+        }
+        else if (f == "Factory")
         {
             auto names = HardKickProcessor::factoryPresetNames();
-            for (int i : sortedOrder(names)) entries.push_back({ names[i], {}, i });
+            for (int i : sortedOrder(names)) entries.push_back({ names[i], {}, i, {} });
         }
         else if (f.isNotEmpty())
         {
             auto files = folderDir(f).findChildFiles(juce::File::findFiles, false, "*.hkp");
             std::sort(files.begin(), files.end(), [](const juce::File& a, const juce::File& b) { return a.getFileNameWithoutExtension().compareNatural(b.getFileNameWithoutExtension()) < 0; });
-            for (auto& x : files) entries.push_back({ x.getFileNameWithoutExtension(), x, -1 });
+            for (auto& x : files) entries.push_back({ x.getFileNameWithoutExtension(), x, -1, {} });
         }
         presetList.updateContent(); presetList.repaint();
+        hPresets.setText(juce::String("PRESETS  (") + juce::String((int) entries.size()) + ")", juce::dontSendNotification);
     }
     const Entry* selEntry() const { const int i = presetList.getSelectedRow(); return i >= 0 && i < (int) entries.size() ? &entries[(size_t) i] : nullptr; }
 
@@ -119,7 +161,7 @@ public:
             g.setColour(col::text); g.setFont(14.f);
             juce::String t;
             if (isFolder) { if (row < o.folders.size()) t = o.folders[row]; }
-            else if (row < (int) o.entries.size()) t = o.entries[(size_t) row].name;
+            else if (row < (int) o.entries.size()) t = (o.favs.contains(o.entries[(size_t) row].key()) ? juce::String::fromUTF8("\xE2\x98\x85 ") : juce::String("    ")) + o.entries[(size_t) row].name;
             g.drawText(t, 8, 0, w - 12, h, juce::Justification::centredLeft, true);
         }
         void selectedRowsChanged(int row) override { if (isFolder) o.refreshPresets(); else o.showInfo(row); }
@@ -150,7 +192,7 @@ private:
     void saveCurrent()
     {
         auto f = selFolder();
-        if (f == "Factory") { f = "Unsorted"; }
+        if (f == "Factory" || f == "Favorites") { f = "Unsorted"; }
         const auto nm = cleanName(nameEd.getText());
         if (nm.isEmpty()) { say("Type a name first."); return; }
         auto dir = folderDir(f); dir.createDirectory();
@@ -172,7 +214,7 @@ private:
             if (r == 1 && sp != nullptr)
             {
                 const auto n = cleanName(w->getTextEditorContents("n"));
-                if (n.isNotEmpty() && n != "Factory" && n != "Unsorted") { HardKickProcessor::presetsRoot().getChildFile(n).createDirectory(); sp->refreshFolders(); const int i = sp->folders.indexOf(n); if (i >= 0) sp->folderList.selectRow(i); sp->say("Folder created."); }
+                if (n.isNotEmpty() && n != "Factory" && n != "Unsorted" && n != "Favorites") { HardKickProcessor::presetsRoot().getChildFile(n).createDirectory(); sp->refreshFolders(); const int i = sp->folders.indexOf(n); if (i >= 0) sp->folderList.selectRow(i); sp->say("Folder created."); }
             }
             delete w;
         }), false);
@@ -180,7 +222,7 @@ private:
     void deleteFolder()
     {
         const auto f = selFolder();
-        if (f == "Factory" || f == "Unsorted" || f.isEmpty()) { say("This folder can't be deleted."); return; }
+        if (f == "Factory" || f == "Unsorted" || f == "Favorites" || f.isEmpty()) { say("This folder can't be deleted."); return; }
         auto d = folderDir(f);
         if (d.getNumberOfChildFiles(juce::File::findFilesAndDirectories) > 0) { say("Folder not empty: move or delete its presets first."); return; }
         d.deleteFile(); refreshFolders(); say("Folder deleted.");
@@ -190,7 +232,7 @@ private:
         auto* e = selEntry();
         if (e == nullptr || e->factoryIdx >= 0) { say("Select one of your presets (factory presets can't be moved)."); return; }
         juce::PopupMenu m; juce::StringArray targets;
-        for (auto& f : folders) if (f != "Factory" && f != selFolder()) { targets.add(f); m.addItem(targets.size(), f); }
+        for (auto& f : folders) if (f != "Factory" && f != "Favorites" && f != selFolder()) { targets.add(f); m.addItem(targets.size(), f); }
         if (targets.isEmpty()) { say("Create another folder first."); return; }
         const auto src = e->file;
         juce::Component::SafePointer<PresetBrowser> sp(this);

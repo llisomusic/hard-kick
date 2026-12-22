@@ -43,7 +43,13 @@ Type: character of the detector/gain (Clean, Punch, Opto-like, Vari-Mu style).
 SC High-pass: filters the detector (side-chain) so the sub does not make it pump.
 Mix: parallel compression.
 
-Tip: 5-20 ms attack and 80-150 ms release for punch.)HKINFO"));
+Mode: switch to OTT multiband (see below).
+
+Tip: 5-20 ms attack and 80-150 ms release for punch.
+
+OTT MULTIBAND MODE (parameters starting with "OTT"): upward + downward compression in 3 bands.
+The signal is split at Xover Lo / Xover Hi (Linkwitz-Riley 4th order, phase-coherent). In each band loud parts are pushed down and quiet parts are lifted, giving a dense, bright, loud result. Depth = amount, Time = speed, Low/Mid/High = band gains, Upward/Downward = amount of each side.
+Tip: Depth 30-50% on a kick tail brings out the ring without destroying the transient.)HKINFO"));
         case FX_OTT: return juce::String(juce::CharPointer_UTF8(R"HKINFO(OTT MULTIBAND - upward + downward compression in 3 bands.
 The signal is split at Xover Lo / Xover Hi (Linkwitz-Riley 4th order, phase-coherent). In each band, loud parts are compressed down and quiet parts are lifted up towards the same level. Result: dense, bright, aggressive sound where tails and details come forward.
 
