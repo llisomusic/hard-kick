@@ -1769,9 +1769,9 @@ const std::vector<PresetDef>& presetDefs(int type)
     static const std::vector<PresetDef> disp {
         { "Click To Zap", "0:1200 1:0.2 2:32 3:0 5:1" }, { "Fat Transient Smear", "0:500 1:0.3 2:24 3:0 5:0.7" }, { "Laser Chirp", "0:2500 1:0.1 2:48 3:0.2 5:1" },
         { "Metallic Ring", "0:900 1:0.4 2:20 3:0.6 5:0.6" }, { "Subtle Punch Softener", "0:300 1:0.4 2:12 3:0 5:0.8" }, { "Tail Phase Wash", "0:150 1:0.6 2:40 3:0.3 5:0.5" } };
-    static const std::vector<PresetDef> dist { { "Clean Warmth", "0:3 1:6" }, { "Hardstyle Raw", "0:1 1:24 3:12000" }, { "Screech Fold", "0:2 1:20" }, { "Tape Glue", "0:14 1:8" },
-        { "Gritty Diode", "0:7 1:18 7:0.3" }, { "Heavy Stomp", "0:27 1:22" }, { "Sine Fold", "0:12 1:18" }, { "Parallel Crunch", "0:0 1:24 5:0.4" }, { "Arctan Smooth", "0:17 1:14" } };
-    static const std::vector<PresetDef> clip { { "Soft Glue", "0:3 1:-1 2:0.6" }, { "Loud Hardstyle", "0:10 1:-0.3 2:0.2" }, { "Hard Brick", "0:14 1:-0.5 2:0.05" }, { "Gentle Touch", "0:2 1:-1 2:0.8" } };
+    static const std::vector<PresetDef> dist { { "Clean Warmth", "0:3 1:6" }, { "Hardstyle Raw", "0:1 1:14 3:12000" }, { "Screech Fold", "0:2 1:13" }, { "Tape Glue", "0:14 1:8" },
+        { "Gritty Diode", "0:7 1:12 7:0.3" }, { "Heavy Stomp", "0:27 1:14" }, { "Sine Fold", "0:12 1:12" }, { "Parallel Crunch", "0:0 1:16 5:0.4" }, { "Arctan Smooth", "0:17 1:10" } };
+    static const std::vector<PresetDef> clip { { "Soft Glue", "0:3 1:-1 2:0.6" }, { "Loud Hardstyle", "0:6 1:-0.3 2:0.3" }, { "Hard Brick", "0:8 1:-0.5 2:0.15" }, { "Gentle Touch", "0:2 1:-1 2:0.8" } };
     static const std::vector<PresetDef> comp { { "Punch Glue", "0:-14 1:3 2:20 3:100 8:1" }, { "Kick Squash", "0:-24 1:8 2:5 3:80 5:6 8:1" }, { "Smooth Opto", "0:-16 1:2.5 2:30 3:200 8:2" },
         { "Parallel Smash", "0:-30 1:10 2:1 3:60 5:8 6:0.4" }, { "Vintage Vari-Mu", "0:-18 1:3 2:15 3:150 8:3" } };
     static const std::vector<PresetDef> ottRaw { { "Classic OTT", "0:1" }, { "Side Boost 200-1000 Hz (Mid/Side)", "0:0.3 13:1 7:200 8:1000 15:5 9:1" }, { "Wide Highs Only (Mid/Side)", "0:0.4 13:1 16:6" }, { "Gentle OTT", "0:0.4 9:0.6" }, { "Hard Squash", "0:1 10:2" }, { "Soft Glue", "0:0.35 10:1" }, { "Upward Only", "10:3" }, { "Bass Heavy", "4:4 6:-2" } };

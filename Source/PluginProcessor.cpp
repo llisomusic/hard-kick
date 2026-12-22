@@ -270,51 +270,51 @@ void HardKickProcessor::applyFactoryPreset(int idx)
     switch (idx)
     {
         case 1: // Raw Hardstyle Kick
-            S("g_root", 30); S("pe_amt", 50); S("pe_time", 150); S("a_dec", 520); S("a_curve", -0.35f);
+            S("g_root", 30); S("pe_amt", 50); S("pe_time", 150); S("a_dec", 650); S("a_curve", -0.35f);
             S("o1_level", 0.9f); S("o2_on", 1); S("o2_level", 0.3f); S("o2_pos", 0.5f); S("o2_w1m", hk::W_FM); S("o2_w1a", 0.25f);
             S("t_level", 0.3f); S("t_freq", 4200); S("t_dec", 5);
-            add(hk::FX_Dist, { { 0, 0 }, { 1, 16 }, { 5, 1 }, { 6, 1 } });
+            add(hk::FX_Dist, { { 0, 0 }, { 1, 10.4 }, { 5, 1 }, { 6, 1 } });
             add(hk::FX_EQ, { { 3, 2.f }, { 15, -3.f }, { 33, 1.5f } });
             add(hk::FX_Punch, { { 7, 0.18f } });
             add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } });
             S("m_ceil", -0.3f);
             break;
         case 2: // Euphoric Kick
-            S("g_root", 31); S("pe_amt", 40); S("pe_time", 90); S("a_dec", 430); S("a_curve", -0.3f);
+            S("g_root", 31); S("pe_amt", 40); S("pe_time", 90); S("a_dec", 540); S("a_curve", -0.3f);
             S("o1_level", 0.85f); S("o1_uni", 3); S("o1_det", 0.12f); S("o1_blend", 0.4f);
             S("s_on", 1); S("s_level", 0.35f); S("s_oct", -1);
             S("t_level", 0.25f); S("t_freq", 3000); S("t_type", 3);
-            add(hk::FX_Dist, { { 0, 0 }, { 1, 10 } });
+            add(hk::FX_Dist, { { 0, 0 }, { 1, 6.5 } });
             add(hk::FX_OTT, { { 0, 0.5f }, { 9, 0.4f } });
             add(hk::FX_Punch, { { 7, 0.3f }, { 0, 0.5f }, { 2, 260 } });
             add(hk::FX_Clip, { { 0, 3 }, { 1, -1.0f } });
             break;
         case 3: // Gated Punch Kick
-            S("g_root", 29); S("pe_amt", 54); S("pe_time", 120); S("a_dec", 360); S("a_curve", -0.6f);
+            S("g_root", 29); S("pe_amt", 54); S("pe_time", 120); S("a_dec", 450); S("a_curve", -0.6f);
             S("o1_level", 0.9f); S("n_on", 1); S("n_level", 0.12f); S("n_dec", 40); S("n_hp", 1500);
             S("t_level", 0.4f); S("t_freq", 5500); S("t_dec", 4);
             S("f1_on", 1); S("f1_type", hk::FT_LP24); S("f1_cut", 6000); S("f1_src_o1", 1);
-            add(hk::FX_Dist, { { 0, 1 }, { 1, 12 }, { 5, 0.8f } });
+            add(hk::FX_Dist, { { 0, 1 }, { 1, 7.8 }, { 5, 0.8f } });
             add(hk::FX_Punch, { { 7, 0.45f }, { 2, 140 }, { 3, 25 }, { 8, 0.5f } });
             add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f } });
             break;
         case 4: // Rawstyle Screech Kick
-            S("g_root", 30); S("pe_amt", 52); S("pe_time", 170); S("a_dec", 600); S("a_curve", -0.25f);
+            S("g_root", 30); S("pe_amt", 52); S("pe_time", 170); S("a_dec", 750); S("a_curve", -0.25f);
             S("o1_level", 0.8f);
             S("o2_on", 1); S("o2_level", 0.35f); S("o2_pos", 0.43f); S("o2_oct", 1); S("o2_w1m", hk::W_Sync); S("o2_w1a", 0.4f); S("o2_pe", 0.5f);
             S("l1_rate", 6); S("mm1_src", hk::S_Env1); S("mm1_dst", hk::D_OscBase + hk::OD_Pos); S("mm1_amt", 0.3f);
             S("e1_d", 400);
-            add(hk::FX_Dist, { { 0, 2 }, { 1, 14 }, { 6, 2 } });
-            add(hk::FX_Dist, { { 0, 0 }, { 1, 14 } });
+            add(hk::FX_Dist, { { 0, 2 }, { 1, 9.1 }, { 6, 2 } });
+            add(hk::FX_Dist, { { 0, 0 }, { 1, 9.1 } });
             add(hk::FX_OTT, { { 0, 0.7f }, { 9, 0.5f } });
             add(hk::FX_EQ, { { 3, 2.5f }, { 27, 3.f } });
             add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.2f } });
             break;
         case 5: // Long Tail Harmonic Kick: cola larga y rica (convolver + reverb)
-            S("g_root", 30); S("pe_amt", 48); S("pe_time", 140); S("a_dec", 900); S("a_curve", -0.2f);
+            S("g_root", 30); S("pe_amt", 48); S("pe_time", 140); S("a_dec", 1120); S("a_curve", -0.2f);
             S("o1_level", 0.8f); S("o2_on", 1); S("o2_level", 0.25f); S("o2_pos", 0.6f); S("o2_oct", 1); S("o2_w1m", hk::W_FM); S("o2_w1a", 0.2f);
             S("t_level", 0.3f); S("t_freq", 4000); S("t_dec", 5);
-            add(hk::FX_Dist, { { 0, 6 }, { 1, 14 }, { 7, 0.35f }, { 5, 1 }, { 6, 1 } });
+            add(hk::FX_Dist, { { 0, 6 }, { 1, 9.1 }, { 7, 0.35f }, { 5, 1 }, { 6, 1 } });
             add(hk::FX_Conv, { { 0, 0.28f }, { 2, 3 }, { 3, 3.2f }, { 4, 0.45f }, { 5, 150 } });
             add(hk::FX_Reverb, { { 0, 0.8f }, { 3, 0.15f }, { 5, 200 } });
             add(hk::FX_EQ, { { 3, 2.f }, { 15, -2.f } });
@@ -322,123 +322,123 @@ void HardKickProcessor::applyFactoryPreset(int idx)
             S("m_ceil", -0.3f);
             break;
         case 6: // Asym Crunch Kick: distorsiones asimetricas en serie
-            S("g_root", 30); S("pe_amt", 52); S("pe_time", 130); S("a_dec", 480); S("a_curve", -0.4f);
+            S("g_root", 30); S("pe_amt", 52); S("pe_time", 130); S("a_dec", 600); S("a_curve", -0.4f);
             S("o1_level", 0.85f); S("o2_on", 1); S("o2_level", 0.2f); S("o2_pos", 0.3f);
             S("t_level", 0.3f); S("t_freq", 3800);
-            add(hk::FX_Dist, { { 0, 7 }, { 1, 18 }, { 7, 0.5f }, { 5, 1 }, { 6, 1 } });
-            add(hk::FX_Dist, { { 0, 14 }, { 1, 8 }, { 7, -0.3f }, { 5, 0.6f }, { 6, 1 } });
+            add(hk::FX_Dist, { { 0, 7 }, { 1, 11.7 }, { 7, 0.5f }, { 5, 1 }, { 6, 1 } });
+            add(hk::FX_Dist, { { 0, 14 }, { 1, 5.2 }, { 7, -0.3f }, { 5, 0.6f }, { 6, 1 } });
             add(hk::FX_EQ, { { 3, 3.f }, { 15, -3.f } });
             add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.3f } });
             break;
         case 7: // Hybrid Reverb Kick: reverb punch + convolver corto
-            S("g_root", 31); S("pe_amt", 44); S("pe_time", 110); S("a_dec", 700); S("a_curve", -0.3f);
+            S("g_root", 31); S("pe_amt", 44); S("pe_time", 110); S("a_dec", 880); S("a_curve", -0.3f);
             S("o1_level", 0.85f); S("s_on", 1); S("s_level", 0.3f);
             S("t_level", 0.28f); S("t_freq", 3500);
-            add(hk::FX_Dist, { { 0, 0 }, { 1, 12 } });
+            add(hk::FX_Dist, { { 0, 0 }, { 1, 7.8 } });
             add(hk::FX_Punch, { { 7, 0.4f }, { 2, 300 }, { 8, 0.4f } });
             add(hk::FX_Conv, { { 0, 0.2f }, { 2, 1 }, { 3, 1.6f }, { 4, 0.6f } });
             add(hk::FX_Clip, { { 0, 3 }, { 1, -1.0f } });
             break;
         case 8: // Punch Shaper Kick: transient shaper antes de la saturacion
-            S("g_root", 30); S("pe_amt", 50); S("pe_time", 135); S("a_dec", 520); S("a_curve", -0.35f);
+            S("g_root", 30); S("pe_amt", 50); S("pe_time", 135); S("a_dec", 650); S("a_curve", -0.35f);
             S("o1_level", 0.82f); S("t_level", 0.22f); S("t_freq", 4500);
             add(hk::FX_Shaper, { { 0, 6.f }, { 1, -2.f }, { 2, 0.6f } });
-            add(hk::FX_Dist, { { 0, 17 }, { 1, 14 }, { 5, 1 }, { 6, 1 } });
+            add(hk::FX_Dist, { { 0, 17 }, { 1, 9.1 }, { 5, 1 }, { 6, 1 } });
             add(hk::FX_Comp, { { 0, -14.f }, { 1, 4.f }, { 2, 18.f } });
             add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } });
             break;
         case 9: // Lo-Fi Crunch Kick: decimator + distorsion algebraica
-            S("g_root", 31); S("pe_amt", 46); S("pe_time", 120); S("a_dec", 440); S("a_curve", -0.3f);
+            S("g_root", 31); S("pe_amt", 46); S("pe_time", 120); S("a_dec", 550); S("a_curve", -0.3f);
             S("o1_level", 0.8f); S("o2_on", 1); S("o2_level", 0.2f); S("o2_pos", 0.5f);
-            add(hk::FX_Dist, { { 0, 18 }, { 1, 16 }, { 5, 1 }, { 6, 1 } });
+            add(hk::FX_Dist, { { 0, 18 }, { 1, 10.4 }, { 5, 1 }, { 6, 1 } });
             add(hk::FX_Decim, { { 0, 14000.f }, { 1, 10.f }, { 3, 0.5f } });
             add(hk::FX_EQ, { { 3, 2.f }, { 15, -2.f } });
             add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.3f } });
             break;
         case 10: // Melodic Drop Kick: tonal, sub pesado y cola larga de armonicos (estilo kick de drop euforico)
-            S("g_root", 31); S("pe_amt", 36); S("pe_time", 80); S("a_dec", 1100); S("a_curve", -0.2f); S("a_rel", 300);
+            S("g_root", 31); S("pe_amt", 36); S("pe_time", 80); S("a_dec", 1380); S("a_curve", -0.2f); S("a_rel", 300);
             S("o1_level", 0.85f); S("o2_on", 1); S("o2_level", 0.22f); S("o2_oct", 1); S("o2_pos", 0.3f); S("o2_w1m", hk::W_FM); S("o2_w1a", 0.12f);
             S("s_on", 1); S("s_level", 0.4f); S("s_oct", -1); S("t_level", 0.2f); S("t_freq", 3200); S("t_type", 3);
-            add(hk::FX_Dist, { { 0, 0 }, { 1, 10 } });
+            add(hk::FX_Dist, { { 0, 0 }, { 1, 6.5 } });
             { auto u = add(hk::FX_Conv, { { 0, 0.28f }, { 1, 6 }, { 2, 5 }, { 3, 3.2f }, { 4, 0.45f }, { 5, 140 } }); u->envOn.store(true); u->envTime.store(1400.f); }
             add(hk::FX_Hyper, { { 3, 0.25f }, { 4, 0.3f }, { 6, 0.4f } });
             add(hk::FX_Clip, { { 0, 2 }, { 1, -1.0f } });
             break;
         case 11: // Old School 2010 Kick: raw, saturado, caida de pitch rapida y anillo corto
-            S("g_root", 33); S("pe_amt", 60); S("pe_time", 170); S("a_dec", 340); S("a_curve", -0.4f);
+            S("g_root", 33); S("pe_amt", 60); S("pe_time", 170); S("a_dec", 420); S("a_curve", -0.4f);
             S("o1_level", 0.9f); S("o2_on", 1); S("o2_level", 0.28f); S("o2_pos", 0.5f); S("o2_w1m", hk::W_Fold); S("o2_w1a", 0.3f);
             S("t_level", 0.3f); S("t_freq", 4200); S("n_on", 1); S("n_level", 0.08f); S("n_dec", 60); S("n_hp", 2500);
-            add(hk::FX_Dist, { { 0, 1 }, { 1, 22 } });
+            add(hk::FX_Dist, { { 0, 1 }, { 1, 14.3 } });
             add(hk::FX_Conv, { { 0, 0.16f }, { 2, 8 }, { 3, 0.9f }, { 4, 0.4f } });
             add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f } });
             break;
         case 12: // Reverse Bass Kick: kick corto con cola inversa que crece
-            S("g_root", 33); S("pe_amt", 20); S("pe_time", 70); S("a_dec", 650); S("a_curve", -0.25f);
+            S("g_root", 33); S("pe_amt", 20); S("pe_time", 70); S("a_dec", 810); S("a_curve", -0.25f);
             S("o1_level", 0.85f); S("s_on", 1); S("s_level", 0.35f); S("s_oct", -1);
-            add(hk::FX_Dist, { { 0, 0 }, { 1, 8 } });
+            add(hk::FX_Dist, { { 0, 0 }, { 1, 5.2 } });
             add(hk::FX_Conv, { { 0, 0.55f }, { 2, 9 }, { 3, 1.1f }, { 4, 0.3f }, { 5, 80 } });
             add(hk::FX_Clip, { { 0, 2 }, { 1, -1.0f } });
             break;
 
         case 13: // Frenchcore Distorted
-            S("g_root", 31); S("pe_amt", 56); S("pe_time", 80); S("a_dec", 260); S("a_curve", -0.5f); S("o1_level", 0.9f); S("t_level", 0.25f); S("t_freq", 4800);
-            P(hk::FX_Dist, 1); add(hk::FX_Dist, { { 0, 14 }, { 1, 14 } }); P(hk::FX_Clip, 2); break;
+            S("g_root", 31); S("pe_amt", 56); S("pe_time", 80); S("a_dec", 320); S("a_curve", -0.5f); S("o1_level", 0.9f); S("t_level", 0.25f); S("t_freq", 4800);
+            P(hk::FX_Dist, 1); add(hk::FX_Dist, { { 0, 14 }, { 1, 9.1 } }); P(hk::FX_Clip, 2); break;
         case 14: // Hardcore Gabber
-            S("g_root", 30); S("pe_amt", 54); S("pe_time", 110); S("a_dec", 700); S("a_curve", -0.3f); S("o1_level", 0.85f); S("o2_on", 1); S("o2_level", 0.25f); S("o2_w1m", hk::W_Fold); S("o2_w1a", 0.35f);
+            S("g_root", 30); S("pe_amt", 54); S("pe_time", 110); S("a_dec", 880); S("a_curve", -0.3f); S("o1_level", 0.85f); S("o2_on", 1); S("o2_level", 0.25f); S("o2_w1m", hk::W_Fold); S("o2_w1a", 0.35f);
             P(hk::FX_Dist, 5); P(hk::FX_MbDist, 2); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
         case 15: // Uptempo Industrial
-            S("g_root", 31); S("pe_amt", 50); S("pe_time", 100); S("a_dec", 380); S("a_curve", -0.4f); S("o1_level", 0.85f); S("n_on", 1); S("n_level", 0.1f); S("n_dec", 90); S("n_hp", 1800);
+            S("g_root", 31); S("pe_amt", 50); S("pe_time", 100); S("a_dec", 480); S("a_curve", -0.4f); S("o1_level", 0.85f); S("n_on", 1); S("n_level", 0.1f); S("n_dec", 90); S("n_hp", 1800);
             P(hk::FX_Dist, 4); P(hk::FX_Crush, 1); P(hk::FX_EQ, 1); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
         case 16: // Euphoric Wide Lead Tail
-            S("g_root", 32); S("pe_amt", 38); S("pe_time", 95); S("a_dec", 900); S("a_curve", -0.2f); S("o1_level", 0.85f); S("o1_uni", 4); S("o1_det", 0.1f); S("o1_blend", 0.5f); S("s_on", 1); S("s_level", 0.3f); S("s_oct", -1);
+            S("g_root", 32); S("pe_amt", 38); S("pe_time", 95); S("a_dec", 1120); S("a_curve", -0.2f); S("o1_level", 0.85f); S("o1_uni", 4); S("o1_det", 0.1f); S("o1_blend", 0.5f); S("s_on", 1); S("s_level", 0.3f); S("s_oct", -1);
             P(hk::FX_Sat, 2); P(hk::FX_Chroma, 0); P(hk::FX_Conv, 1); P(hk::FX_Hyper, 1); P(hk::FX_Clip, 0); break;
         case 17: // Rawstyle Growl
-            S("g_root", 30); S("pe_amt", 52); S("pe_time", 150); S("a_dec", 560); S("a_curve", -0.3f); S("o1_level", 0.85f); S("o2_on", 1); S("o2_level", 0.3f); S("o2_w1m", hk::W_Sync); S("o2_w1a", 0.3f);
+            S("g_root", 30); S("pe_amt", 52); S("pe_time", 150); S("a_dec", 700); S("a_curve", -0.3f); S("o1_level", 0.85f); S("o2_on", 1); S("o2_level", 0.3f); S("o2_w1m", hk::W_Sync); S("o2_w1a", 0.3f);
             P(hk::FX_Dist, 2); P(hk::FX_Formant, 0); P(hk::FX_MbDist, 3); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
         case 18: // Sub Boom Intro
-            S("g_root", 29); S("pe_amt", 24); S("pe_time", 120); S("a_dec", 1400); S("a_curve", -0.15f); S("o1_level", 0.7f); S("s_on", 1); S("s_level", 0.6f); S("s_oct", -1); S("t_level", 0.15f);
+            S("g_root", 29); S("pe_amt", 24); S("pe_time", 120); S("a_dec", 1750); S("a_curve", -0.15f); S("o1_level", 0.7f); S("s_on", 1); S("s_level", 0.6f); S("s_oct", -1); S("t_level", 0.15f);
             P(hk::FX_Sat, 1); P(hk::FX_Clip, 3); break;
         case 19: // Clean Tight Kick
-            S("g_root", 31); S("pe_amt", 44); S("pe_time", 70); S("a_dec", 320); S("a_curve", -0.45f); S("o1_level", 0.9f); S("t_level", 0.2f); S("t_freq", 5000);
+            S("g_root", 31); S("pe_amt", 44); S("pe_time", 70); S("a_dec", 400); S("a_curve", -0.45f); S("o1_level", 0.9f); S("t_level", 0.2f); S("t_freq", 5000);
             P(hk::FX_Dist, 0); P(hk::FX_Comp, 0); P(hk::FX_Clip, 0); break;
         case 20: // Hybrid Click Layer
-            S("g_root", 30); S("pe_amt", 48); S("pe_time", 120); S("a_dec", 450); S("a_curve", -0.35f); S("o1_level", 0.85f); S("t_level", 0.5f); S("t_freq", 6000); S("t_dec", 3);
+            S("g_root", 30); S("pe_amt", 48); S("pe_time", 120); S("a_dec", 560); S("a_curve", -0.35f); S("o1_level", 0.85f); S("t_level", 0.5f); S("t_freq", 6000); S("t_dec", 3);
             P(hk::FX_Shaper, 0); P(hk::FX_Dist, 1); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
         case 21: // Bouncy Pumping Kick
-            S("g_root", 31); S("pe_amt", 46); S("pe_time", 100); S("a_dec", 600); S("a_curve", -0.25f); S("o1_level", 0.85f); S("s_on", 1); S("s_level", 0.3f); S("s_oct", -1);
+            S("g_root", 31); S("pe_amt", 46); S("pe_time", 100); S("a_dec", 750); S("a_curve", -0.25f); S("o1_level", 0.85f); S("s_on", 1); S("s_level", 0.3f); S("s_oct", -1);
             P(hk::FX_Dist, 3); P(hk::FX_Duck, 4); P(hk::FX_Comp, 1); P(hk::FX_Clip, 0); break;
         case 22: // Wide Euphoric
-            S("g_root", 31); S("pe_amt", 40); S("pe_time", 90); S("a_dec", 520); S("a_curve", -0.3f); S("o1_level", 0.85f); S("o1_uni", 3); S("o1_det", 0.08f);
+            S("g_root", 31); S("pe_amt", 40); S("pe_time", 90); S("a_dec", 650); S("a_curve", -0.3f); S("o1_level", 0.85f); S("o1_uni", 3); S("o1_det", 0.08f);
             P(hk::FX_Dist, 8); P(hk::FX_Chroma, 3); P(hk::FX_Punch, 4); P(hk::FX_Widen, 0); P(hk::FX_Clip, 0); break;
         case 23: // Distorted Chorus Kick
-            S("g_root", 30); S("pe_amt", 50); S("pe_time", 130); S("a_dec", 500); S("a_curve", -0.35f); S("o1_level", 0.85f); S("t_level", 0.25f);
+            S("g_root", 30); S("pe_amt", 50); S("pe_time", 130); S("a_dec", 620); S("a_curve", -0.35f); S("o1_level", 0.85f); S("t_level", 0.25f);
             P(hk::FX_Dist, 7); P(hk::FX_Chorus, 0); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
         case 24: // Pitch Dive Screech
-            S("g_root", 31); S("pe_amt", 52); S("pe_time", 140); S("a_dec", 560); S("a_curve", -0.3f); S("o1_level", 0.85f);
+            S("g_root", 31); S("pe_amt", 52); S("pe_time", 140); S("a_dec", 700); S("a_curve", -0.3f); S("o1_level", 0.85f);
             P(hk::FX_Pitch, 1); P(hk::FX_Dist, 2); P(hk::FX_Comp, 5); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
         case 25: // Tilt Bright Raw
-            S("g_root", 31); S("pe_amt", 50); S("pe_time", 120); S("a_dec", 420); S("a_curve", -0.35f); S("o1_level", 0.85f);
+            S("g_root", 31); S("pe_amt", 50); S("pe_time", 120); S("a_dec", 520); S("a_curve", -0.35f); S("o1_level", 0.85f);
             P(hk::FX_Dist, 1); P(hk::FX_EQ, 5); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
         case 26: // Old School Gabber 90s
-            S("g_root", 33); S("pe_amt", 58); S("pe_time", 150); S("a_dec", 520); S("a_curve", -0.4f); S("o1_level", 0.9f);
+            S("g_root", 33); S("pe_amt", 58); S("pe_time", 150); S("a_dec", 650); S("a_curve", -0.4f); S("o1_level", 0.9f);
             P(hk::FX_Dist, 1); P(hk::FX_Decim, 3); P(hk::FX_Clip, 2); break;
         case 27: // Dark Rumble Kick
-            S("g_root", 28); S("pe_amt", 36); S("pe_time", 130); S("a_dec", 1000); S("a_curve", -0.2f); S("o1_level", 0.85f); S("s_on", 1); S("s_level", 0.4f);
+            S("g_root", 28); S("pe_amt", 36); S("pe_time", 130); S("a_dec", 1250); S("a_curve", -0.2f); S("o1_level", 0.85f); S("s_on", 1); S("s_level", 0.4f);
             P(hk::FX_Sat, 4); P(hk::FX_Conv, 2); P(hk::FX_Filter, 0); P(hk::FX_Clip, 3); break;
         case 28: // Ring Metal Kick
-            S("g_root", 31); S("pe_amt", 48); S("pe_time", 100); S("a_dec", 400); S("a_curve", -0.4f); S("o1_level", 0.85f);
+            S("g_root", 31); S("pe_amt", 48); S("pe_time", 100); S("a_dec", 500); S("a_curve", -0.4f); S("o1_level", 0.85f);
             P(hk::FX_Dist, 1); P(hk::FX_Ring, 1); P(hk::FX_EQ, 1); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
         case 29: // Short Gated Raw
-            S("g_root", 30); S("pe_amt", 52); S("pe_time", 100); S("a_dec", 300); S("a_curve", -0.55f); S("o1_level", 0.9f); S("t_level", 0.35f); S("t_freq", 4500);
+            S("g_root", 30); S("pe_amt", 52); S("pe_time", 100); S("a_dec", 380); S("a_curve", -0.55f); S("o1_level", 0.9f); S("t_level", 0.35f); S("t_freq", 4500);
             P(hk::FX_Dist, 5); P(hk::FX_Gate, 2); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
         case 30: // Modern Raw Mid Scoop
-            S("g_root", 30); S("pe_amt", 51); S("pe_time", 140); S("a_dec", 540); S("a_curve", -0.3f); S("o1_level", 0.85f); S("o2_on", 1); S("o2_level", 0.25f); S("o2_pos", 0.5f);
+            S("g_root", 30); S("pe_amt", 51); S("pe_time", 140); S("a_dec", 680); S("a_curve", -0.3f); S("o1_level", 0.85f); S("o2_on", 1); S("o2_level", 0.25f); S("o2_pos", 0.5f);
             P(hk::FX_MbDist, 0); P(hk::FX_EQ, 1); add(hk::FX_Clip, { { 0, 4 }, { 1, -1.0f }, { 2, 0.25f } }); break;
         case 31: // Phased Atmosphere Kick
-            S("g_root", 31); S("pe_amt", 42); S("pe_time", 110); S("a_dec", 800); S("a_curve", -0.25f); S("o1_level", 0.85f);
+            S("g_root", 31); S("pe_amt", 42); S("pe_time", 110); S("a_dec", 1000); S("a_curve", -0.25f); S("o1_level", 0.85f);
             P(hk::FX_Dist, 3); P(hk::FX_Phaser, 0); P(hk::FX_Reverb, 1); P(hk::FX_Clip, 0); break;
         case 32: // Tape Warm Kick
-            S("g_root", 31); S("pe_amt", 42); S("pe_time", 100); S("a_dec", 480); S("a_curve", -0.3f); S("o1_level", 0.85f); S("t_level", 0.15f);
+            S("g_root", 31); S("pe_amt", 42); S("pe_time", 100); S("a_dec", 600); S("a_curve", -0.3f); S("o1_level", 0.85f); S("t_level", 0.15f);
             P(hk::FX_Sat, 2); P(hk::FX_Comp, 4); P(hk::FX_Clip, 3); break;
         default: break;
     }
