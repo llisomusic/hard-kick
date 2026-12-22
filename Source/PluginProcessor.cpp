@@ -442,6 +442,32 @@ void HardKickProcessor::applyFactoryPreset(int idx)
             P(hk::FX_Sat, 2); P(hk::FX_Comp, 4); P(hk::FX_Clip, 3); break;
         default: break;
     }
+
+    // ---- Tono marcado: EQ con picos ANTES de la distorsion (para que genere armonicos de la nota) y EQ de limpieza DESPUES
+    if (idx >= 1)
+    {
+        static const int strong[] = { 1, 3, 4, 6, 9, 12, 13, 14, 15, 17, 24, 25, 26, 28, 29, 30 };
+        bool isStrong = false; for (int k : strong) isStrong |= (k == idx);
+        const float root = *apvts.getRawParameterValue("g_root");
+        const float f0 = 440.f * std::exp2((root - 69.f) / 12.f);
+        const float g1 = isStrong ? 6.f : 4.5f, g2 = isStrong ? 5.f : 3.f, g3 = isStrong ? 3.5f : 1.5f;
+        auto isDist = [](int t) { return t == hk::FX_Dist || t == hk::FX_MbDist || t == hk::FX_Sat || t == hk::FX_Clip || t == hk::FX_Layer || t == hk::FX_Decim || t == hk::FX_Crush; };
+        auto snap = fx.snapshot();
+        int firstD = -1, lastD = -1;
+        for (int i = 0; i < (int) snap.size(); ++i) if (isDist(snap[(size_t) i]->type)) { if (firstD < 0) firstD = i; lastD = i; }
+        if (firstD >= 0)
+        {
+            auto pre = fx.add(hk::FX_EQ, firstD);
+            pre->set(8, f0);       pre->set(9, g1);  pre->set(10, 1.2f);     // pico en la fundamental
+            pre->set(14, f0 * 3.f); pre->set(15, g2); pre->set(16, 1.5f);    // 3er armonico: carne que la distorsion va a "morder"
+            pre->set(20, f0 * 5.f); pre->set(21, g3); pre->set(22, 1.8f);    // 5o armonico: borde
+            pre->set(48, -3.f);                                              // compensa la subida de nivel
+            const bool endsInClip = snap[(size_t) lastD]->type == hk::FX_Clip;   // si termina en Clipper, el EQ va justo ANTES para no pasarse del techo
+            auto post = fx.add(hk::FX_EQ, endsInClip ? lastD + 1 : lastD + 2);
+            post->set(1, 3.f); post->set(2, 28.f); post->set(4, 0.71f);       // paso alto 28 Hz (quita DC / subgrave inutil)
+            post->set(20, 380.f); post->set(21, -3.f); post->set(22, 1.0f);   // limpia el barro tras la distorsion
+        }
+    }
 }
 
 juce::File HardKickProcessor::presetsRoot()
