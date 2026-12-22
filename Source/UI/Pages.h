@@ -660,11 +660,14 @@ struct LfoSection : Panel
 
 struct MatrixRow : Component
 {
-    Combo src, dst; Slider amt { Slider::LinearHorizontal, Slider::TextBoxRight };
-    std::unique_ptr<APVTS::SliderAttachment> att;
+    Combo src, dst; Slider amt { Slider::LinearHorizontal, Slider::TextBoxRight }, crv { Slider::LinearHorizontal, Slider::NoTextBox };
+    std::unique_ptr<APVTS::SliderAttachment> att, attC;
     MatrixRow(APVTS& a, int i) : src(a, "mm" + String(i + 1) + "_src"), dst(a, "mm" + String(i + 1) + "_dst")
     {
-        addAndMakeVisible(src); addAndMakeVisible(dst); addAndMakeVisible(amt);
+        addAndMakeVisible(src); addAndMakeVisible(dst); addAndMakeVisible(amt); addAndMakeVisible(crv);
+        crv.setTooltip("Curve of this connection (like Vital): right = slow start, then fast (exponential); left = fast start, then slow (logarithmic). Centre = linear. Double-click to reset.");
+        crv.setDoubleClickReturnValue(true, 0.0);
+        attC = std::make_unique<APVTS::SliderAttachment>(a, "mm" + String(i + 1) + "_curve", crv);
         amt.setTextBoxStyle(Slider::TextBoxRight, false, 56, 18);
         amt.setNumDecimalPlacesToDisplay(2);
         att = std::make_unique<APVTS::SliderAttachment>(a, "mm" + String(i + 1) + "_amt", amt);
@@ -674,7 +677,7 @@ struct MatrixRow : Component
         auto r = getLocalBounds().reduced(1);
         src.setBounds(r.removeFromLeft(r.getWidth() * 3 / 10).reduced(1));
         dst.setBounds(r.removeFromLeft(r.getWidth() * 4 / 7).reduced(1));
-        amt.setBounds(r.reduced(1));
+        crv.setBounds(r.removeFromRight(r.getWidth() / 3).reduced(1, 4)); amt.setBounds(r.reduced(1));
     }
 };
 

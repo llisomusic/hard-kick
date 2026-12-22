@@ -59,7 +59,7 @@ struct OscP { Ptr on, mode, pos, oct, semi, fine, level, pan, phase, rand, lock,
 struct FilterP { Ptr on, type, cut, res, drive, mix, ktrack; Ptr src[6]; };
 struct EnvP { Ptr a, h, d, s, r, curve, len; };
 struct LfoP { Ptr shape, rate, sync, div, mode, phase, fade, smooth, rmode, ms, uni, lock; };
-struct ModP { Ptr src, dst, amt; };
+struct ModP { Ptr src, dst, amt, curve; };
 
 struct EngineParams
 {

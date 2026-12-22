@@ -59,7 +59,7 @@ void EngineParams::bind(juce::AudioProcessorValueTreeState& a)
     for (int i = 0; i < kNumMod; ++i)
     {
         const String p = "mm" + String(i + 1) + "_";
-        mod[i] = { getP(a, p + "src"), getP(a, p + "dst"), getP(a, p + "amt") };
+        mod[i] = { getP(a, p + "src"), getP(a, p + "dst"), getP(a, p + "amt"), getP(a, p + "curve") };
     }
 }
 
@@ -356,7 +356,11 @@ private:
         for (int i = 0; i < kNumMod; ++i)
         {
             const int s = P->mod[i].src.i(), d = P->mod[i].dst.i();
-            if (s > 0 && d > 0 && s < S_Count && d < D_Count) dm[d] += ms[s] * P->mod[i].amt();
+            if (s > 0 && d > 0 && s < S_Count && d < D_Count) {
+                float v = ms[s]; const float cv = P->mod[i].curve();
+                if (cv != 0.f) { const float a = std::abs(v); v = (v < 0.f ? -1.f : 1.f) * std::pow(std::min(a, 1.f), std::pow(4.f, cv)) * (a > 1.f ? a : 1.f); }   // curva tipo Vital: >0 arranque lento, <0 arranque rapido
+                dm[d] += v * P->mod[i].amt();
+            }
         }
 
         for (int k = 0; k < 8; ++k) shared->fxMod[k].store(dm[D_FxA1 + k], std::memory_order_relaxed);

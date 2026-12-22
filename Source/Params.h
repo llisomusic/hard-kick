@@ -265,6 +265,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         C(p + "src", "Mod" + String(i) + " Source", srcNames(), 0);
         C(p + "dst", "Mod" + String(i) + " Dest", dstNames(), 0);
         F(p + "amt", "Mod" + String(i) + " Amount", -1.f, 1.f, 0.f);
+        F(p + "curve", "Mod" + String(i) + " Curve", -1.f, 1.f, 0.f);
     }
 
     // master / utility
