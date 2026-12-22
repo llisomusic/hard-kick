@@ -316,7 +316,7 @@ int main()
 
     // ------------------------------------------------------------ tipos de Delay / Reverb / OTT
     {
-        struct T { int fx, idx, n; const char* nm; } ts[] = { { hk::FX_Delay, 8, 5, "Delay" }, { hk::FX_Reverb, 7, 6, "Reverb" }, { hk::FX_OTT, 21, 5, "OTT" } };
+        struct T { int fx, idx, n; const char* nm; } ts[] = { { hk::FX_Delay, 8, 10, "Delay" }, { hk::FX_Reverb, 7, 12, "Reverb" }, { hk::FX_OTT, 21, 5, "OTT" } };
         for (auto& t : ts) for (int ty = 0; ty < t.n; ++ty)
         {
             auto u = hk::FxUnit::create(t.fx); u->prepare(sr, 512); u->set(t.idx, (float) ty);
@@ -598,6 +598,23 @@ int main()
             q.monitorMode = 0;
             std::printf("Monitor: energia mid %.1f  side %.1f\n", em, es);
             CHECK(em > 1.0 && es >= 0.0 && em > es, "monitor mid/side incoherente");
+        }
+    }
+
+
+    // ------------------------------------------------------------ Mix generico (EQ y Utility)
+    {
+        for (int ty : { (int) hk::FX_EQ, (int) hk::FX_Util })
+        {
+            hk::FxChain ch; ch.prepare(sr, 512); ch.clear(); auto u = ch.add(ty);
+            if (ty == hk::FX_EQ) { u->set(1, 1.f); u->set(3, 12.f); u->set(0, 1.f); } else { u->set(0, -20.f); }   // cambios muy audibles
+            std::vector<float> L(512), R(512), refL(512);
+            juce::Random rnd(5); for (int i = 0; i < 512; ++i) refL[(size_t) i] = (rnd.nextFloat() - 0.5f) * 0.4f;
+            auto run = [&](float mix) { L = refL; R = refL; u->set(ty == hk::FX_EQ ? hk::kEqMixIdx : hk::kUtilMixIdx, mix); ch.reset(); ch.process(L.data(), R.data(), 512, hk::FxContext {}); double d = 0; for (int i = 0; i < 512; ++i) d += std::abs(L[(size_t) i] - refL[(size_t) i]); return d; };
+            const double d0 = run(0.f), d1 = run(1.f), dh = run(0.1f);
+            std::printf("Mix %s: dif(0%%)=%.4f dif(10%%)=%.2f dif(100%%)=%.2f\n", ty == hk::FX_EQ ? "EQ" : "Util", d0, dh, d1);
+            CHECK(d0 < 1.0e-4, "Mix 0%% no deja pasar la senal limpia (%.4f)", d0);
+            CHECK(d1 > 1.0 && dh > 0.05 * d1 && dh < 0.3 * d1, "Mix 10%% no es proporcional");
         }
     }
 

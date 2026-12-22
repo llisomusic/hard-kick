@@ -56,7 +56,7 @@ std::vector<FxParamInfo> buildInfo(int type)
         case FX_Reverb:
             v = { F("Size", 0, 1, 0.5f), F("Damp", 0, 1, 0.5f), F("Width", 0, 1, 1), F("Mix", 0, 1, 0.25f),
                   F("Pre-delay", 0, 200, 0, 50, "ms"), F("Low Cut", 20, 2000, 100, 300, "Hz"), F("High Cut", 1000, 20000, 12000, 6000, "Hz"),
-                  C("Type", { "Hall", "Room", "Plate", "Cathedral", "Bright", "Freeze" }, 0),
+                  C("Type", { "Hall", "Room", "Plate", "Cathedral", "Bright", "Freeze", "Spring", "Chamber", "Ambience", "Dark Hall", "Shimmer (octave up)", "Infinite" }, 0),
                   C("Mode", { "Classic", "Punch (gated)" }, 0), F("Gate Len", 20, 1000, 180, 150, "ms"), F("Gate Rel", 2, 500, 40, 50, "ms"),
                   F("Duck", 0, 1, 0.3f), F("Trigger", -60, 0, -30, -1e9f, "dB") }; break;
         case FX_Punch:
@@ -66,7 +66,7 @@ std::vector<FxParamInfo> buildInfo(int type)
         case FX_Delay:
             v = { F("Time", 1, 2000, 250, 300, "ms"), T("Sync", false), C("Division", divNames(), 6), F("Feedback", 0, 0.95f, 0.35f),
                   F("Mix", 0, 1, 0.25f), T("Ping-Pong", true), F("Low Cut", 20, 2000, 100, 300, "Hz"), F("High Cut", 500, 20000, 8000, 4000, "Hz"),
-                  C("Type", { "Digital", "Tape", "Dark", "Dual (L/R offset)", "Multi-tap" }, 0), F("Wobble", 0, 1, 0.3f) }; break;
+                  C("Type", { "Digital", "Tape", "Dark", "Dual (L/R offset)", "Multi-tap", "Analog (BBD)", "Lo-Fi", "Reverse", "Diffuse", "Triplet taps" }, 0), F("Wobble", 0, 1, 0.3f) }; break;
         case FX_Chorus:
             v = { F("Rate", 0.05f, 10, 0.6f, 1), F("Depth", 0, 1, 0.5f), F("Delay", 5, 30, 12, -1e9f, "ms"), F("Feedback", -0.95f, 0.95f, 0),
                   F("Mix", 0, 1, 0.5f), F("Stereo", 0, 1, 0.5f) }; break;
@@ -93,11 +93,12 @@ std::vector<FxParamInfo> buildInfo(int type)
                 }
                 v.push_back(F("Output", -24, 24, 0, -1e9f, "dB"));
                 v.push_back(T("Analyzer", true));
+                v.push_back(F("Mix", 0, 1, 1));
             }
             break;
         case FX_Util:
             v = { F("Gain", -60, 24, 0, -12, "dB"), F("Pan", -1, 1, 0), F("Width", 0, 2, 1), F("Mid", -24, 24, 0, -1e9f, "dB"), F("Side", -24, 24, 0, -1e9f, "dB"),
-                  F("Mono Below", 0, 500, 0, 120, "Hz"), T("Invert L", false), T("Invert R", false), T("Swap L/R", false), T("Mono", false) }; break;
+                  F("Mono Below", 0, 500, 0, 120, "Hz"), T("Invert L", false), T("Invert R", false), T("Swap L/R", false), T("Mono", false), F("Mix", 0, 1, 1) }; break;
         case FX_Conv:
             v = { F("Mix", 0, 1, 0.3f), F("Pre-delay", 0, 200, 0, 50, "ms"),
                   C("IR", { "Hall", "Dark Hall", "Bright Plate", "Cathedral", "Custom file", "Kick Tail - Euphoric", "Kick Tail - Raw", "Kick Tail - Harmonic", "Kick Tail - Old School", "Kick Tail - Reverse Swell" }, 0),
@@ -482,7 +483,7 @@ public:
         for (int c = 0; c < 2; ++c) { wet[c].assign((size_t) maxBlock, 0.f); pd[c].assign((size_t) (s * 0.25) + 8, 0.f); }
         reset();
     }
-    void reset() override { punch->reset(); reverb.reset(); for (int c = 0; c < 2; ++c) { hp[c] = lp[c] = 0.f; std::fill(pd[c].begin(), pd[c].end(), 0.f); } pdPos = 0; }
+    void reset() override { punch->reset(); reverb.reset(); for (int c = 0; c < 2; ++c) { hp[c] = lp[c] = shHp[c] = 0.f; std::fill(pd[c].begin(), pd[c].end(), 0.f); } pdPos = 0; }
     void process(float* L, float* R, int n, const FxContext& cx) override
     {
         if (get(8) > 0.5f)   // modo Punch: se delega en la unidad de reverb con puerta
@@ -493,8 +494,8 @@ public:
             return;
         }
         juce::Reverb::Parameters pr;
-        float size = get(0), damp = get(1);
-        float freeze = 0.f;
+        float size = get(0), damp = get(1), width = get(2);
+        float freeze = 0.f; bool shimmer = false;
         switch ((int) std::lround(get(7)))
         {
             case 1: size *= 0.55f; damp = std::min(1.f, damp + 0.2f); break;
@@ -502,9 +503,15 @@ public:
             case 3: size = 0.6f + 0.4f * size; damp *= 0.6f; break;
             case 4: damp *= 0.2f; break;
             case 5: freeze = 1.f; break;
+            case 6: size = 0.18f + 0.25f * size; damp *= 0.15f; width *= 0.5f; break;                  // Spring: corto, brillante, casi mono
+            case 7: size = 0.3f + 0.3f * size; damp = 0.4f + 0.3f * damp; break;                       // Chamber
+            case 8: size = 0.08f + 0.2f * size; damp = 0.5f; break;                                    // Ambience: reflexiones cortas
+            case 9: size = 0.6f + 0.4f * size; damp = std::min(1.f, 0.7f + 0.3f * damp); break;        // Dark Hall
+            case 10: size = 0.6f + 0.4f * size; damp *= 0.4f; shimmer = true; break;                   // Shimmer: la cola gana una octava arriba
+            case 11: size = 1.f; damp *= 0.1f; break;                                                  // Infinite: cola larguisima
             default: break;
         }
-        pr.roomSize = size; pr.damping = damp; pr.width = get(2); pr.wetLevel = 1.f; pr.dryLevel = 0.f; pr.freezeMode = freeze;
+        pr.roomSize = size; pr.damping = damp; pr.width = width; pr.wetLevel = 1.f; pr.dryLevel = 0.f; pr.freezeMode = freeze;
         reverb.setParameters(pr);
         const int pds = (int) (get(4) * 0.001f * sr);
         const int len = (int) pd[0].size();
@@ -522,13 +529,14 @@ public:
         for (int i = 0; i < n; ++i)
         {
             float w[2] = { wet[0][(size_t) i], wet[1][(size_t) i] };
+            if (shimmer) for (int c = 0; c < 2; ++c) { const float rct = std::abs(w[c]); shHp[c] += 0.05f * (rct - shHp[c]); w[c] += 1.4f * (rct - shHp[c]); }   // rectificacion = octava arriba
             for (int c = 0; c < 2; ++c) { hp[c] += hpA * (w[c] - hp[c]); w[c] -= hp[c]; lp[c] += lpA * (w[c] - lp[c]); w[c] = lp[c]; }
             L[i] += w[0] * mix * 1.0f; R[i] += w[1] * mix * 1.0f;
         }
     }
 private:
     std::shared_ptr<FxUnit> punch;
-    float sr = 44100.f, hp[2] {}, lp[2] {};
+    float sr = 44100.f, hp[2] {}, lp[2] {}, shHp[2] {};
     juce::Reverb reverb;
     std::vector<float> wet[2], pd[2];
     int pdPos = 0;
@@ -959,8 +967,8 @@ class DelayUnit : public FxUnit
 {
 public:
     explicit DelayUnit(int t) : FxUnit(t) {}
-    void prepare(double s, int) override { sr = (float) s; len = (int) (s * 2.2) + 4; for (auto& b : buf) b.assign((size_t) len, 0.f); reset(); }
-    void reset() override { for (auto& b : buf) std::fill(b.begin(), b.end(), 0.f); w = 0; sm = smR = -1.f; lfo = 0.f; for (int c = 0; c < 2; ++c) hp[c] = lp[c] = lp2[c] = 0.f; }
+    void prepare(double s, int) override { sr = (float) s; len = (int) (s * 2.2) + 4; for (auto& b : buf) b.assign((size_t) len, 0.f); for (int c = 0; c < 2; ++c) { ap[c][0].assign((size_t) (s * 0.0071) + 2, 0.f); ap[c][1].assign((size_t) (s * 0.0213) + 2, 0.f); } reset(); }
+    void reset() override { for (auto& b : buf) std::fill(b.begin(), b.end(), 0.f); w = 0; sm = smR = -1.f; lfo = 0.f; rph = 0.f; for (int c = 0; c < 2; ++c) { hp[c] = lp[c] = lp2[c] = 0.f; for (auto& a : ap[c]) std::fill(a.begin(), a.end(), 0.f); } }
     void process(float* L, float* R, int n, const FxContext& cx) override
     {
         float ms = get(0);
@@ -969,11 +977,12 @@ public:
         const float wob = get(9);
         const float target = std::min(ms * 0.001f * sr, (float) (len - 4));
         const float targetR = type == 3 ? target * 0.75f : target;
+        const bool rev = type == 7;
         if (sm < 0.f) { sm = target; smR = targetR; }
         const float fb = get(3), mix = get(4);
         const bool pp = get(5) > 0.5f;
         const float hpA = 1.f - std::exp(-6.2831853f * get(6) / sr), lpA = 1.f - std::exp(-6.2831853f * get(7) / sr);
-        const float extraLpHz = type == 1 ? 4500.f : (type == 2 ? 2200.f : 0.f);
+        const float extraLpHz = type == 1 ? 4500.f : type == 2 ? 2200.f : type == 5 ? 3200.f : type == 6 ? 2800.f : 0.f;
         const float xA = extraLpHz > 0.f ? 1.f - std::exp(-6.2831853f * extraLpHz / sr) : 1.f;
         const float slew = 1.f - std::exp(-1.f / (0.05f * sr));
         const float lfoInc = 6.2831853f * 0.7f / sr;
@@ -988,10 +997,22 @@ public:
         {
             sm += (target - sm) * slew; smR += (targetR - smR) * slew;
             lfo += lfoInc; if (lfo > 6.2831853f) lfo -= 6.2831853f;
-            const float mod = type == 1 ? wob * 0.0025f * sr * (std::sin(lfo) + 0.3f * std::sin(lfo * 3.1f)) : 0.f;
-            float d[2] = { rd(0, std::max(1.f, sm + mod)), rd(1, std::max(1.f, smR + (type == 1 ? -mod : 0.f))) };
+            const float mod = type == 1 ? wob * 0.0025f * sr * (std::sin(lfo) + 0.3f * std::sin(lfo * 3.1f)) : type == 5 ? wob * 0.001f * sr * std::sin(lfo * 1.7f) : 0.f;
+            float d[2] = { rd(0, std::max(1.f, sm + mod)), rd(1, std::max(1.f, smR + ((type == 1 || type == 5) ? -mod : 0.f))) };
+            if (rev)   // Reverse: dos cabezas que leen hacia atras con ventana seno al cuadrado
+            {
+                const float D = std::max(64.f, sm);
+                for (int c = 0; c < 2; ++c)
+                {
+                    const float p0 = rph, p1 = rph + 0.5f - std::floor(rph + 0.5f);
+                    const float w0 = std::sin(3.14159265f * p0), w1 = std::sin(3.14159265f * p1);
+                    d[c] = rd(c, std::max(1.f, p0 * D)) * w0 * w0 + rd(c, std::max(1.f, p1 * D)) * w1 * w1;
+                }
+                rph += 2.f / D; if (rph >= 1.f) rph -= 1.f;
+            }
             float taps[2] = { 0.f, 0.f };
             if (type == 4) for (int c = 0; c < 2; ++c) taps[c] = 0.6f * rd(c, sm * 0.5f) + 0.4f * rd(c, sm * 0.25f);
+            if (type == 9) for (int c = 0; c < 2; ++c) taps[c] = 0.6f * rd(c, sm * 0.6667f) + 0.4f * rd(c, sm * 0.3333f);
             const float in[2] = { io[0][i], io[1][i] };
             for (int c = 0; c < 2; ++c)
             {
@@ -999,15 +1020,20 @@ public:
                 hp[c] += hpA * (f - hp[c]); f -= hp[c]; lp[c] += lpA * (f - lp[c]); f = lp[c];
                 if (extraLpHz > 0.f) { lp2[c] += xA * (f - lp2[c]); f = lp2[c]; }
                 if (type == 1) f = fastTanh(f * 1.4f) * 0.8f;
+                else if (type == 5) f = fastTanh(f * 1.2f) * 0.9f;
+                else if (type == 6) f = std::round(f * 48.f) / 48.f;
+                else if (type == 8)   // Diffuse: dos all-pass de Schroeder emborronan cada repeticion
+                    for (int k = 0; k < 2; ++k) { auto& z = ap[c][k]; const float g = 0.55f; const float y = -g * f + z[(size_t) apPos[k]]; z[(size_t) apPos[k]] = f + g * y; f = y; }
                 const float src = pp ? (c == 0 ? 0.5f * (in[0] + in[1]) : 0.f) : in[c];
                 buf[c][(size_t) w] = src + f * fb;
             }
             for (int c = 0; c < 2; ++c) io[c][i] = in[c] + (d[c] + taps[c]) * mix;
-            w = (w + 1) % len;
+            w = (w + 1) % len; for (int k = 0; k < 2; ++k) apPos[k] = (apPos[k] + 1) % (int) ap[0][k].size();
         }
     }
 private:
-    float sr = 44100.f, sm = -1.f, smR = -1.f, lfo = 0.f, hp[2] {}, lp[2] {}, lp2[2] {};
+    float sr = 44100.f, sm = -1.f, smR = -1.f, lfo = 0.f, rph = 0.f, hp[2] {}, lp[2] {}, lp2[2] {};
+    std::vector<float> ap[2][2]; int apPos[2] { 0, 0 };
     int len = 1, w = 0;
     std::vector<float> buf[2];
 };
@@ -1711,6 +1737,7 @@ void FxChain::prepare(double s, int mb)
 {
     sr = s; maxBlock = mb;
     for (auto& d : envDry) d.assign((size_t) mb, 0.f);
+    for (auto& d : mixDry) d.assign((size_t) mb, 0.f);
     for (auto& u : snapshot()) u->prepare(s, mb);
     const juce::SpinLock::ScopedLockType l(lock);
     cached = current;
@@ -1759,7 +1786,16 @@ void FxChain::runUnit(FxUnit* u, float* L, float* R, int c, int offset, const Fx
     float pin = 0.f; for (int i = 0; i < c; ++i) pin = std::max(pin, std::max(std::abs(L[i]), std::abs(R[i])));
     const bool silentIn = pin < 1.0e-7f;
     if (silentIn && u->quietRun > (int) (10.0 * sr)) return;
-    runUnitInner(u, L, R, c, offset, cx);
+    // Mix generico (EQ y Utility no tienen un mix propio en su DSP): mezcla seco/efecto aqui
+    const int mi = u->type == FX_EQ ? kEqMixIdx : u->type == FX_Util ? kUtilMixIdx : -1;
+    const float mx = mi >= 0 ? juce::jlimit(0.f, 1.f, u->get(mi)) : 1.f;
+    if (mx < 0.9995f && (int) mixDry[0].size() >= c)
+    {
+        std::copy(L, L + c, mixDry[0].begin()); std::copy(R, R + c, mixDry[1].begin());
+        runUnitInner(u, L, R, c, offset, cx);
+        for (int i = 0; i < c; ++i) { L[i] = mixDry[0][(size_t) i] + (L[i] - mixDry[0][(size_t) i]) * mx; R[i] = mixDry[1][(size_t) i] + (R[i] - mixDry[1][(size_t) i]) * mx; }
+    }
+    else runUnitInner(u, L, R, c, offset, cx);
     if (silentIn) { float po = 0.f; for (int i = 0; i < c; ++i) po = std::max(po, std::max(std::abs(L[i]), std::abs(R[i]))); u->quietRun = po < 1.0e-7f ? u->quietRun + c : 0; }
     else u->quietRun = 0;
 }

@@ -62,7 +62,7 @@ Mix: parallel blend.
 Tip: Depth 30-50% on a kick tail brings out the ring without destroying the transient.)HKINFO"));
         case FX_Reverb: return juce::String(juce::CharPointer_UTF8(R"HKINFO(REVERB - algorithmic reverb with two modes.
 CLASSIC: a network of comb and all-pass filters simulates many reflections that decay over time.
-Size: decay length / room size. Damp: high-frequency absorption (dark tails). Width: stereo spread. Pre-delay: gap before the reverb starts (keeps the attack clear). Low / High Cut: filter the reverb signal so it does not cloud the sub or hiss. Type: room model.
+Size: decay length / room size. Damp: high-frequency absorption (dark tails). Width: stereo spread. Pre-delay: gap before the reverb starts (keeps the attack clear). Low / High Cut: filter the reverb signal so it does not cloud the sub or hiss. Type: room model - Hall, Room, Plate, Cathedral, Bright, Freeze, Spring (short and bright), Chamber, Ambience (very short reflections), Dark Hall, Shimmer (an octave-up copy is added to the tail) and Infinite (very long tail). Mode: Classic or Punch (gated).
 
 PUNCH (gated): the same reverb, but its tail is closed by a gate that opens on every kick.
 Gate Len: how long the tail stays open. Gate Rel: how fast it closes (short = tight 80s gate, long = euphoric tail). Duck: lowers the reverb while the kick hits so the transient stays clean. Trigger: level that opens the gate.
@@ -74,7 +74,7 @@ The signal is stored and played back after Time (or a musical Division when Sync
 Feedback: sends the output back to the input making repeats.
 Low / High Cut: filter every repeat so it gets darker.
 Ping-Pong: alternates repeats between left and right.
-Type: Digital (clean), Tape (saturated and wobbly), Dark, Dual (different L/R times), Multi-tap.
+Type: Digital (clean), Tape (saturated and wobbly), Dark, Dual (different L/R times), Multi-tap, Analog (BBD: dark and soft, light wobble), Lo-Fi (band-limited and bit-reduced), Reverse (each repeat plays backwards), Diffuse (all-pass smear on every repeat, like a blurred echo), Triplet taps (taps at 2/3 and 1/3 of the time).
 Wobble: modulates the delay time (tape flutter).
 
 Tip: 20-80 ms thickens, 1/8 triplets give rhythmic tails.)HKINFO"));
@@ -163,7 +163,7 @@ Chord / Key / Octave: instead of following the Hue, the resonators are tuned to 
 Follow Note: uses the MIDI note you play as the root, so the colour of the kick is always in key with the track.)HKINFO"));
         case FX_Punch: return juce::String(juce::CharPointer_UTF8(R"HKINFO(REVERB - algorithmic reverb with two modes.
 CLASSIC: a network of comb and all-pass filters simulates many reflections that decay over time.
-Size: decay length / room size. Damp: high-frequency absorption (dark tails). Width: stereo spread. Pre-delay: gap before the reverb starts (keeps the attack clear). Low / High Cut: filter the reverb signal so it does not cloud the sub or hiss. Type: room model.
+Size: decay length / room size. Damp: high-frequency absorption (dark tails). Width: stereo spread. Pre-delay: gap before the reverb starts (keeps the attack clear). Low / High Cut: filter the reverb signal so it does not cloud the sub or hiss. Type: room model - Hall, Room, Plate, Cathedral, Bright, Freeze, Spring (short and bright), Chamber, Ambience (very short reflections), Dark Hall, Shimmer (an octave-up copy is added to the tail) and Infinite (very long tail). Mode: Classic or Punch (gated).
 
 PUNCH (gated): the same reverb, but its tail is closed by a gate that opens on every kick.
 Gate Len: how long the tail stays open. Gate Rel: how fast it closes (short = tight 80s gate, long = euphoric tail). Duck: lowers the reverb while the kick hits so the transient stays clean. Trigger: level that opens the gate.

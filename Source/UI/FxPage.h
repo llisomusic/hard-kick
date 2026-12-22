@@ -277,7 +277,7 @@ struct FxParamsView : Component
     // EQ
     std::unique_ptr<EqView> eq;
     std::vector<Component*> bandCtl[hk::kEqBands];
-    Component *eqOut = nullptr, *eqAnalyzer = nullptr;
+    Component *eqOut = nullptr, *eqAnalyzer = nullptr, *eqMix = nullptr;
     Label bandLabel;
     TextButton irBtn { "Load IR..." }; std::unique_ptr<FileChooser> irChooser; Label irLbl;
     TextButton envBtn { "ENVELOPE: draw when this effect is active after the note starts" }; Slider envTime { Slider::LinearHorizontal, Slider::TextBoxRight }; CurveEditor* envEd = nullptr; Label envLbl;
@@ -373,6 +373,7 @@ struct FxParamsView : Component
         }
         eqOut = make<UKnob>(unit, hk::kEqOutIdx, info[(size_t) hk::kEqOutIdx]);
         eqAnalyzer = make<UToggle>(unit, hk::kEqOutIdx + 1, "ANALYZER");
+        eqMix = make<UKnob>(unit, hk::kEqMixIdx, info[(size_t) hk::kEqMixIdx]);
         eq->onSelect = [this] { showBand(); };
         eq->onEdit = [this] { refreshBand(); };
         showBand();
@@ -463,14 +464,14 @@ struct FxParamsView : Component
                 v[2]->setBounds(row.removeFromLeft(kw)); v[3]->setBounds(row.removeFromLeft(kw)); v[4]->setBounds(row.removeFromLeft(kw));
                 v[5]->setBounds(row.withSizeKeepingCentre(row.getWidth() - 10, 30));
             }
-            eqOut->setBounds(0, 0, 0, 0); eqAnalyzer->setBounds(0, 0, 0, 0);
+            eqOut->setBounds(0, 0, 0, 0); eqAnalyzer->setBounds(0, 0, 0, 0); eqMix->setBounds(0, 0, 0, 0);
             return;
         }
         auto bottom = r.removeFromBottom(112);
         eq->setBounds(r.reduced(4));
         bandLabel.setBounds(bottom.removeFromTop(18).reduced(6, 0));
         auto right = bottom.removeFromRight(140);
-        eqOut->setBounds(right.removeFromTop(78)); eqAnalyzer->setBounds(right.reduced(4, 2));
+        { auto kr = right.removeFromTop(78); eqOut->setBounds(kr.removeFromLeft(70)); eqMix->setBounds(kr); } eqAnalyzer->setBounds(right.reduced(4, 2));
         const int b = eq->sel;
         auto& v = bandCtl[b]; // on, type, freq, gain, q, mode
         const int w = bottom.getWidth() / 6;
