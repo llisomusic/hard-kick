@@ -530,6 +530,127 @@ int main()
             p.setLfoVisible(25, false); CHECK(!p.lfoVisible(25), "no se puede quitar el LFO 26");
         }
     }
+
+    // ------------------------------------------------------------ RENDIMIENTO + FUZZ
+    {
+        auto timeIt = [&](HardKickProcessor& q, double rate, int blk, double secs, int nNotes)
+        {
+            juce::AudioBuffer<float> buf(2, blk); const int total = (int) (secs * rate);
+            double worst = 0, sum = 0; int nb = 0; bool fin = true;
+            for (int pos = 0; pos < total; pos += blk)
+            {
+                juce::MidiBuffer midi;
+                if (pos == 0) for (int k = 0; k < nNotes; ++k) midi.addEvent(juce::MidiMessage::noteOn(1, 36 + k * 3, 1.0f), 0);
+                const auto a = std::chrono::steady_clock::now();
+                q.processBlock(buf, midi);
+                const double d = std::chrono::duration<double>(std::chrono::steady_clock::now() - a).count();
+                worst = std::max(worst, d / ((double) blk / rate)); sum += d; ++nb;
+                for (int c = 0; c < 2; ++c) for (int i = 0; i < blk; ++i) fin &= std::isfinite(buf.getSample(c, i));
+            }
+            CHECK(fin, "NaN/inf (rate %.0f blk %d)", rate, blk);
+            return std::pair<double, double>(sum / (total / rate) * 100.0, worst * 100.0);   // % CPU medio, % pico de bloque
+        };
+        std::printf("\n== RENDIMIENTO ==\n");
+        // 1) carga maxima: 3 osc con unison 16, ruido, transient, sub, 2 filtros, todos los FX, 4 notas
+        {
+            HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);
+            q.resetToDefaults();
+            for (int o = 1; o <= 3; ++o) { q.setParamReal("o" + juce::String(o) + "_on", 1.f); q.setParamReal("o" + juce::String(o) + "_uni", 16.f); }
+            q.setParamReal("n_on", 1.f); q.setParamReal("t_on", 1.f); q.setParamReal("s_on", 1.f);
+            q.setParamReal("f1_on", 1.f); q.setParamReal("f2_on", 1.f);
+            q.fx.clear(); for (int tt = 0; tt < hk::FX_Count; ++tt) q.fx.add(tt);
+            q.doReset();
+            auto r = timeIt(q, sr, 512, 4.0, 4);
+            std::printf("Peor caso (3 osc x16 unison, 4 notas, %d FX): CPU medio %.1f%%  pico de bloque %.1f%%\n", (int) q.fx.snapshot().size(), r.first, r.second);
+            CHECK(r.first < 60.0, "carga maxima demasiado alta (%.1f%% CPU)", r.first);
+        }
+        // 2) coste individual de cada FX
+        {
+            HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);
+            std::printf("Coste por FX (CPU %% sobre un kick base):\n");
+            q.resetToDefaults(); q.fx.clear(); q.doReset(); const double base = timeIt(q, sr, 512, 2.0, 1).first;
+            for (int tt = 0; tt < hk::FX_Count; ++tt)
+            {
+                q.fx.clear(); q.fx.add(tt); q.doReset(); const double c = timeIt(q, sr, 512, 2.0, 1).first - base;
+                if (c > 1.5) std::printf("   %-26s +%.1f%%\n", hk::fxName(tt).toRawUTF8(), c);
+                CHECK(c < 15.0, "FX %d consume demasiado (+%.1f%%)", tt, c);
+            }
+        }
+        // 3) tipos de filtro: coste
+        {
+            HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);
+            q.resetToDefaults(); q.setParamReal("f1_on", 1.f); q.setParamReal("o1_uni", 16.f); q.fx.clear();
+            double worst = 0; int wt = 0;
+            for (int ft = 0; ft < (int) hk::filterNames().size(); ++ft) { q.setParamReal("f1_type", (float) ft); q.doReset(); const double c = timeIt(q, sr, 512, 1.0, 4).first; if (c > worst) { worst = c; wt = ft; } }
+            std::printf("Filtro mas caro: tipo %d (%s) %.1f%% CPU\n", wt, hk::filterNames()[wt].toRawUTF8(), worst);
+        }
+        {   // sobrecoste por bloque pequeno a 48 kHz
+            for (int withFx = 0; withFx < 2; ++withFx)
+                for (int blk : { 32, 64, 128, 512 })
+                {
+                    HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, blk); q.prepareToPlay(sr, blk); q.resetToDefaults(); q.fx.clear();
+                    if (withFx) for (int tt = 0; tt < hk::FX_Count; ++tt) q.fx.add(tt);
+                    q.doReset(); auto r = timeIt(q, sr, blk, 1.5, 1);
+                    std::printf("48k bloque %4d %s: CPU %.1f%%  pico %.1f%%\n", blk, withFx ? "30 FX" : "sin FX", r.first, r.second);
+                }
+        }
+        {   // coste por FX con bloques de 32 (sobrecoste por bloque)
+            HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 32); q.prepareToPlay(sr, 32);
+            q.resetToDefaults(); q.fx.clear(); q.doReset(); const double base = timeIt(q, sr, 32, 1.0, 1).first;
+            for (int tt = 0; tt < hk::FX_Count; ++tt)
+            {
+                q.fx.clear(); q.fx.add(tt); q.doReset(); const double c = timeIt(q, sr, 32, 1.0, 1).first - base;
+                if (c > 0.8) std::printf("   bloque 32: %-26s +%.1f%%\n", hk::fxName(tt).toRawUTF8(), c);
+            }
+        }
+        {   // silencio tras la nota con todos los FX: no debe subir la CPU (denormales)
+            HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512); q.resetToDefaults();
+            q.fx.clear(); for (int tt = 0; tt < hk::FX_Count; ++tt) q.fx.add(tt); q.doReset();
+            timeIt(q, sr, 512, 1.5, 1);
+            const double idle = timeIt(q, sr, 512, 3.0, 0).first;
+            std::printf("Silencio con 30 FX (colas/denormales): CPU %.1f%%\n", idle);
+            CHECK(idle < 12.0, "CPU alta en silencio (%.1f%%), posibles denormales", idle);
+        }
+        // 4) tamanos de bloque y sample rates raros
+        {
+            for (double rate : { 22050.0, 44100.0, 96000.0, 192000.0 })
+                for (int blk : { 1, 7, 64, 480, 4096 })
+                {
+                    HardKickProcessor q; q.setPlayConfigDetails(0, 2, rate, blk); q.prepareToPlay(rate, blk); q.resetToDefaults();
+                    q.fx.clear(); for (int tt = 0; tt < hk::FX_Count; ++tt) q.fx.add(tt); q.doReset();
+                    auto r = timeIt(q, rate, blk, blk == 1 ? 0.1 : 0.6, 1);
+                    if (r.first > 100.0) std::printf("   AVISO rate %.0f blk %d: CPU %.0f%%\n", rate, blk, r.first);
+                }
+            std::printf("Bloques 1..4096 y 22-192 kHz: sin NaN\n");
+        }
+        // 5) FUZZ: parametros aleatorios + cadenas aleatorias + MIDI aleatorio
+        {
+            HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);
+            juce::Random rnd(1234); int bad = 0; double maxPeak = 0;
+            for (int it = 0; it < 40; ++it)
+            {
+                q.resetToDefaults(); q.fx.clear();
+                for (auto* par : q.getParameters())
+                    if (auto* pf = dynamic_cast<juce::RangedAudioParameter*>(par)) { if (rnd.nextFloat() < 0.6f) pf->setValueNotifyingHost(rnd.nextFloat()); }
+                for (int k = 0, n = rnd.nextInt(6); k < n; ++k) { auto u = q.fx.add(rnd.nextInt(hk::FX_Count)); const auto& ps = hk::fxParams(u->type); for (int pi = 0; pi < (int) ps.size(); ++pi) { const auto& inf = ps[(size_t) pi]; if (rnd.nextFloat() < 0.5f) u->set(pi, inf.mn + rnd.nextFloat() * (inf.mx - inf.mn)); } }
+                for (int k = 0; k < 6; ++k) q.assignMod(rnd.nextInt((int) hk::S_Count), rnd.nextInt((int) hk::D_Count), rnd.nextFloat() * 2.f - 1.f);
+                q.doReset();
+                juce::AudioBuffer<float> buf(2, 256); bool fin = true; double pk = 0;
+                for (int b = 0; b < 160; ++b)
+                {
+                    juce::MidiBuffer midi;
+                    if (rnd.nextFloat() < 0.15f) midi.addEvent(juce::MidiMessage::noteOn(1, 24 + rnd.nextInt(60), rnd.nextFloat()), rnd.nextInt(256));
+                    if (rnd.nextFloat() < 0.10f) midi.addEvent(juce::MidiMessage::allNotesOff(1), rnd.nextInt(256));
+                    q.processBlock(buf, midi);
+                    for (int c = 0; c < 2; ++c) for (int i = 0; i < 256; ++i) { const float v = buf.getSample(c, i); fin &= std::isfinite(v); pk = std::max(pk, (double) std::abs(v)); }
+                }
+                if (!fin || pk > 50.0) { ++bad; std::printf("   fuzz %d: %s (pico %.2f) limit=%.0f ceil=%.2f fx:", it, fin ? "nivel excesivo" : "NaN/inf", pk, q.apvts.getRawParameterValue("m_limit")->load(), q.apvts.getRawParameterValue("m_ceil") ? q.apvts.getRawParameterValue("m_ceil")->load() : -1.f); for (auto& u : q.fx.snapshot()) std::printf(" %s", hk::fxName(u->type).toRawUTF8()); std::printf("\n"); }
+                maxPeak = std::max(maxPeak, pk);
+            }
+            std::printf("Fuzz 40 parches aleatorios: %d malos, pico maximo %.2f\n", bad, maxPeak);
+            CHECK(bad == 0, "fuzz: %d parches con NaN/inf o nivel excesivo", bad);
+        }
+    }
     std::printf("\n%s (%d fallos)\n", failures == 0 ? "TODO OK" : "HAY FALLOS", failures);
     return failures == 0 ? 0 : 1;
 }
