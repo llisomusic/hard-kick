@@ -43,7 +43,7 @@ public:
     {
         for (int c = 0; c < 2; ++c)
         {
-            s1[c].reset(); s2[c].reset();
+            s1[c].reset(); s2[c].reset(); s3[c].reset(); s4[c].reset();
             for (auto& f : fm[c]) f.reset();
             for (auto& v : lad[c]) v = 0.f;
             p1[c] = apFbS[c] = rph[c] = 0.f; for (auto& v : apS[c]) v = 0.f;
@@ -57,7 +57,10 @@ public:
         type = t;
         fc = std::max(16.f, std::min(cutoff, 0.46f * sr));
         resv = res;
-        const float Q = 0.5f + res * res * 18.f;
+        float Q = 0.5f + res * res * 18.f;
+        if (t == FT_LP36 || t == FT_HP36) Q = std::max(0.5f, std::pow(Q, 1.f / 3.f));   // resonancia repartida entre etapas para no explotar
+        else if (t == FT_LP48 || t == FT_HP48) Q = std::max(0.5f, std::pow(Q, 1.f / 4.f));
+        else if (t == FT_BP24 || t == FT_Notch24) Q = std::max(0.5f, std::pow(Q, 0.5f));
         k = 1.f / Q;
         g = std::tan(3.14159265f * fc / sr);
         a1 = 1.f / (1.f + g * (g + k)); a2 = g * a1; a3 = g * a2;
@@ -73,7 +76,7 @@ public:
             combDelay = std::max(2.f, std::min(sr / fc, (float) (kCombMax - 4)));
             combFb = std::min(0.97f, res * 0.97f);
         }
-        else if (t == FT_Ladder)
+        else if (t == FT_Ladder || t == FT_Diode || t == FT_SallenKey)
         {
             lg = 1.f - std::exp(-6.2831853f * fc / sr);
             lk = res * 4.1f;
@@ -98,7 +101,7 @@ public:
 
     inline float tick(int c, float x) noexcept
     {
-        if (drive > 0.0005f && type != FT_Ladder) x = fastTanh(x * dg) * dgInv;
+        if (drive > 0.0005f && type != FT_Ladder && type != FT_Diode && type != FT_SallenKey) x = fastTanh(x * dg) * dgInv;
         float bp = 0.f, lp = 0.f;
         switch (type)
         {
@@ -135,6 +138,31 @@ public:
                 for (int i = 0; i < 4; ++i) { lad[c][i] += lg * (u - fastTanh(lad[c][i])); u = lad[c][i]; }
                 return lad[c][3] * (1.f + lk * 0.18f) / (1.f + drive * 0.8f);
             }
+            case FT_LP36: s1[c].tick(x, a1, a2, a3, bp, lp); s2[c].tick(lp, a1, a2, a3, bp, lp); s3[c].tick(lp, a1, a2, a3, bp, lp); return lp;
+            case FT_LP48: s1[c].tick(x, a1, a2, a3, bp, lp); s2[c].tick(lp, a1, a2, a3, bp, lp); s3[c].tick(lp, a1, a2, a3, bp, lp); s4[c].tick(lp, a1, a2, a3, bp, lp); return lp;
+            case FT_HP36: { s1[c].tick(x, a1, a2, a3, bp, lp); float h = x - k * bp - lp;
+                            s2[c].tick(h, a1, a2, a3, bp, lp); h = h - k * bp - lp; s3[c].tick(h, a1, a2, a3, bp, lp); return h - k * bp - lp; }
+            case FT_HP48: { s1[c].tick(x, a1, a2, a3, bp, lp); float h = x - k * bp - lp;
+                            s2[c].tick(h, a1, a2, a3, bp, lp); h = h - k * bp - lp; s3[c].tick(h, a1, a2, a3, bp, lp); h = h - k * bp - lp;
+                            s4[c].tick(h, a1, a2, a3, bp, lp); return h - k * bp - lp; }
+            case FT_BP24: { s1[c].tick(x, a1, a2, a3, bp, lp); const float y = k * bp; s2[c].tick(y, a1, a2, a3, bp, lp); return k * bp; }
+            case FT_Notch24: { s1[c].tick(x, a1, a2, a3, bp, lp); const float y = x - k * bp; s2[c].tick(y, a1, a2, a3, bp, lp); return y - k * bp; }
+            case FT_LowShelf: s1[c].tick(x, a1, a2, a3, bp, lp); return x + lp * resv * 3.5f;
+            case FT_HighShelf: s1[c].tick(x, a1, a2, a3, bp, lp); return x + (x - k * bp - lp) * resv * 3.5f;
+            case FT_AllPass: s1[c].tick(x, a1, a2, a3, bp, lp); return x - 2.f * k * bp;
+            case FT_Diode:
+            {
+                auto dio = [](float v) noexcept { return v >= 0.f ? fastTanh(v) : 0.6f * fastTanh(v * 1.6f); };
+                float u = dio(x * (1.f + drive * 4.f) - lk * 0.9f * lad[c][3]);
+                for (int i = 0; i < 4; ++i) { lad[c][i] += lg * (u - dio(lad[c][i])); u = lad[c][i]; }
+                return lad[c][3] * (1.f + lk * 0.2f) / (1.f + drive * 0.8f);
+            }
+            case FT_SallenKey:
+            {
+                float u = fastTanh(x * (1.f + drive * 4.f) - resv * 2.2f * lad[c][1]);
+                for (int i = 0; i < 2; ++i) { lad[c][i] += lg * (u - fastTanh(lad[c][i])); u = lad[c][i]; }
+                return lad[c][1] * (1.f + resv * 0.6f) / (1.f + drive * 0.8f);
+            }
             case FT_LP6: p1[c] += g1 * (x - p1[c]); return p1[c];
             case FT_HP6: p1[c] += g1 * (x - p1[c]); return x - p1[c];
             case FT_Phaser:
@@ -160,7 +188,7 @@ private:
     float sr = 44100.f, fc = 1000.f, resv = 0.f, k = 1.f, g = 0.f, a1 = 0.f, a2 = 0.f, a3 = 0.f;
     float drive = 0.f, dg = 1.f, dgInv = 1.f, lg = 0.f, lk = 0.f, combDelay = 100.f, combFb = 0.f;
     int type = FT_LP24;
-    Svf s1[2], s2[2], fm[2][3];
+    Svf s1[2], s2[2], s3[2], s4[2], fm[2][3];
     float fa1[3] {}, fa2[3] {}, fa3[3] {}, fk[3] {};
     float lad[2][4] {};
     std::vector<float> comb[2];

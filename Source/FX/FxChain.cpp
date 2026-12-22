@@ -132,7 +132,7 @@ std::vector<FxParamInfo> buildInfo(int type)
             v = { F("Vowel", 0, 4, 0), F("Shift", -12, 12, 0, -1e9f, "st"), F("Resonance", 0.5f, 12, 4, 4), F("Drive", 0, 1, 0.2f),
                   F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1) }; break;
         case FX_Sat:
-            v = { C("Type", { "Tube", "Tape", "Transistor", "Diode" }, 0), F("Drive", 0, 36, 9, -1e9f, "dB"), F("Bias", -1, 1, 0),
+            v = { C("Type", { "Tube", "Tape", "Transistor", "Diode", "Triode", "Pentode", "Op-Amp", "Transformer", "Tape Hi-Fi", "Overdrive", "Fuzz", "Rectifier", "Sine Fold", "Soft Cubic" }, 0), F("Drive", 0, 36, 9, -1e9f, "dB"), F("Bias", -1, 1, 0),
                   F("Tone", 500, 20000, 20000, 3000, "Hz"), F("Output", -24, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1) }; break;
         case FX_Crush:
             v = { F("Bits", 1, 16, 8), F("Downsample", 1, 64, 1, 8), F("Dither", 0, 1, 0), F("Drive", 0, 24, 0, -1e9f, "dB"),
@@ -1350,6 +1350,16 @@ public:
                 {
                     case 1: y = x / (1.f + std::abs(x * 0.8f)) + 0.12f * x * x / (1.f + x * x); break;                // cinta: curva suave + algo de armonicos pares
                     case 2: y = x / std::sqrt(1.f + x * x); break;                                                    // transistor
+                    case 4: y = fastTanh(x + 0.25f) - fastTanh(0.25f); break;                                         // triodo
+                    case 5: y = x / std::cbrt(1.f + std::abs(x * x * x)); break;                                      // pentodo
+                    case 6: y = x / std::sqrt(std::sqrt(1.f + x * x * x * x)); break;                                 // op-amp
+                    case 7: { const float t2 = fastTanh(x); y = t2 - 0.12f * t2 * t2 * t2; break; }                   // transformador
+                    case 8: y = fastTanh(0.8f * x) * 1.1f + 0.06f * fastTanh(3.f * x); break;                         // cinta hi-fi
+                    case 9: y = x >= 0.f ? 1.f - std::exp(-1.5f * x) : -(1.f - std::exp(1.5f * x)); break;            // overdrive
+                    case 10: y = fastTanh(4.f * x); break;                                                            // fuzz
+                    case 11: y = 0.3f * x + 0.7f * std::abs(x); break;                                                // rectificador
+                    case 12: y = std::sin(1.5707963f * juce::jlimit(-3.f, 3.f, x)); break;                            // sine fold
+                    case 13: y = std::abs(x) < 1.f ? 1.5f * (x - x * x * x / 3.f) : (x > 0.f ? 1.f : -1.f); break;    // cubico suave
                     case 3: y = x >= 0.f ? 1.f - std::exp(-x) : -0.7f * (1.f - std::exp(x * 1.3f)); break;           // diodo
                     default: y = fastTanh(x) + 0.08f * fastTanh(2.f * x * x); break;                                   // valvula
                 }

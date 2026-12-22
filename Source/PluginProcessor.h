@@ -86,6 +86,7 @@ public:
     hk::Shared shared;
     hk::Engine engine;
     hk::FxChain fx;
+    std::atomic<float> fxEff[8] {};     // valor efectivo de FX Auto 1..8 = parametro del DAW + modulacion
     std::vector<float> stemBuf[2][7];   // flujos por fuente (ruteo por efecto)
     int stemCap = 0;
     void stemPtrs(int pos, bool use, float** L, float** R) { for (int k = 0; k < 7; ++k) { L[k] = use ? stemBuf[0][k].data() + pos : nullptr; R[k] = use ? stemBuf[1][k].data() + pos : nullptr; } }

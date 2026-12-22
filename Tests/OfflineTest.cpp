@@ -474,6 +474,7 @@ int main()
             hk::StereoFilter f; f.prepare(sr); f.setParams(t, 800.f, 0.7f, 0.3f);
             double e = 0; for (int i = 0; i < 20000; ++i) { float l = 0.3f * std::sin(0.03f * (float) i) + 0.1f * ((i * 7919) % 100 - 50) / 50.f, r = l; f.process(l, r); ok &= std::isfinite(l) && std::abs(l) < 50.f; e += std::abs(l); }
             if (!(e > 0.0)) ok = false;
+            if (!ok) { std::printf("filtro tipo %d falla\n", t); break; }
         }
         CHECK(ok, "algun tipo de filtro (incl. LP6/HP6/Phaser/Ring) es inestable o mudo");
     }

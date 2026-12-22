@@ -293,7 +293,7 @@ struct ParamDrag
 struct WavePreview : Component, Timer
 {
     APVTS& apvts; int osc; hk::Shared* shared;
-    float key = -1.f; int ver = -1;
+    float key = -1.f; int ver = -1; std::vector<float> disp; bool anim = false;
     ParamDrag drag;
     WavePreview(APVTS& a, int o, hk::Shared* sh = nullptr) : apvts(a), osc(o), shared(sh) { startTimerHz(20); drag.setIds(a, {}, "o" + String(o + 1) + "_pos"); setMouseCursor(MouseCursor::UpDownResizeCursor); }
     void mouseDown(const MouseEvent&) override { drag.down(); }
@@ -310,7 +310,7 @@ struct WavePreview : Component, Timer
         int v = 0;
         if (shared != nullptr) { const SpinLock::ScopedLockType l(shared->lock); v = shared->wts[osc] != nullptr ? (int) shared->wts[osc]->data.size() : 0; }
         const float k = hashParams();
-        if (std::abs(k - key) > 1.0e-5f || v != ver) { key = k; ver = v; repaint(); }
+        if (std::abs(k - key) > 1.0e-5f || v != ver || anim) { key = k; ver = v; repaint(); }
     }
     static float frc(float x) { return x - std::floor(x); }
     static float wPhase(int mode, float a, float ph)
@@ -382,7 +382,10 @@ struct WavePreview : Component, Timer
         }
         Path sp; float mx = 0.001f; for (float v : sum) mx = jmax(mx, std::abs(v));
         const float norm = uni > 1 ? jmax(1.f, mx) : 1.f;
-        for (int x = 0; x < W; ++x) { const float py = r.getCentreY() - sum[(size_t) x] / norm * amp; if (x == 0) sp.startNewSubPath(0.f, py); else sp.lineTo((float) x, py); }
+        for (auto& v : sum) v /= norm;
+        if (disp.size() != (size_t) W) disp = sum;
+        else { float diff = 0.f; for (int x = 0; x < W; ++x) { diff = jmax(diff, std::abs(sum[(size_t) x] - disp[(size_t) x])); disp[(size_t) x] += (sum[(size_t) x] - disp[(size_t) x]) * 0.35f; } anim = diff > 0.003f; }
+        for (int x = 0; x < W; ++x) { const float py = r.getCentreY() - disp[(size_t) x] * amp; if (x == 0) sp.startNewSubPath(0.f, py); else sp.lineTo((float) x, py); }
         const Colour oc = osc == 0 ? col::accent2 : (osc == 1 ? Colour(0xff4fe0cc) : Colour(0xffff8ae0));
         { Path fillP(sp); fillP.lineTo(r.getWidth(), r.getCentreY()); fillP.lineTo(0.f, r.getCentreY()); fillP.closeSubPath();
           g.setGradientFill(ColourGradient(oc.withAlpha(0.28f), 0.f, r.getY(), oc.withAlpha(0.02f), 0.f, r.getCentreY(), false)); g.fillPath(fillP); }
@@ -399,6 +402,7 @@ struct TransientPreview : Component, Timer
     ParamDrag drag;
     TransientPreview(APVTS& a, hk::Shared* sh) : apvts(a), shared(sh) { startTimerHz(20); drag.setIds(a, "t_dec", "t_level"); setMouseCursor(MouseCursor::DraggingHandCursor); }
     float xDelay = -100.f, xDecay = -100.f, durMs = 10.f; int dmode = 0;
+    std::vector<float> dmx, dmn, den; float durShown = 0.f; bool animating = false;
     void setMs(const char* id, float ms) { if (auto* p = apvts.getParameter(id)) { p->beginChangeGesture(); p->setValueNotifyingHost(p->convertTo0to1(jlimit(p->getNormalisableRange().start, p->getNormalisableRange().end, ms))); p->endChangeGesture(); } }
     void mouseDown(const MouseEvent& e) override
     {
@@ -415,7 +419,7 @@ struct TransientPreview : Component, Timer
     MouseCursor getMouseCursor() override { return MouseCursor::DraggingHandCursor; }
     float prm(const char* n) const { return *apvts.getRawParameterValue(n); }
     float hashParams() const { float k = 0.f, m = 1.f; for (auto* n : { "t_type", "t_level", "t_freq", "t_dec", "t_drive", "t_lc", "t_att", "t_on" }) { k += prm(n) * m; m += 1.31f; } return k; }
-    void timerCallback() override { const float k = hashParams(); if (std::abs(k - key) > 1.0e-5f) { key = k; repaint(); } }
+    void timerCallback() override { const float k = hashParams(); if (std::abs(k - key) > 1.0e-5f || animating) { key = k; repaint(); } }
     void paint(Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
@@ -424,7 +428,7 @@ struct TransientPreview : Component, Timer
         const bool on = prm("t_on") > 0.5f;
         const int type = (int) std::lround(prm("t_type"));
         const float freq = prm("t_freq"), decS = std::max(0.0003f, prm("t_dec") * 0.001f), drop = 0.f, drive = prm("t_drive"), hpHz = prm("t_lc"), attS = prm("t_att") * 0.001f, dly = 0.f, lvl = prm("t_level");
-        const double sr = 48000.0; const float dur = jlimit(0.004f, 0.25f, dly + attS + decS * 5.f);
+        const double sr = 48000.0; const float dur = jlimit(0.0025f, 0.25f, dly + attS + decS * 3.4f);
         const int N = (int) (dur * (float) sr), W = jmax(2, (int) r.getWidth());
         float ph = 0.f, lp = 0.f, hps = 0.f; bool imp = true; juce::Random rng(5); hk::TransientGen tgen;
         std::shared_ptr<const hk::SampleData> sd; if (shared != nullptr) { const SpinLock::ScopedLockType l(shared->lock); sd = shared->samples[3]; }
@@ -453,12 +457,21 @@ struct TransientPreview : Component, Timer
             const int x = jmin(W - 1, (int) ((double) i / (double) N * W));
             mx[(size_t) x] = jmax(mx[(size_t) x], y); mn[(size_t) x] = jmin(mn[(size_t) x], y); en[(size_t) x] = jmax(en[(size_t) x], env * lvl * 2.f);
         }
+        // animacion: las curvas mostradas se acercan suavemente a las nuevas (se ve "moverse" al cambiar parametros)
+        if (dmx.size() != (size_t) W || durShown <= 0.f || std::abs(durShown - dur) > 0.5f * durShown) { dmx = mx; dmn = mn; den = en; durShown = dur; }
+        else
+        {
+            float diff = 0.f;
+            for (size_t i = 0; i < (size_t) W; ++i) { diff = jmax(diff, std::abs(mx[i] - dmx[i]) + std::abs(mn[i] - dmn[i])); dmx[i] += (mx[i] - dmx[i]) * 0.4f; dmn[i] += (mn[i] - dmn[i]) * 0.4f; den[i] += (en[i] - den[i]) * 0.4f; }
+            durShown += (dur - durShown) * 0.4f; animating = diff > 0.004f;
+        }
+        mx = dmx; mn = dmn; en = den;
         const float amp = r.getHeight() * 0.42f, cy = r.getCentreY();
         Path fill; fill.startNewSubPath(0.f, cy);
         for (int x = 0; x < W; ++x) fill.lineTo((float) x, cy - jlimit(-1.2f, 1.2f, mx[(size_t) x]) * amp);
         for (int x = W - 1; x >= 0; --x) fill.lineTo((float) x, cy - jlimit(-1.2f, 1.2f, mn[(size_t) x]) * amp);
         fill.closeSubPath();
-        g.setColour((on ? col::accent2 : col::dim).withAlpha(0.55f)); g.fillPath(fill);
+        { const Colour tc = on ? col::accent2 : col::dim; g.setGradientFill(ColourGradient(tc.withAlpha(0.75f), 0.f, cy - amp, tc.withAlpha(0.25f), 0.f, cy, false)); g.fillPath(fill); g.setColour(tc.withAlpha(0.35f)); g.strokePath(fill, PathStrokeType(3.f)); g.setColour(tc); g.strokePath(fill, PathStrokeType(1.1f)); }
         Path e; for (int x = 0; x < W; ++x) { const float py = cy - jmin(1.2f, en[(size_t) x]) * amp; if (x == 0) e.startNewSubPath(0.f, py); else e.lineTo((float) x, py); }
         g.setColour(col::accent.withAlpha(on ? 0.9f : 0.3f)); g.strokePath(e, PathStrokeType(1.2f));
         // regla de tiempo (ms)
@@ -531,33 +544,44 @@ struct NoisePreview : Component, Timer
 
 struct SubPreview : Component, Timer
 {
-    APVTS& apvts; float key = -1.f; ParamDrag drag;
-    explicit SubPreview(APVTS& a) : apvts(a) { startTimerHz(20); drag.setIds(a, "s_dec", "s_level"); setMouseCursor(MouseCursor::DraggingHandCursor); }
+    APVTS& apvts; float key = -1.f; ParamDrag drag; std::vector<float> dw, de; bool anim = false; float cycShown = 0.f;
+    explicit SubPreview(APVTS& a) : apvts(a) { startTimerHz(30); drag.setIds(a, "s_dec", "s_level"); setMouseCursor(MouseCursor::DraggingHandCursor); }
     float prm(const char* n) const { return *apvts.getRawParameterValue(n); }
     void mouseDown(const MouseEvent&) override { drag.down(); }
     void mouseDrag(const MouseEvent& e) override { drag.drag(e, (float) getWidth(), (float) getHeight()); }
-    void timerCallback() override { float k = 0.f, m = 1.f; for (auto* n : { "s_on", "s_wave", "s_level", "s_oct", "s_dec", "s_phase" }) { k += prm(n) * m; m += 1.29f; } if (std::abs(k - key) > 1.0e-5f) { key = k; repaint(); } }
+    void timerCallback() override { float k = 0.f, m = 1.f; for (auto* n : { "s_on", "s_wave", "s_level", "s_oct", "s_dec", "s_phase" }) { k += prm(n) * m; m += 1.29f; } if (std::abs(k - key) > 1.0e-5f || anim) { key = k; repaint(); } }
     void paint(Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
         g.setColour(col::panel2); g.fillRoundedRectangle(r, 4.f);
+        g.setColour(col::grid); for (int i = 1; i < 8; ++i) g.drawVerticalLine((int) (r.getWidth() * i / 8.f), r.getY(), r.getBottom());
         g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth());
         const bool on = prm("s_on") > 0.5f; const int wv = (int) std::lround(prm("s_wave")); const float lvl = prm("s_level"), dec = prm("s_dec") * 0.001f, phs = prm("s_phase") / 360.f;
         const int oct = (int) std::lround(prm("s_oct")); const float cycles = 3.f * std::exp2((float) oct + 1.f) * 0.5f + 1.f;
-        const float amp = r.getHeight() * 0.42f, cy = r.getCentreY(); const int W = jmax(2, (int) r.getWidth());
-        Path w, env;
+        const float amp = r.getHeight() * 0.44f, cy = r.getCentreY(); const int W = jmax(2, (int) r.getWidth());
+        std::vector<float> tw((size_t) W), te((size_t) W);
         for (int x = 0; x < W; ++x)
         {
             const float u = (float) x / (float) W; float p = u * cycles + phs; p -= std::floor(p);
             float y = std::sin(6.2831853f * p);
             if (wv == 1) y = p < 0.5f ? -1.f + 4.f * p : 3.f - 4.f * p; else if (wv == 2) y = std::tanh(4.f * y) * 0.95f;
-            const float e = std::exp(-u * 1.0f / jmax(0.05f, jmin(1.f, dec / 5.f) ) * 0.6f);
-            const float py = cy - y * e * lvl * 2.f * amp * 0.5f;
-            if (x == 0) w.startNewSubPath(0.f, py); else w.lineTo((float) x, py);
-            const float ey = cy - e * lvl * amp; if (x == 0) env.startNewSubPath(0.f, ey); else env.lineTo((float) x, ey);
+            const float e = std::exp(-u / jmax(0.05f, jmin(1.f, dec / 5.f)) * 0.6f);
+            te[(size_t) x] = e * jmin(1.f, lvl); tw[(size_t) x] = y * te[(size_t) x];
         }
-        g.setColour((on ? col::accent2 : col::dim)); g.strokePath(w, PathStrokeType(1.6f));
-        g.setColour(col::accent.withAlpha(on ? 0.7f : 0.25f)); g.strokePath(env, PathStrokeType(1.f));
+        if (dw.size() != (size_t) W) { dw = tw; de = te; }
+        else { float d = 0.f; for (int x = 0; x < W; ++x) { d = jmax(d, std::abs(tw[(size_t) x] - dw[(size_t) x])); dw[(size_t) x] += (tw[(size_t) x] - dw[(size_t) x]) * 0.35f; de[(size_t) x] += (te[(size_t) x] - de[(size_t) x]) * 0.35f; } anim = d > 0.003f; }
+        Path w, env;
+        for (int x = 0; x < W; ++x)
+        {
+            const float py = cy - dw[(size_t) x] * amp, ey = cy - de[(size_t) x] * amp;
+            if (x == 0) { w.startNewSubPath(0.f, py); env.startNewSubPath(0.f, ey); } else { w.lineTo((float) x, py); env.lineTo((float) x, ey); }
+        }
+        const Colour oc = on ? col::accent2 : col::dim;
+        { Path f(w); f.lineTo(r.getWidth(), cy); f.lineTo(0.f, cy); f.closeSubPath();
+          g.setGradientFill(ColourGradient(oc.withAlpha(0.45f), 0.f, cy - amp, oc.withAlpha(0.04f), 0.f, cy, false)); g.fillPath(f); }
+        g.setColour(col::accent.withAlpha(on ? 0.55f : 0.2f)); g.strokePath(env, PathStrokeType(1.f, PathStrokeType::curved));
+        g.setColour(oc.withAlpha(0.25f)); g.strokePath(w, PathStrokeType(5.f));
+        g.setColour(oc); g.strokePath(w, PathStrokeType(1.8f));
     }
 };
 

@@ -15,9 +15,9 @@ inline const juce::StringArray& warpNames()
 inline const juce::StringArray& waveNames()
 { static const juce::StringArray s { "Sine", "Triangle", "Saw", "Square", "Clip Sine", "Half Sine", "Pulse 25", "FM 1:1" }; return s; }
 
-enum FilterType { FT_LP12, FT_LP24, FT_HP12, FT_HP24, FT_BP, FT_Notch, FT_Peak, FT_CombP, FT_CombN, FT_Formant, FT_Ladder, FT_LP6, FT_HP6, FT_Phaser, FT_Ring, FT_Count };
+enum FilterType { FT_LP12, FT_LP24, FT_HP12, FT_HP24, FT_BP, FT_Notch, FT_Peak, FT_CombP, FT_CombN, FT_Formant, FT_Ladder, FT_LP6, FT_HP6, FT_Phaser, FT_Ring, FT_LP36, FT_LP48, FT_HP36, FT_HP48, FT_BP24, FT_Notch24, FT_LowShelf, FT_HighShelf, FT_AllPass, FT_Diode, FT_SallenKey, FT_Count };
 inline const juce::StringArray& filterNames()
-{ static const juce::StringArray s { "LP 12", "LP 24", "HP 12", "HP 24", "Band", "Notch", "Peak", "Comb +", "Comb -", "Formant", "Ladder Drive", "LP 6", "HP 6", "Phaser", "Ring Mod" }; return s; }
+{ static const juce::StringArray s { "LP 12", "LP 24", "HP 12", "HP 24", "Band", "Notch", "Peak", "Comb +", "Comb -", "Formant", "Ladder Drive", "LP 6", "HP 6", "Phaser", "Ring Mod", "LP 36", "LP 48", "HP 36", "HP 48", "Band 24", "Notch 24", "Low Shelf", "High Shelf", "All-pass", "Diode Ladder", "Sallen-Key" }; return s; }
 
 inline const juce::StringArray& noiseNames() { static const juce::StringArray s { "White", "Pink", "Brown", "Blue", "Violet", "Crackle", "Digital", "Gritty", "Rumble", "Hiss" }; return s; }
 inline const juce::StringArray& transNames() { static const juce::StringArray s { "Click", "Impulse", "Noise Burst", "Tri Burst", "Sample", "Saw Burst", "Square Burst", "FM Ping", "Clap", "Hat Tick", "Knock", "Metallic", "Pop", "Rim", "Snap", "Zap" }; return s; }
@@ -59,7 +59,7 @@ inline const juce::StringArray& srcNames()
 // modulation destinations
 enum OscDst { OD_Pitch, OD_Pos, OD_W1, OD_W2, OD_Level, OD_Detune, OD_Blend, OD_Pan, OD_N };
 enum Dst { D_None = 0, D_OscBase = 1, D_Noise = 25, D_Trans, D_Sub, D_F1Cut, D_F1Res, D_F1Drive, D_F1Mix, D_F2Cut, D_F2Res, D_F2Drive, D_F2Mix,
-           D_PEAmt, D_PETime, D_Tune, D_Level, D_Pan, D_Count };
+           D_PEAmt, D_PETime, D_Tune, D_Level, D_Pan, D_FxA1, D_FxA2, D_FxA3, D_FxA4, D_FxA5, D_FxA6, D_FxA7, D_FxA8, D_Count };
 inline const juce::StringArray& dstNames()
 {
     static juce::StringArray s;
@@ -72,6 +72,7 @@ inline const juce::StringArray& dstNames()
         s.add("F1 Cutoff"); s.add("F1 Res"); s.add("F1 Drive"); s.add("F1 Mix");
         s.add("F2 Cutoff"); s.add("F2 Res"); s.add("F2 Drive"); s.add("F2 Mix");
         s.add("PitchEnv Amount"); s.add("PitchEnv Time"); s.add("Master Pitch"); s.add("Voice Level"); s.add("Voice Pan");
+        for (int i = 1; i <= 8; ++i) s.add("FX Auto " + juce::String(i));
     }
     return s;
 }

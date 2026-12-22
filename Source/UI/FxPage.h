@@ -6,8 +6,9 @@
 namespace hkui
 {
 // ====================================================================== controles de un parámetro de FX (sin APVTS)
-struct UKnob : Component
+struct UKnob : Component, DragAndDropTarget
 {
+    HardKickProcessor* proc = nullptr;
     Slider s { Slider::RotaryHorizontalVerticalDrag, Slider::TextBoxBelow };
     Label cap;
     std::shared_ptr<hk::FxUnit> u; int idx;
@@ -33,17 +34,42 @@ struct UKnob : Component
         cap.setFont(Font(FontOptions(11.f))); cap.setColour(Label::textColourId, col::dim); updateCap();
         cap.setInterceptsMouseClicks(false, false); s.addMouseListener(this, true);
         s.setPopupDisplayEnabled(true, true, nullptr);
-        s.onValueChange = [this] { u->set(idx, (float) s.getValue()); if (onChange) onChange(); };
+        s.onValueChange = [this] { u->set(idx, (float) s.getValue()); pushAuto(); if (onChange) onChange(); };
     }
     void refresh() { s.setValue((double) u->get(idx), dontSendNotification); s.updateText(); updateCap(); }
     void updateCap() { const int a = u->assign[idx].load(); cap.setText(a ? baseName + "  [A" + String(a) + "]" : baseName, dontSendNotification); cap.setColour(Label::textColourId, a ? col::accent : col::dim); }
+    // --- automatizacion / modulacion facil: clic derecho -> "Automate" o "Modulate with..."; tambien se puede arrastrar una fuente encima
+    float norm() const { return (float) s.getNormalisableRange().convertTo0to1(s.getValue()); }
+    void pushAuto() { const int a = u->assign[idx].load(); if (a > 0 && proc != nullptr) proc->setParamReal("fxa" + String(a), norm()); }
+    int ensureSlot()
+    {
+        int a = u->assign[idx].load(); if (a > 0) return a;
+        bool used[9] {};
+        if (proc != nullptr) for (auto& unit : proc->fx.snapshot()) for (int i = 0; i < hk::kFxParams; ++i) { const int k = unit->assign[i].load(); if (k >= 1 && k <= 8) used[k] = true; }
+        for (int k = 1; k <= 8; ++k) if (!used[k]) { u->assign[idx].store(k); updateCap(); pushAuto(); return k; }
+        AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, "Automation", "All 8 FX Auto slots are in use. Remove one first (right-click an automated knob).");
+        return 0;
+    }
+    void modulateWith(int src) { const int k = ensureSlot(); if (k > 0 && proc != nullptr && proc->assignMod(src, hk::D_FxA1 + k - 1, 0.5f) < 0) AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, "Modulation", "All 16 modulation slots are in use."); }
+    bool isInterestedInDragSource(const SourceDetails& d) override { return proc != nullptr && d.description.toString().startsWith("mod:"); }
+    void itemDropped(const SourceDetails& d) override { modulateWith(d.description.toString().substring(4).getIntValue()); }
     void mouseDown(const MouseEvent& e) override
     {
         if (!e.mods.isPopupMenu()) return;
-        PopupMenu m; m.addSectionHeader("Automate from DAW (FX Auto)");
-        m.addItem(100, "Not assigned", true, u->assign[idx].load() == 0);
-        for (int k = 1; k <= 8; ++k) m.addItem(100 + k, "FX Auto " + String(k), true, u->assign[idx].load() == k);
-        m.showMenuAsync(PopupMenu::Options(), [this](int r) { if (r >= 100) { u->assign[idx].store(r - 100); updateCap(); } });
+        PopupMenu m; const int a = u->assign[idx].load();
+        if (a == 0) m.addItem(100, "Automate from the DAW  (assigns a free FX Auto slot)");
+        else m.addItem(101, "Remove automation  (FX Auto " + String(a) + ")");
+        if (proc != nullptr) { PopupMenu src; hkui::buildSourceMenu(*proc, src, 1000); m.addSubMenu("Modulate with  (LFO, envelope, macro...)", src); }
+        m.addSeparator(); m.addItem(102, "Reset to default");
+        Component::SafePointer<UKnob> sp(this);
+        m.showMenuAsync(PopupMenu::Options(), [sp](int r)
+        {
+            if (sp == nullptr || r == 0) return;
+            if (r == 100) sp->ensureSlot();
+            else if (r == 101) { sp->u->assign[sp->idx].store(0); sp->updateCap(); }
+            else if (r == 102) sp->s.setValue(sp->s.getDoubleClickReturnValue(), sendNotificationSync);
+            else if (r >= 1000) sp->modulateWith(r - 1000);
+        });
     }
     void resized() override { auto r = getLocalBounds(); cap.setBounds(r.removeFromTop(13)); s.setBounds(r); }
     String baseName;
@@ -258,7 +284,7 @@ struct FxParamsView : Component
     TextButton srcBtn[6]; Label srcLbl; TextButton presetBtn { "PRESETS v" }, viewBtn { "VISUAL" }; bool eqVisual = true;
 
     template <typename T, typename... A> T* make(A&&... a)
-    { auto p = std::make_unique<T>(std::forward<A>(a)...); T* r = p.get(); addAndMakeVisible(*p); comps.push_back(std::move(p)); return r; }
+    { auto p = std::make_unique<T>(std::forward<A>(a)...); T* r = p.get(); if constexpr (std::is_same_v<T, UKnob>) r->proc = &proc; addAndMakeVisible(*p); comps.push_back(std::move(p)); return r; }
 
     FxParamsView(HardKickProcessor& p, std::shared_ptr<hk::FxUnit> u) : proc(p), unit(std::move(u))
     {

@@ -132,6 +132,21 @@ inline Colour srcColour(int src)
     return Colour(0xffa8e05f);
 }
 
+// Submenus con todas las fuentes de modulacion; los ids de menu son base + id de fuente.
+inline void buildSourceMenu(HardKickProcessor& p, PopupMenu& m, int base)
+{
+    PopupMenu mac, env, lfo, oth;
+    for (int s = 1; s < hk::S_Count; ++s)
+    {
+        const String n = hk::srcNames()[s];
+        if (s >= hk::S_Macro1 && s < hk::S_Macro1 + hk::kNumMacro) mac.addItem(base + s, n);
+        else if (s >= hk::S_Env1 && s < hk::S_Env1 + hk::kNumEnv) env.addItem(base + s, n);
+        else if (hk::lfoIndexOfSrc(s) >= 0) { const int l = hk::lfoIndexOfSrc(s); if (l < 8 || p.lfoVisible(l)) lfo.addItem(base + s, n); }
+        else oth.addItem(base + s, n);
+    }
+    m.addSubMenu("Macros", mac); m.addSubMenu("Envelopes", env); m.addSubMenu("LFOs", lfo); m.addSubMenu("Other (velocity, key, random...)", oth);
+}
+
 inline int dstForParam(const String& id)
 {
     using namespace hk;
@@ -250,6 +265,7 @@ struct Knob : Component, DragAndDropTarget, Timer
         PopupMenu m;
         m.addItem(1, "Enter value...");
         m.addItem(2, "Reset to default");
+        if (dst > 0 && proc != nullptr) { m.addSeparator(); PopupMenu src; buildSourceMenu(*proc, src, 5000); m.addSubMenu("Modulate with  (LFO, envelope, macro...)", src); }
         if (!mods.empty()) m.addSeparator();
         for (auto& mi : mods)
         {
@@ -270,6 +286,7 @@ struct Knob : Component, DragAndDropTarget, Timer
             }
             if (r == 2) { sp->s.setValue(sp->s.getDoubleClickReturnValue(), sendNotificationSync); return; }
             if (sp->proc == nullptr) return;
+            if (r >= 5000) { if (sp->proc->assignMod(r - 5000, sp->dst, 0.5f) < 0) AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, "Modulation", "All 16 modulation slots are in use."); sp->refreshMods(); sp->repaint(); return; }
             if (r >= 2000) sp->proc->setParamReal("mm" + String(r - 2000 + 1) + "_amt", -sp->rawv("mm" + String(r - 2000 + 1) + "_amt"));
             else sp->proc->removeMod(r - 1000);
             sp->refreshMods(); sp->repaint();

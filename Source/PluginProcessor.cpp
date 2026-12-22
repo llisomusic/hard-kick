@@ -55,7 +55,7 @@ void HardKickProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     fx.prepare(sampleRate, maxBlock);
     stemCap = std::max(maxBlock, 16384);
     for (auto& a : stemBuf) for (auto& v : a) v.assign((size_t) stemCap, 0.f);
-    for (int i = 0; i < 8; ++i) fx.autoSrc[i] = apvts.getRawParameterValue("fxa" + juce::String(i + 1));
+    for (int i = 0; i < 8; ++i) fx.autoSrc[i] = &fxEff[i];
     master.prepare(sampleRate);
     limiter.prepare(sampleRate);
 }
@@ -70,6 +70,7 @@ void HardKickProcessor::renderBlock(float* L, float* R, int n, bool writeScope, 
 {
     fxCtx.noteTime = (double) noteSamples / sr;
     noteSamples += n;
+    for (int i = 0; i < 8; ++i) fxEff[i].store(juce::jlimit(0.f, 1.f, (float) *apvts.getRawParameterValue("fxa" + juce::String(i + 1)) + shared.fxMod[i].load(std::memory_order_relaxed)), std::memory_order_relaxed);
     fx.process(L, R, n, fxCtx, stL, stR);
 
     master.gainDb = mGain(); master.pan = mPan(); master.width = mWidth();

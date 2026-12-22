@@ -28,6 +28,7 @@ struct Shared
     CurveData lfoCurve[kNumLfo];
     std::shared_ptr<const SampleData> samples[4]; // osc1..3, transient
     juce::SpinLock lock;
+    std::atomic<float> fxMod[8] {};      // modulacion de las ranuras FX Auto 1..8 (se suma al valor del parametro)
     std::atomic<float> liveSrc[64] {};   // valores en vivo de fuentes de modulacion (para la UI)
     std::vector<std::shared_ptr<const SampleData>> graveyard;
     juce::String samplePath[4];

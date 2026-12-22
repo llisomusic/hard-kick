@@ -359,6 +359,7 @@ private:
             if (s > 0 && d > 0 && s < S_Count && d < D_Count) dm[d] += ms[s] * P->mod[i].amt();
         }
 
+        for (int k = 0; k < 8; ++k) shared->fxMod[k].store(dm[D_FxA1 + k], std::memory_order_relaxed);
         peAmt = P->peAmt() + dm[D_PEAmt] * 48.f;
         peTimeS *= std::exp2(dm[D_PETime] * 2.f);
         voiceLevel = juce::jlimit(0.f, 2.f, 1.f + dm[D_Level]);

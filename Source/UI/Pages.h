@@ -204,7 +204,7 @@ struct NoisePanel : Panel
     {
         auto r = body(); auto top = r.removeFromTop(24);
         on->setBounds(top.removeFromLeft(28).reduced(1)); type->setBounds(top.reduced(1));
-        auto kn = r.removeFromBottom(jlimit(100, 140, r.getHeight() / 2));
+        auto kn = r.removeFromBottom(jlimit(84, 110, r.getHeight() / 3));
         prev->setBounds(r.reduced(1, 2));
         grid(kn, 3, knobs, 2);
     }
@@ -1152,7 +1152,7 @@ struct SoundPage : Component
         for (int i = 0; i < 3; ++i) osc[i]->setBounds(Rectangle<int>(top.getX() + i * w, top.getY(), w, top.getHeight()).reduced(3));
         noise->setBounds(Rectangle<int>(top.getX() + 3 * w, top.getY(), w, top.getHeight()).reduced(3));
         const int W = r.getWidth();
-        const int ws = (int) (W * 0.17f), wt = (int) (W * 0.29f);
+        const int ws = (int) (W * 0.21f), wt = (int) (W * 0.27f);
         int x = r.getX();
         sub->setBounds(Rectangle<int>(x, r.getY(), ws, r.getHeight()).reduced(3)); x += ws;
         trans->setBounds(Rectangle<int>(x, r.getY(), wt, r.getHeight()).reduced(3)); x += wt;
