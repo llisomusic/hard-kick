@@ -81,13 +81,19 @@ public:
         if (s.isEnabled() && pos > 0.002f) { g.setColour(col::accent.withAlpha(0.22f)); g.strokePath(val, PathStrokeType(7.f, PathStrokeType::curved, PathStrokeType::rounded)); }
         g.setColour(s.isEnabled() ? col::accent : col::dim);
         g.strokePath(val, PathStrokeType(3.f, PathStrokeType::curved, PathStrokeType::rounded));
-        {   // cuerpo del knob con degradado
+        {   // cuerpo del knob en 3D: sombra, degradado radial, borde biselado y brillo
             const float br = rad - 5.f;
             if (br > 3.f)
             {
-                g.setGradientFill(ColourGradient(col::panel2.interpolatedWith(col::ink, 0.10f), c.x - br * 0.5f, c.y - br * 0.7f, col::panel.interpolatedWith(col::knobTrack, 0.2f), c.x + br * 0.6f, c.y + br * 0.8f, false));
+                for (int i = 3; i >= 1; --i)   // sombra suave debajo (anillos concentricos baratos)
+                { const float e = (float) i * 1.4f; g.setColour(Colours::black.withAlpha(0.13f)); g.fillEllipse(c.x - br - e + 0.5f, c.y - br - e + 2.2f, (br + e) * 2.f, (br + e) * 2.f); }
+                const auto base = col::panel2.interpolatedWith(col::ink, 0.10f);
+                g.setGradientFill(ColourGradient(base.brighter(0.32f), c.x - br * 0.45f, c.y - br * 0.6f, base.darker(0.45f), c.x + br * 0.7f, c.y + br * 0.9f, true));
                 g.fillEllipse(c.x - br, c.y - br, br * 2.f, br * 2.f);
-                g.setColour(col::line); g.drawEllipse(c.x - br, c.y - br, br * 2.f, br * 2.f, 1.f);
+                g.setGradientFill(ColourGradient(Colours::white.withAlpha(0.34f), c.x, c.y - br, Colours::black.withAlpha(0.45f), c.x, c.y + br, false));   // borde: luz arriba, sombra abajo
+                g.drawEllipse(c.x - br + 0.5f, c.y - br + 0.5f, br * 2.f - 1.f, br * 2.f - 1.f, 1.6f);
+                g.setGradientFill(ColourGradient(Colours::white.withAlpha(0.20f), c.x, c.y - br * 0.9f, Colours::transparentWhite, c.x, c.y - br * 0.15f, false));   // brillo superior
+                g.fillEllipse(c.x - br * 0.62f, c.y - br * 0.92f, br * 1.24f, br * 0.8f);
             }
         }
         Path p; p.addRoundedRectangle(-1.2f, -rad + 5.f, 2.4f, rad * 0.4f, 1.f);
@@ -113,8 +119,12 @@ public:
         if (hi) c = c.brighter(0.12f);
         if (down) c = c.brighter(0.2f);
         if (b.getToggleState()) { g.setColour(col::accent.withAlpha(0.25f)); g.fillRoundedRectangle(r.expanded(2.f), 6.f); }
-        g.setGradientFill(ColourGradient(c.brighter(0.08f), 0.f, r.getY(), c.darker(0.15f), 0.f, r.getBottom(), false)); g.fillRoundedRectangle(r, 4.f);
-        g.setColour(col::line); g.drawRoundedRectangle(r, 4.f, 1.f);
+        if (!down) { g.setColour(Colours::black.withAlpha(0.35f)); g.fillRoundedRectangle(r.translated(0.f, 1.6f), 4.f); }   // relieve: sombra inferior
+        const auto top = down ? c.darker(0.22f) : c.brighter(0.16f), bot = down ? c.darker(0.05f) : c.darker(0.22f);
+        const auto rr = down ? r.translated(0.f, 1.f) : r;
+        g.setGradientFill(ColourGradient(top, 0.f, rr.getY(), bot, 0.f, rr.getBottom(), false)); g.fillRoundedRectangle(rr, 4.f);
+        g.setColour(Colours::white.withAlpha(down ? 0.04f : 0.20f)); g.drawLine(rr.getX() + 4.f, rr.getY() + 1.2f, rr.getRight() - 4.f, rr.getY() + 1.2f, 1.f);   // filo de luz superior
+        g.setColour(col::line); g.drawRoundedRectangle(rr, 4.f, 1.f);
     }
 
     Font getTextButtonFont(TextButton&, int h) override { return Font(FontOptions(jmin(13.f, (float) h * 0.6f))); }
@@ -434,7 +444,9 @@ struct Panel : Component
     void paint(Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        g.setColour(col::panel); g.fillRoundedRectangle(r, 3.f);
+        g.setGradientFill(ColourGradient(col::panel.brighter(0.05f), 0.f, r.getY(), col::panel.darker(0.14f), 0.f, r.getBottom(), false)); g.fillRoundedRectangle(r, 3.f);   // panel con relieve
+        g.setColour(Colours::white.withAlpha(0.07f)); g.drawLine(r.getX() + 3.f, r.getY() + 0.8f, r.getRight() - 3.f, r.getY() + 0.8f, 1.f);
+        g.setColour(Colours::black.withAlpha(0.30f)); g.drawLine(r.getX() + 3.f, r.getBottom() - 1.2f, r.getRight() - 3.f, r.getBottom() - 1.2f, 1.5f);
         if (title.isNotEmpty())
         {
             auto h = r.withHeight(20.f);
