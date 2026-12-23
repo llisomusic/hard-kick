@@ -85,6 +85,7 @@ int main()
 
         juce::AudioBuffer<float> ab(1, (int) x.size());
         std::copy(x.begin(), x.end(), ab.getWritePointer(0));
+        if (std::getenv("HK_LEVEL")) { double ee = 0; const int nn = std::min((int) x.size(), (int) (0.35 * 48000)); float pp = 0; for (int q = 0; q < (int) x.size(); ++q) pp = std::max(pp, std::abs(x[(size_t) q])); for (int q = 0; q < nn; ++q) ee += (double) x[(size_t) q] * x[(size_t) q]; printf("LVL %d rms %.1f pk %.1f\n", i, 10 * std::log10(ee / std::max(1, nn) + 1e-20), 20 * std::log10(pp + 1e-9)); }
         auto f = outDir.getChildFile("kick_" + juce::String(i) + ".wav");
         f.deleteFile();
         juce::WavAudioFormat wav;
@@ -589,6 +590,25 @@ int main()
                 auto x = renderKick(q, rate, (int) q.apvts.getRawParameterValue("g_root")->load(), 1.0);
                 juce::AudioBuffer<float> ab(1, (int) x.size()); std::copy(x.begin(), x.end(), ab.getWritePointer(0));
                 auto f = outDir.getChildFile("al" + juce::String((int) (rate / 1000)) + "_" + juce::String(i) + ".wav"); f.deleteFile();
+                juce::WavAudioFormat wav;
+                if (auto* fos = f.createOutputStream().release())
+                    if (std::unique_ptr<juce::AudioFormatWriter> w { wav.createWriterFor(fos, rate, 1, 32, {}, 0) }) w->writeFromAudioSampleBuffer(ab, 0, ab.getNumSamples());
+            }
+        }
+    }
+
+    if (std::getenv("HK_ALIAS"))
+    {
+        for (double rate : { 48000.0, 96000.0 })
+        {
+            HardKickProcessor q; q.setPlayConfigDetails(0, 2, rate, 512); q.prepareToPlay(rate, 512);
+            for (int wv : { 2, 3 }) for (int wm = 0; wm < 13; ++wm) if (wm == 0 || wm == 1 || wm == 5 || wm == 10 || wm == 12)
+            {
+                q.applyFactoryPreset(0); q.setParamReal("n_on", 0.f); q.setParamReal("t_on", 0.f); q.setParamReal("s_on", 0.f);
+                q.setParamReal("o1_pos", wv == 2 ? 0.55f : 1.0f); q.setParamReal("o1_uni", wv == 2 ? 1.f : 7.f); q.setParamReal("o1_w1m", (float) wm); q.setParamReal("o1_w1a", 0.7f); q.setParamReal("m_limit", 0.f); q.doReset();
+                auto x = renderKick(q, rate, (int) q.apvts.getRawParameterValue("g_root")->load(), 0.6);
+                juce::AudioBuffer<float> ab(1, (int) x.size()); std::copy(x.begin(), x.end(), ab.getWritePointer(0));
+                auto f = outDir.getChildFile("ao" + juce::String((int) (rate / 1000)) + "_" + juce::String(wv) + "_" + juce::String(wm) + ".wav"); f.deleteFile();
                 juce::WavAudioFormat wav;
                 if (auto* fos = f.createOutputStream().release())
                     if (std::unique_ptr<juce::AudioFormatWriter> w { wav.createWriterFor(fos, rate, 1, 32, {}, 0) }) w->writeFromAudioSampleBuffer(ab, 0, ab.getNumSamples());

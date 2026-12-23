@@ -468,6 +468,30 @@ void HardKickProcessor::applyFactoryPreset(int idx)
             post->set(20, 380.f); post->set(21, -3.f); post->set(22, 1.0f);   // limpia el barro tras la distorsion
         }
     }
+
+    // Igualar volumen entre presets: cambiar de preset no debe dar saltos de nivel (hasta 15 dB antes).
+    if (idx >= 1)
+    {
+        ExportOptions o; o.lengthSec = 0.8f; o.holdMs = 400.f; o.removeDc = true; juce::AudioBuffer<float> b; int total = 0;
+        if (renderKickBuffer(o, b, total))
+        {
+            const int n = std::min(total, (int) (0.35 * sr)); double e = 0.0; float pk = 0.f;
+            for (int c = 0; c < 2; ++c)
+            {
+                const float* d = b.getReadPointer(c);
+                for (int i = 0; i < n; ++i) e += (double) d[i] * d[i];
+                for (int i = 0; i < total; ++i) pk = std::max(pk, std::abs(d[i]));
+            }
+            const float rmsDb = juce::Decibels::gainToDecibels((float) std::sqrt(e / (2.0 * std::max(1, n))));
+            const float pkDb = juce::Decibels::gainToDecibels(pk);
+            if (rmsDb > -80.f && pkDb > -80.f)
+            {
+                const float want = -14.f - rmsDb;              // objetivo: RMS de los primeros 350 ms = -14 dBFS
+                const float cap = -1.0f - pkDb;                // nunca pasar de -1 dBFS de pico
+                setParamReal("m_gain", juce::jlimit(-24.f, 12.f, std::min(want, cap)));
+            }
+        }
+    }
 }
 
 juce::File HardKickProcessor::presetsRoot()
