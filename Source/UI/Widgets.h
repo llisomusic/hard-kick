@@ -371,7 +371,8 @@ struct WavePreview : Component, Timer
             return y;
         };
         const int W = (int) r.getWidth(); const float cycles = 2.f, amp = r.getHeight() * 0.40f;
-        const Colour oc = osc == 0 ? col::accent2 : (osc == 1 ? Colour(0xff4fe0cc) : Colour(0xffff8ae0));
+        const Colour oc0 = osc == 0 ? col::accent2 : (osc == 1 ? Colour(0xff4fe0cc) : Colour(0xffff8ae0));
+        const Colour oc = col::bg.getBrightness() > 0.55f ? oc0.darker(0.55f) : oc0;   // skin claro: lineas mas oscuras para que se vean
         {   // pila 3D de fotogramas de la wavetable (como Serum): los vecinos se ven detras, mas pequeños y mas tenues
             const int nGhost = 9;
             for (int k = nGhost; k >= 1; --k)
