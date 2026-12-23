@@ -47,7 +47,7 @@ public:
     std::atomic<int> assign[kFxParams];       // 0 = libre, 1..8 = controlado por "FX Auto n" (automatizable desde el DAW)
 
     float get(int i) const noexcept { return p[i].load(std::memory_order_relaxed); }
-    void set(int i, float v) noexcept { p[i].store(v, std::memory_order_relaxed); }
+    void set(int i, float v) noexcept;   // recorta al rango declarado del parametro (estado corrupto / valores absurdos no pueden romper el DSP)
     // Mix Envelope: curva (tiempo desde la nota) que mezcla seco/efecto, p.ej. para un Reverb Punch que solo suena al inicio
     int quietRun = 0;                        // muestras seguidas con entrada y salida en silencio (solo hilo de audio)
     std::atomic<int> srcMask { 63 };        // fuentes que entran en este efecto: bit0..5 = Osc1, Osc2, Osc3, Noise, Transient, Sub

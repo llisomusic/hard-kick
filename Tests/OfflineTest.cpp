@@ -874,6 +874,52 @@ int main()
                 }
             std::printf("Bloques 1..4096 y 22-192 kHz: sin NaN\n");
         }
+        // 4b) DESTRUCTOR: cada efecto con todos sus parametros al minimo / maximo / alternados / cambiando en pleno sonido; todos los parametros globales extremos; estado corrupto
+        {
+            int bad = 0; double worst = 0;
+            auto run = [&](HardKickProcessor& q, const char* tag, std::function<void(int)> midBlock)
+            {
+                q.doReset(); juce::AudioBuffer<float> buf(2, 256); bool fin = true; double pk = 0;
+                for (int b = 0; b < 120; ++b)
+                {
+                    juce::MidiBuffer midi; if (b % 40 == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 36, 1.f), 0); if (b == 70) midi.addEvent(juce::MidiMessage::allNotesOff(1), 0);
+                    midBlock(b); q.processBlock(buf, midi);
+                    for (int c = 0; c < 2; ++c) for (int i = 0; i < 256; ++i) { const float v = buf.getSample(c, i); fin &= std::isfinite(v); pk = std::max(pk, (double) std::abs(v)); }
+                }
+                worst = std::max(worst, pk);
+                if (!fin || pk > 2000.0) { ++bad; std::printf("   DESTRUCTOR %s: %s (pico %.1f)\n", tag, fin ? "nivel excesivo" : "NaN/inf", pk); }
+            };
+            for (int t = 0; t < hk::FX_Count; ++t)
+                for (int pat = 0; pat < 4; ++pat)
+                {
+                    HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 256); q.prepareToPlay(sr, 256); q.fx.clear();
+                    auto u = q.fx.add(t); const auto& ps = hk::fxParams(t);
+                    auto apply = [&](int mode) { for (int pi = 0; pi < (int) ps.size(); ++pi) { const auto& inf = ps[(size_t) pi]; const bool hi = mode == 1 || (mode == 2 && (pi & 1)) || (mode == 3 && !(pi & 1)); u->set(pi, hi ? inf.mx : inf.mn); } };
+                    apply(pat == 0 ? 0 : pat == 1 ? 1 : 2);
+                    run(q, (hk::fxName(t) + " patron " + juce::String(pat)).toRawUTF8(), [&](int b) { if (pat == 3 && b % 7 == 0) apply((b / 7) % 4); });
+                }
+            for (int mode = 0; mode < 3; ++mode)
+            {
+                HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 256); q.prepareToPlay(sr, 256); q.fx.clear(); int idx = 0;
+                for (auto* par : q.getParameters())
+                    if (auto* pf = dynamic_cast<juce::RangedAudioParameter*>(par)) { if (pf->getParameterID() == "m_gain") { ++idx; continue; } pf->setValueNotifyingHost(mode == 0 ? 0.f : mode == 1 ? 1.f : (float) (idx & 1)); ++idx; }
+                run(q, ("TODOS los parametros globales modo " + juce::String(mode)).toRawUTF8(), [](int) {});
+            }
+            {   // todos los efectos a la vez con valores maximos
+                HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 256); q.prepareToPlay(sr, 256); q.fx.clear();
+                for (int t = 0; t < hk::FX_Count; ++t) { auto u = q.fx.add(t); const auto& ps = hk::fxParams(t); for (int pi = 0; pi < (int) ps.size(); ++pi) u->set(pi, ps[(size_t) pi].mx); }
+                run(q, "cadena con TODOS los efectos al maximo", [](int) {});
+            }
+            {   // estado corrupto / vacio / truncado
+                HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 256); q.prepareToPlay(sr, 256);
+                juce::MemoryBlock good; q.getStateInformation(good);
+                juce::Random r(77); juce::MemoryBlock junk(4096); for (size_t i = 0; i < 4096; ++i) ((char*) junk.getData())[i] = (char) r.nextInt(256);
+                q.setStateInformation(junk.getData(), (int) junk.getSize()); q.setStateInformation(good.getData(), 0); q.setStateInformation(good.getData(), (int) good.getSize() / 2);
+                run(q, "tras estado corrupto", [](int) {});
+            }
+            std::printf("Destructor: %d problemas, pico maximo %.1f\n", bad, worst);
+            CHECK(bad == 0, "destructor: %d casos con NaN/inf o nivel excesivo", bad);
+        }
         // 5) FUZZ: parametros aleatorios + cadenas aleatorias + MIDI aleatorio
         {
             HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);

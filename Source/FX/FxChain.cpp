@@ -211,6 +211,20 @@ const std::vector<FxParamInfo>& fxParams(int type)
     return all[juce::jlimit(0, (int) FX_Count - 1, type)];
 }
 
+void FxUnit::set(int i, float v) noexcept
+{
+    if (i < 0 || i >= kFxParams) return;
+    const auto& ps = fxParams(type);
+    if (i < (int) ps.size())
+    {
+        const auto& inf = ps[(size_t) i];
+        if (!std::isfinite(v)) v = inf.def;
+        v = juce::jlimit(inf.mn, inf.mx, v);
+    }
+    else if (!std::isfinite(v)) v = 0.f;
+    p[i].store(v, std::memory_order_relaxed);
+}
+
 void FxUnit::setDefaults()
 {
     const auto& info = fxParams(type);
