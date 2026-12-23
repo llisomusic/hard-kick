@@ -254,6 +254,9 @@ namespace
     struct PresetVariant { const char* name; const char* desc; int base; float rootDelta, decScale, peTimeScale, peAmtScale; };
     constexpr int kNumBasePresets = 33;
     const PresetVariant kPresetVariants[] = {
+        { "909 Kick Deep",                "909-style kick tuned three semitones lower, longer drop. Only Osc 1 is on.", 0, -3.f, 1.3f, 1.2f, 1.f },
+        { "909 Kick Long",                "909-style kick with a longer decay, good for slower tempos. Only Osc 1 is on.", 0, 0.f, 1.8f, 1.f, 1.f },
+        { "909 Kick Short",               "Short, tight 909-style kick. Only Osc 1 is on.", 0, 0.f, 0.55f, 0.8f, 1.f },
         { "Clean Tight Kick Heavy",       "Clean tight kick with a deeper, longer pitch drop for more weight.", 19, 0.f, 1.2f, 1.1f, 1.2f },
         { "Euphoric Kick Deep",           "Euphoric kick tuned three semitones lower with a longer tail.", 2, -3.f, 1.2f, 1.f, 1.f },
         { "Euphoric Kick Short",          "Euphoric kick with a shorter tail, easier to fit in busy mixes.", 2, 0.f, 0.65f, 1.f, 1.f },

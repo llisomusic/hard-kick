@@ -578,6 +578,17 @@ int main()
         std::printf("Mono Below 200 Hz sobre señal lado-puro: %.1f dB\n", 10.0 * std::log10((eOut + 1e-12) / (eIn + 1e-12)));
         CHECK(eOut < eIn * 0.5, "Mono Below no reduce el lado grave");
     }
+    // ------------------------------------------------------------ arranque limpio: una instancia nueva solo tiene Osc 1 activo
+    {
+        HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);
+        CHECK(q.apvts.getRawParameterValue("o1_on")->load() > 0.5f, "arranque: Osc1 debe estar activo");
+        for (auto id : { "o2_on", "o3_on", "n_on", "t_on", "s_on", "f1_on", "f2_on" })
+            CHECK(q.apvts.getRawParameterValue(id)->load() < 0.5f, "arranque: %s debe estar apagado", id);
+        CHECK(q.fx.snapshot().empty(), "arranque: la cadena de FX debe estar vacia");
+        CHECK(q.presetName == "909 Kick (Init)", "arranque: preset inicial debe ser el 909");
+        std::printf("Arranque limpio: solo Osc1 activo, sin FX, preset 909\n");
+    }
+
     // ------------------------------------------------------------ mismo sonido a 44.1 / 48 / 96 kHz (nivel y duracion de cada preset)
     {
         std::vector<std::array<double, 3>> rmsDb;
