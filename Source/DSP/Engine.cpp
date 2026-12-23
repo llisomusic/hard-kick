@@ -204,7 +204,7 @@ public:
             if (sd != nullptr) smpPos[o] = (double) s.sstart() * (double) sd->buf.getNumSamples();
         }
         noisePink[0] = noisePink[1] = 0.f; for (auto& b : pinkB) for (auto& v : b) v = 0.f;
-        brown[0] = brown[1] = 0.f; nEnv = 1.f; nT = 0.f; nHpS[0] = nHpS[1] = nLpS[0] = nLpS[1] = 0.f;
+        brown[0] = brown[1] = 0.f; nEnv = 1.f; nT = 0.f; nHpS[0] = nHpS[1] = nLpS[0] = nLpS[1] = 0.f; nHpS2[0] = nHpS2[1] = nLpS2[0] = nLpS2[1] = 0.f;
         tT = 0.f; tPh = 0.f; tLp = 0.f; tImp = true; tHpS = 0.f; tg.reset(); for (auto& v : lvSm) v = -1.f; subLvSm = -1.f;
         for (int c = 0; c < 2; ++c) { nPrev[c] = nPrev2[c] = nHold[c] = nRum[c] = 0.f; nCnt[c] = 0; }
         const auto& td = cx.samples[3];
@@ -265,7 +265,8 @@ private:
     juce::Random rng;
     float nPrev[2] {}, nPrev2[2] {}, nHold[2] {}, nRum[2] {}; int nCnt[2] {};
     TransientGen tg;
-    float noisePink[2] {}, pinkB[2][7] {}, brown[2] {}, nEnv = 1.f, nT = 0.f, nHpS[2] {}, nLpS[2] {};
+    float noisePink[2] {}, pinkB[2][7] {}, brown[2] {}, nEnv = 1.f, nT = 0.f, nHpS[2] {}, nLpS[2] {}, nHpS2[2] {}, nLpS2[2] {};
+    static inline float polyBlep(float t, float dt) { if (t < dt) { t /= dt; return t + t - t * t - 1.f; } if (t > 1.f - dt) { t = (t - 1.f) / dt; return t * t + t + t + 1.f; } return 0.f; }
     float nHpA = 0.f, nLpA = 1.f, nLevel = 0.f, nAttS = 0.f, nDecS = 0.1f;
     float tT = 0.f, tPh = 0.f, tLp = 0.f, tLevel = 0.f, tPan = 0.f, tFreq = 3000.f, tDecS = 0.006f;
     bool tImp = true; float tHpS = 0.f;
@@ -585,10 +586,12 @@ private:
             const int type = P->nType.i();
             const float a = noiseSample(0, type), b = noiseSample(1, type);
             float l = a, r = a + (b - a) * P->nWidth();
-            nHpS[0] += nHpA * (l - nHpS[0]); l -= nHpS[0];
-            nHpS[1] += nHpA * (r - nHpS[1]); r -= nHpS[1];
+            // filtros de 12 dB/oct (dos polos en cascada): el recorte de graves/agudos del ruido es mas limpio que con 6 dB/oct
+            nHpS[0] += nHpA * (l - nHpS[0]); l -= nHpS[0]; nHpS2[0] += nHpA * (l - nHpS2[0]); l -= nHpS2[0];
+            nHpS[1] += nHpA * (r - nHpS[1]); r -= nHpS[1]; nHpS2[1] += nHpA * (r - nHpS2[1]); r -= nHpS2[1];
             nLpS[0] += nLpA * (l - nLpS[0]); nLpS[1] += nLpA * (r - nLpS[1]);
-            src[3][0] = nLpS[0] * env * nLevel; src[3][1] = nLpS[1] * env * nLevel;
+            nLpS2[0] += nLpA * (nLpS[0] - nLpS2[0]); nLpS2[1] += nLpA * (nLpS[1] - nLpS2[1]);
+            src[3][0] = nLpS2[0] * env * nLevel; src[3][1] = nLpS2[1] * env * nLevel;
         }
 
         // transient
@@ -604,8 +607,8 @@ private:
             float y = 0.f;
             switch (type)
             {
-                case 5: tPh = frac(tPh + tFreq * invSr); y = (2.f * tPh - 1.f) * env; break;
-                case 6: tPh = frac(tPh + tFreq * invSr); y = (tPh < 0.5f ? 1.f : -1.f) * env * 0.7f; break;
+                case 5: { const float dt = std::min(0.45f, tFreq * invSr); tPh = frac(tPh + dt); y = (2.f * tPh - 1.f - polyBlep(tPh, dt)) * env; break; }   // saw sin aliasing (PolyBLEP)
+                case 6: { const float dt = std::min(0.45f, tFreq * invSr); tPh = frac(tPh + dt); y = ((tPh < 0.5f ? 1.f : -1.f) + polyBlep(tPh, dt) - polyBlep(frac(tPh + 0.5f), dt)) * env * 0.7f; break; }
                 case 7: { tPh = frac(tPh + tFreq * invSr); y = std::sin(kTwoPi * tPh + 2.5f * env * std::sin(kTwoPi * tPh * 2.f)) * env; break; }
                 case 0: tPh = frac(tPh + tFreq * invSr); y = std::sin(kTwoPi * tPh) * env; break;
                 case 8: case 9: case 10: case 11: case 12: case 13: case 14: case 15: y = tg.process(type, tFreq, env, te, invSr, rng.nextFloat() * 2.f - 1.f); break;

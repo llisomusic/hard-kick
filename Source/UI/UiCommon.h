@@ -229,6 +229,8 @@ struct Knob : Component, DragAndDropTarget, Timer
         s.textFromValueFunction = [dec, suffix](double v) { return String(v, dec) + suffix; };
         s.valueFromTextFunction = [](const String& t) { return t.getDoubleValue(); };
         s.updateText();
+        if (auto* rp = dynamic_cast<RangedAudioParameter*>(a.getParameter(id)))   // doble clic = valor por defecto (como Serum)
+            s.setDoubleClickReturnValue(true, (double) rp->convertFrom0to1(rp->getDefaultValue()));
         s.setPopupDisplayEnabled(true, true, nullptr);
         s.addMouseListener(this, false);
         s.onValueChange = [this] { if (hover) cap.setText(s.getTextFromValue(s.getValue()), dontSendNotification); };
@@ -327,7 +329,12 @@ struct Knob : Component, DragAndDropTarget, Timer
         refreshMods(); repaint();
     }
 
-    void mouseDown(const MouseEvent& e) override { if (e.mods.isPopupMenu()) showModMenu(); }
+    // Mayus / Ctrl / Cmd al empezar a arrastrar = ajuste fino (6x mas preciso), como en Serum
+    void mouseDown(const MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu()) { showModMenu(); return; }
+        s.setMouseDragSensitivity((e.mods.isShiftDown() || e.mods.isCtrlDown() || e.mods.isCommandDown()) ? 1500 : 250);
+    }
     void mouseDoubleClick(const MouseEvent&) override {}
     void resized() override { auto r = getLocalBounds(); cap.setBounds(r.removeFromBottom(14)); s.setBounds(r); ring.setBounds(r); }
 };

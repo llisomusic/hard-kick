@@ -55,7 +55,7 @@ struct UKnob : Component, DragAndDropTarget
     void itemDropped(const SourceDetails& d) override { modulateWith(d.description.toString().substring(4).getIntValue()); }
     void mouseDown(const MouseEvent& e) override
     {
-        if (!e.mods.isPopupMenu()) return;
+        if (!e.mods.isPopupMenu()) { s.setMouseDragSensitivity((e.mods.isShiftDown() || e.mods.isCtrlDown() || e.mods.isCommandDown()) ? 1500 : 250); return; }
         PopupMenu m; const int a = u->assign[idx].load();
         if (a == 0) m.addItem(100, "Automate from the DAW  (assigns a free FX Auto slot)");
         else m.addItem(101, "Remove automation  (FX Auto " + String(a) + ")");
