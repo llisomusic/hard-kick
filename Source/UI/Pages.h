@@ -144,9 +144,13 @@ struct OscPanel : Panel, Timer
         auto top = r.removeFromTop(24);
         on->setBounds(top.removeFromLeft(28).reduced(1)); pol->setBounds(top.removeFromLeft(42).reduced(1)); mode->setBounds(top.reduced(1));
         const bool smp = lastMode == 1;
-        const int kh = jlimit(56, 70, r.getHeight() / 5);
+        int kh = jlimit(56, 70, r.getHeight() / 5);
         if (!smp)
         {
+            // en ventanas pequenas los knobs se encogen para que la forma de onda siempre tenga sitio (minimo ~36 px + barra de 20)
+            const int fixedRows = 22 + 22 + (adv ? 0 : 0) + (lastFm == 1 ? 0 : 0);
+            const int khFit = (r.getHeight() - fixedRows - 56 - (adv ? 0 : 0)) / 2;
+            kh = jlimit(44, kh, khFit);
             // de abajo hacia arriba: ADV, warp, FM, filas de knobs; el resto es para la forma de onda
             if (adv)
             {
@@ -1156,7 +1160,7 @@ struct SoundPage : Component
     {
         auto r = getLocalBounds().reduced(4);
         const int H = r.getHeight();
-        auto top = r.removeFromTop((int) (H * 0.52f));
+        auto top = r.removeFromTop((int) (H * (H < 520 ? 0.545f : 0.52f)));
         const int w = top.getWidth() / 4;
         for (int i = 0; i < 3; ++i) osc[i]->setBounds(Rectangle<int>(top.getX() + i * w, top.getY(), w, top.getHeight()).reduced(3));
         noise->setBounds(Rectangle<int>(top.getX() + 3 * w, top.getY(), w, top.getHeight()).reduced(3));
