@@ -170,7 +170,7 @@ public:
 
     void init(const EngineParams* p, Shared* s, double sampleRate)
     {
-        P = p; shared = s; sr = (float) sampleRate; invSr = 1.f / sr;
+        P = p; shared = s; sr = (float) sampleRate; invSr = 1.f / sr; smC = 1.f - std::exp(-1.f / (0.003f * sr));
         for (auto& st : fl) for (auto& f : st) f.prepare(sampleRate);
         rng.setSeed(juce::Random::getSystemRandom().nextInt64());
         killNow();
@@ -205,7 +205,7 @@ public:
         }
         noisePink[0] = noisePink[1] = 0.f; for (auto& b : pinkB) for (auto& v : b) v = 0.f;
         brown[0] = brown[1] = 0.f; nEnv = 1.f; nT = 0.f; nHpS[0] = nHpS[1] = nLpS[0] = nLpS[1] = 0.f;
-        tT = 0.f; tPh = 0.f; tLp = 0.f; tImp = true; tHpS = 0.f; tg.reset();
+        tT = 0.f; tPh = 0.f; tLp = 0.f; tImp = true; tHpS = 0.f; tg.reset(); for (auto& v : lvSm) v = -1.f; subLvSm = -1.f;
         for (int c = 0; c < 2; ++c) { nPrev[c] = nPrev2[c] = nHold[c] = nRum[c] = 0.f; nCnt[c] = 0; }
         const auto& td = cx.samples[3];
         tPos = td != nullptr ? (double) P->tSstart() * (double) td->buf.getNumSamples() : 0.0;
@@ -243,7 +243,7 @@ public:
 private:
     const EngineParams* P = nullptr;
     Shared* shared = nullptr;
-    float sr = 44100.f, invSr = 1.f / 44100.f;
+    float sr = 44100.f, invSr = 1.f / 44100.f, smC = 0.002f;
     float velocity = 1.f, noteHz = 65.f, rootHz = 65.f, randVal = 0.f, t = 0.f;
     Env ampEnv, menv[kNumEnv];
     float envOut[kNumEnv] {};
@@ -270,6 +270,7 @@ private:
     float tT = 0.f, tPh = 0.f, tLp = 0.f, tLevel = 0.f, tPan = 0.f, tFreq = 3000.f, tDecS = 0.006f;
     bool tImp = true; float tHpS = 0.f;
     double tPos = 0.0;
+    float lvSm[kNumOsc] = { -1.f, -1.f, -1.f }, subLvSm = -1.f;   // niveles suavizados (sin zipper al mover knobs)
     float subPh = 0.f, subLevel = 0.f, subHz = 0.f, subDecS = 5.f, subPe = 0.f;
     int subOct = -1, subWave = 0;
     float peAmt = 0.f, peTimeS = 0.16f, voiceLevel = 1.f, voicePan = 0.f, velGain = 1.f;
@@ -393,7 +394,9 @@ private:
             r.peFollow = s.pe(); r.pol = s.pol.b() ? -1.f : 1.f; r.stretch = s.stretch();
             r.noteSemis = (s.track.b() && P->keytrack.b()) ? ((float) note - (float) P->root()) : 0.f;
             r.semis = (float) (s.oct.i() * 12 + s.semi.i()) + s.fine() * 0.01f + dm[base + OD_Pitch] * 24.f + masterSemis;
-            const float level = juce::jlimit(0.f, 1.f, s.level() + dm[base + OD_Level]);
+            const float levelT = juce::jlimit(0.f, 1.f, s.level() + dm[base + OD_Level]);
+            if (lvSm[o] < 0.f) lvSm[o] = levelT; else lvSm[o] += (levelT - lvSm[o]) * smC;
+            const float level = lvSm[o];
             const float det = juce::jlimit(0.f, 1.f, s.det() + dm[base + OD_Detune]);
             const float blend = juce::jlimit(0.f, 1.f, s.blend() + dm[base + OD_Blend]);
             const float spread = s.spread();
@@ -423,7 +426,9 @@ private:
         nLpA = P->nLp() >= 19900.f ? 1.f : 1.f - std::exp(-kTwoPi * P->nLp() * invSr);
         tLevel = P->tOn.b() ? juce::jlimit(0.f, 1.f, P->tLevel() + dm[D_Trans]) : 0.f;
         tFreq = P->tFreq(); tDecS = std::max(0.0003f, P->tDec() * 0.001f); tPan = P->tPan();
-        subLevel = P->sOn.b() ? juce::jlimit(0.f, 1.f, P->sLevel() + dm[D_Sub]) : 0.f;
+        { const float sT = P->sOn.b() ? juce::jlimit(0.f, 1.f, P->sLevel() + dm[D_Sub]) : 0.f;
+          if (subLvSm < 0.f) subLvSm = sT; else subLvSm += (sT - subLvSm) * smC;
+          subLevel = subLvSm < 1.0e-5f && sT == 0.f ? 0.f : subLvSm; }
         subOct = P->sOct.i(); subWave = P->sWave.i(); subDecS = P->sDec() * 0.001f; subPe = P->sPe();
         subHz = noteHz;
 

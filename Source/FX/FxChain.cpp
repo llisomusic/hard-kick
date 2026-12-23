@@ -219,20 +219,22 @@ void FxUnit::setDefaults()
 
 // ====================================================================== Utility
 void UtilityCore::prepare(double s) { sr = (float) s; reset(); }
-void UtilityCore::reset() { gSm = dbToGain(gainDb); mb1.reset(); mb2.reset(); lastMb = -1.f; }
+void UtilityCore::reset() { smInit = false; gSm = dbToGain(gainDb); mb1.reset(); mb2.reset(); lastMb = -1.f; }
 
 void UtilityCore::process(float* L, float* R, int n)
 {
     const float gT = gainDb <= -59.9f ? 0.f : dbToGain(gainDb);
     const float pa = (juce::jlimit(-1.f, 1.f, pan) + 1.f) * 0.7853982f;
-    const float pl = std::cos(pa) * 1.41421356f, pr = std::sin(pa) * 1.41421356f;
-    const float mg = dbToGain(midDb), sg = dbToGain(sideDb);
+    const float plT = std::cos(pa) * 1.41421356f, prT = std::sin(pa) * 1.41421356f;
+    const float mgT = dbToGain(midDb), sgT = dbToGain(sideDb);
+    if (!smInit) { plS = plT; prS = prT; mgS = mgT; sgS = sgT; wS = width; smInit = true; }
     const bool mbOn = monoBelow > 1.f;
     if (mbOn && monoBelow != lastMb) { const auto c = BiquadCoef::make(3, sr, monoBelow, 0, 0.70710678); mb1.c = c; mb2.c = c; lastMb = monoBelow; }
     const float sm = 1.f - std::exp(-1.f / (0.004f * sr));
     for (int i = 0; i < n; ++i)
     {
-        gSm += (gT - gSm) * sm;
+        gSm += (gT - gSm) * sm; plS += (plT - plS) * sm; prS += (prT - prS) * sm; mgS += (mgT - mgS) * sm; sgS += (sgT - sgS) * sm; wS += (width - wS) * sm;
+        const float pl = plS, pr = prS, mg = mgS, sg = sgS;
         float l = L[i], r = R[i];
         if (swap) std::swap(l, r);
         if (invL) l = -l;
@@ -240,7 +242,7 @@ void UtilityCore::process(float* L, float* R, int n)
         float m = 0.5f * (l + r), s = 0.5f * (l - r);
         if (mono) s = 0.f;
         if (mbOn) s = mb2.process(mb1.process(s));   // quita del lado todo lo que hay por debajo de la frecuencia (pendiente 24 dB/oct)
-        m *= mg; s *= sg * width;
+        m *= mg; s *= sg * wS;
         l = (m + s) * gSm * pl; r = (m - s) * gSm * pr;
         L[i] = l; R[i] = r;
     }

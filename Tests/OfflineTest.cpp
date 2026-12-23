@@ -577,6 +577,59 @@ int main()
         std::printf("Mono Below 200 Hz sobre señal lado-puro: %.1f dB\n", 10.0 * std::log10((eOut + 1e-12) / (eIn + 1e-12)));
         CHECK(eOut < eIn * 0.5, "Mono Below no reduce el lado grave");
     }
+    // ------------------------------------------------------------ calidad: volcado 48k vs 96k de cada preset (para medir aliasing fuera del test)
+    if (std::getenv("HK_ALIAS"))
+    {
+        for (double rate : { 48000.0, 96000.0 })
+        {
+            HardKickProcessor q; q.setPlayConfigDetails(0, 2, rate, 512); q.prepareToPlay(rate, 512);
+            for (int i = 0; i < HardKickProcessor::factoryPresetNames().size(); ++i)
+            {
+                q.applyFactoryPreset(i); q.setParamReal("m_limit", 0.f); q.doReset();
+                auto x = renderKick(q, rate, (int) q.apvts.getRawParameterValue("g_root")->load(), 1.0);
+                juce::AudioBuffer<float> ab(1, (int) x.size()); std::copy(x.begin(), x.end(), ab.getWritePointer(0));
+                auto f = outDir.getChildFile("al" + juce::String((int) (rate / 1000)) + "_" + juce::String(i) + ".wav"); f.deleteFile();
+                juce::WavAudioFormat wav;
+                if (auto* fos = f.createOutputStream().release())
+                    if (std::unique_ptr<juce::AudioFormatWriter> w { wav.createWriterFor(fos, rate, 1, 32, {}, 0) }) w->writeFromAudioSampleBuffer(ab, 0, ab.getNumSamples());
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ calidad: ruido de zipper al mover parametros durante la nota
+    {
+        std::printf("\n== zipper ==\n");
+        HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 128); q.prepareToPlay(sr, 128);
+        auto run = [&](const juce::String& id, bool step)
+        {
+            q.applyFactoryPreset(2); q.doReset();
+            const int note = (int) q.apvts.getRawParameterValue("g_root")->load();
+            const int block = 128, total = (int) (0.5 * sr);
+            std::vector<float> x((size_t) total, 0.f); juce::AudioBuffer<float> buf(2, block);
+            for (int pos = 0; pos < total; pos += block)
+            {
+                if (step && pos >= (int) (0.2 * sr) && pos < (int) (0.2 * sr) + block)
+                    if (auto* pr = q.apvts.getParameter(id)) { const float v = pr->getValue(); pr->setValueNotifyingHost(v < 0.5f ? v + 0.4f : v - 0.4f); }
+                juce::MidiBuffer midi; if (pos == 0) midi.addEvent(juce::MidiMessage::noteOn(1, note, 1.0f), 0);
+                buf.setSize(2, block, false, false, true); q.processBlock(buf, midi);
+                for (int i = 0; i < block && pos + i < total; ++i) x[(size_t) (pos + i)] = buf.getSample(0, i);
+            }
+            const int s0 = (int) (0.2 * sr); float worst = 0.f, base = 1e-6f;
+            for (int i = s0 - (int) (0.05 * sr); i < s0; ++i) base = std::max(base, std::abs(x[(size_t) i] - x[(size_t) i - 1]));
+            for (int i = s0; i < s0 + (int) (0.004 * sr); ++i) worst = std::max(worst, std::abs(x[(size_t) i] - x[(size_t) i - 1]));
+            return worst / base;
+        };
+        int flagged = 0;
+        for (auto* prm : q.getParameters())
+        {
+            auto* pp = dynamic_cast<juce::RangedAudioParameter*>(prm); if (!pp) continue;
+            const juce::String id = pp->paramID;
+            if (id.startsWith("fx") || id.startsWith("mm") || id.startsWith("m_ab") || id == "g_root" || id.startsWith("g_mono")) continue;
+            const float r0 = run(id, false), r1 = run(id, true);
+            if (r1 > 3.f && r1 > r0 * 2.f) { std::printf("  ZIPPER? %-14s %.1fx\n", id.toRawUTF8(), r1); ++flagged; }
+        }
+        std::printf("Parametros con salto brusco al moverse: %d\n", flagged);
+    }
     // ------------------------------------------------------------ v2.0: afinador, historial, dado, medidores, escucha M/S
     {
         std::printf("\n== v2.0 ==\n");

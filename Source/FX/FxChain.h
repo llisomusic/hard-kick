@@ -75,7 +75,7 @@ struct UtilityCore
     void reset();
     void process(float* L, float* R, int n);
 private:
-    float sr = 44100.f, gSm = 1.f, lastMb = -1.f; Biquad mb1, mb2;   // mb: pasa-bajos paso-alto Butterworth doble (24 dB/oct) del lado
+    float sr = 44100.f, gSm = 1.f, lastMb = -1.f, plS = 1.f, prS = 1.f, mgS = 1.f, sgS = 1.f, wS = 1.f; bool smInit = false; Biquad mb1, mb2;   // mb: pasa-bajos paso-alto Butterworth doble (24 dB/oct) del lado
 };
 
 class FxChain
