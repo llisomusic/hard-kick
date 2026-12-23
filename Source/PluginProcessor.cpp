@@ -271,7 +271,7 @@ namespace
 
 juce::StringArray HardKickProcessor::factoryPresetNames()
 {
-    juce::StringArray a { "Init Kick", "Raw Hardstyle Kick", "Euphoric Kick", "Gated Punch Kick", "Rawstyle Screech Kick", "Long Tail Harmonic Kick", "Asym Crunch Kick", "Hybrid Reverb Kick", "Punch Shaper Kick", "Lo-Fi Crunch Kick", "Melodic Drop Kick", "Old School 2010 Kick", "Reverse Bass Kick",
+    juce::StringArray a { "909 Kick (Init)", "Raw Hardstyle Kick", "Euphoric Kick", "Gated Punch Kick", "Rawstyle Screech Kick", "Long Tail Harmonic Kick", "Asym Crunch Kick", "Hybrid Reverb Kick", "Punch Shaper Kick", "Lo-Fi Crunch Kick", "Melodic Drop Kick", "Old School 2010 Kick", "Reverse Bass Kick",
              "Frenchcore Distorted", "Hardcore Gabber", "Uptempo Industrial", "Euphoric Wide Lead Tail", "Rawstyle Growl", "Sub Boom Intro", "Clean Tight Kick", "Hybrid Click Layer", "Bouncy Pumping Kick", "Wide Euphoric", "Distorted Chorus Kick", "Pitch Dive Screech", "Bright Tilt Raw", "Old School Gabber 90s", "Dark Rumble Kick", "Ring Metal Kick", "Short Gated Raw", "Modern Raw Mid Scoop", "Phased Atmosphere Kick", "Tape Warm Kick" };
     for (auto& v : kPresetVariants) a.add(v.name);
     return a;
@@ -301,6 +301,7 @@ void HardKickProcessor::applyFactoryPreset(int idx)
         return;
     }
     resetToDefaults();
+    if (idx >= 1) setParamReal("t_on", 1.f);   // los presets de fabrica llevan transient (el Init arranca solo con Osc 1)
     currentProgram = idx;
     presetName = factoryPresetNames()[juce::jlimit(0, factoryPresetNames().size() - 1, idx)];
     presetInfo = { factoryPresetDesc(idx), idx == 0 ? juce::String() : "Any (set Root)", idx == 0 ? juce::String() : "150-160", "Factory" };
@@ -312,6 +313,9 @@ void HardKickProcessor::applyFactoryPreset(int idx)
 
     switch (idx)
     {
+        case 0: // 909 Kick (Init): onda seno + caida de tono rapida + decaimiento ~380 ms, solo Osc 1 activo (punto de partida limpio)
+            S("g_root", 31); S("pe_amt", 26); S("pe_time", 45); S("a_dec", 380); S("a_curve", -0.45f); S("o1_level", 0.85f);
+            break;
         case 1: // Raw Hardstyle Kick
             S("g_root", 30); S("pe_amt", 50); S("pe_time", 150); S("a_dec", 650); S("a_curve", -0.35f);
             S("o1_level", 0.9f); S("o2_on", 1); S("o2_level", 0.3f); S("o2_pos", 0.5f); S("o2_w1m", hk::W_FM); S("o2_w1a", 0.25f);
@@ -565,7 +569,7 @@ juce::String HardKickProcessor::factoryPresetDesc(int idx)
     if (idx >= kNumBasePresets && idx < kNumBasePresets + (int) std::size(kPresetVariants)) return kPresetVariants[idx - kNumBasePresets].desc;
     switch (idx)
     {
-        case 0: return "Clean starting point. Sine body + pitch envelope.";
+        case 0: return "Roland TR-909 style kick: sine body with a fast pitch drop. Only Osc 1 is on, a clean starting point: add layers, distortion and FX.";
         case 1: return "Classic raw hardstyle kick. Tight punch, mid-long body.";
         case 2: return "Euphoric kick with a long melodic tail. Tune the root to your track key.";
         case 3: return "Short gated punch for fast, aggressive sections.";
@@ -794,7 +798,7 @@ void HardKickProcessor::setStateInformation(const void* data, int size)
             const juce::String path = extra.getProperty("wt" + juce::String(i)).toString();
             if (path.startsWith("builtin:")) loadBuiltinWave(i, path.fromFirstOccurrenceOf(":", false, false).getIntValue()); else if (path.isNotEmpty()) loadWavetable(i, juce::File(path)); else clearWavetable(i);
         }
-        presetName = extra.getProperty("preset", "Init Kick").toString();
+        presetName = extra.getProperty("preset", "909 Kick (Init)").toString();
         for (int i = 0; i < 4; ++i) { auto n = extra.getProperty("mn" + juce::String(i)).toString(); macroNames[i] = n.isEmpty() ? "Macro " + juce::String(i + 1) : n; }
         presetInfo = { extra.getProperty("desc").toString(), extra.getProperty("pnote").toString(), extra.getProperty("bpm").toString(), extra.getProperty("folder").toString() };
     }

@@ -123,7 +123,7 @@ public:
     std::atomic<bool> panicReq { false };   // detener todo el sonido (voces, colas de FX)
     void panic() { keyState.allNotesOff(0); panicReq = true; }
     juce::String macroNames[4] { "Macro 1", "Macro 2", "Macro 3", "Macro 4" };
-    juce::String presetName { "Init Kick" };
+    juce::String presetName { "909 Kick (Init)" };
 
     static constexpr int kScopeSize = 16384;
     std::array<std::atomic<float>, kScopeSize> scope;

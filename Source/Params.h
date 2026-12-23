@@ -182,7 +182,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     F("n_delay", "Noise Start Delay", 0.f, 100.f, 0.f);
 
     // transient
-    B("t_on", "Transient On", true);
+    B("t_on", "Transient On", false);   // el plugin arranca solo con Osc 1 activo; los presets de fabrica activan el transient
     C("t_type", "Transient Type", transNames(), 0);
     F("t_level", "Transient Level", 0.f, 1.f, 0.25f);
     F("t_freq", "Transient Freq", 100.f, 16000.f, 3500.f, 2000.f);

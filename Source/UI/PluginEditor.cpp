@@ -348,7 +348,7 @@ public:
         globalPg.onTour = [this] { intro.start(); };
         globalPg.onWizard = [this] { runKickWizard(proc, [this] { refreshAfterState(); }); };
         globalPg.onSkin = [this](int i) { if (onSkin) onSkin(i); };
-        globalPg.onSize = [this](int k) { static const int ws[] = { 1100, 1400, 1700, 2000 }, hs[] = { 760, 940, 1100, 1250 }; if (auto* ed = findParentComponentOfClass<AudioProcessorEditor>()) ed->setSize(ws[k], hs[k]); else if (auto* t = getTopLevelComponent()) t->setSize(ws[k], hs[k]); };
+        globalPg.onSize = [this](int k) { if (auto* ed = dynamic_cast<HardKickEditor*>(findParentComponentOfClass<juce::AudioProcessorEditor>())) { static const int pc[] = { 50, 75, 100, 125, 150, 200 }; ed->setZoomPercent(pc[k]); } };
         addChildComponent(strip);
         addAndMakeVisible(helpBtn); addChildComponent(intro);
         helpBtn.onClick = [this] { intro.start(); };
@@ -576,11 +576,32 @@ HardKickEditor::HardKickEditor(HardKickProcessor& p) : AudioProcessorEditor(&p),
     hkui::applySkin(hkui::loadSkinIndex());
     makeView();
     setResizable(true, true);
-    setResizeLimits(1100, 760, 2400, 1500);
-    setSize(1400, 940);
+    int w = 1400, h = 940; zoom = 1.f;
+    {   // tamano y zoom guardados (cualquier tamano personalizado se recuerda entre sesiones)
+        const auto t = juce::StringArray::fromTokens(sizeFile().existsAsFile() ? sizeFile().loadFileAsString() : juce::String(), " ", "");
+        if (t.size() >= 3) { zoom = juce::jlimit(0.5f, 2.f, t[2].getFloatValue()); w = t[0].getIntValue(); h = t[1].getIntValue(); }
+    }
+    applyLimits();
+    setSize(juce::jlimit((int) (1100 * zoom), (int) (4800 * zoom), w), juce::jlimit((int) (760 * zoom), (int) (3000 * zoom), h));
 }
 
-HardKickEditor::~HardKickEditor() = default;
+juce::File HardKickEditor::sizeFile() { return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("size.txt"); }
+void HardKickEditor::applyLimits() { setResizeLimits((int) std::lround(1100 * zoom), (int) std::lround(760 * zoom), (int) std::lround(2400 * zoom), (int) std::lround(1500 * zoom)); }
+void HardKickEditor::setZoomPercent(int pct)
+{
+    zoom = juce::jlimit(0.5f, 2.f, (float) pct / 100.f);
+    applyLimits();
+    setSize((int) std::lround(1400 * zoom), (int) std::lround(940 * zoom));
+    resized();
+}
+void HardKickEditor::timerCallback()
+{
+    stopTimer();
+    sizeFile().getParentDirectory().createDirectory();
+    sizeFile().replaceWithText(juce::String(getWidth()) + " " + juce::String(getHeight()) + " " + juce::String(zoom, 3));
+}
+
+HardKickEditor::~HardKickEditor() { stopTimer(); }
 void HardKickEditor::makeView()
 {
     view = std::make_unique<hkui::MainView>(proc);
@@ -602,4 +623,13 @@ void HardKickEditor::paint(juce::Graphics& g)
     g.setGradientFill(juce::ColourGradient(hkui::col::bg.interpolatedWith(hkui::col::ink, 0.03f), 0.f, 0.f, hkui::col::bg, 0.f, (float) getHeight(), false));
     g.fillAll();
 }
-void HardKickEditor::resized() { if (view != nullptr) view->setBounds(getLocalBounds()); }
+void HardKickEditor::resized()
+{
+    if (view != nullptr)
+    {
+        // el contenido se disena en unidades "logicas" (minimo 1100x760) y se escala con el zoom: 50% / 75% / 100%...
+        view->setTransform(juce::AffineTransform::scale(zoom));
+        view->setBounds(0, 0, (int) std::lround(getWidth() / zoom), (int) std::lround(getHeight() / zoom));
+    }
+    startTimer(600);   // guarda el tamano 0.6 s despues de dejar de arrastrar
+}

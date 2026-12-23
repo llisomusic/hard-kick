@@ -1096,7 +1096,7 @@ struct MixPage : Component
 struct GlobalPage : Component
 {
     Panel panel { "GLOBAL" };
-    TextButton panic { "PANIC  -  stop all sound" }, tour { "Replay introduction tour" }, folder { "Open presets folder" }, wizard { "Kick wizard..." }, sz[4];
+    TextButton panic { "PANIC  -  stop all sound" }, tour { "Replay introduction tour" }, folder { "Open presets folder" }, wizard { "Kick wizard..." }, sz[6];
     std::function<void()> onWizard;
     Label szLbl, note, srcLbl; std::unique_ptr<DragHandle> hVel, hKey, hRnd;
     std::function<void()> onPanic, onTour; std::function<void(int)> onSize, onSkin;
@@ -1107,14 +1107,14 @@ struct GlobalPage : Component
         for (auto* h : { hVel.get(), hKey.get(), hRnd.get() }) panel.addAndMakeVisible(*h);
         srcLbl.setText("EXTRA MODULATION SOURCES  (drag onto any knob)", dontSendNotification); srcLbl.setColour(Label::textColourId, col::dim); panel.addAndMakeVisible(srcLbl);
         addAndMakeVisible(panel);
-        const char* n[] = { "Small  1100x760", "Medium  1400x940", "Large  1700x1100", "Extra large  2000x1250" };
-        for (int i = 0; i < 4; ++i) { sz[i].setButtonText(n[i]); panel.addAndMakeVisible(sz[i]); sz[i].onClick = [this, i] { if (onSize) onSize(i); }; }
+        const char* n[] = { "50%", "75%", "100%", "125%", "150%", "200%" };
+        for (int i = 0; i < 6; ++i) { sz[i].setButtonText(n[i]); panel.addAndMakeVisible(sz[i]); sz[i].onClick = [this, i] { if (onSize) onSize(i); }; }
         for (auto* b : { &panic, &tour, &folder, &wizard }) panel.addAndMakeVisible(*b);
         wizard.setTooltip("Answer 5 questions (style, punch, distortion, tail, key) and get a kick tuned to your track"); wizard.onClick = [this] { if (onWizard) onWizard(); };
         panic.setColour(TextButton::buttonColourId, col::warn.darker(0.5f)); panic.setColour(TextButton::textColourOffId, Colours::white);
         panic.onClick = [this] { if (onPanic) onPanic(); }; tour.onClick = [this] { if (onTour) onTour(); };
         folder.onClick = [] { HardKickProcessor::presetsRoot().revealToUser(); };
-        szLbl.setText("PLUGIN SIZE", dontSendNotification); szLbl.setColour(Label::textColourId, col::dim); panel.addAndMakeVisible(szLbl);
+        szLbl.setText("PLUGIN SIZE  (or drag the window corner: any custom size is remembered)", dontSendNotification); szLbl.setColour(Label::textColourId, col::dim); panel.addAndMakeVisible(szLbl);
         skinLbl.setText("SKIN  (colour theme)", dontSendNotification); skinLbl.setColour(Label::textColourId, col::dim); panel.addAndMakeVisible(skinLbl);
         panel.addAndMakeVisible(skinBox);
         for (size_t i = 0; i < skins().size(); ++i) skinBox.addItem(skins()[i].name, (int) i + 1);
@@ -1129,7 +1129,7 @@ struct GlobalPage : Component
         auto r = panel.getLocalBounds().reduced(20); r.removeFromTop(28);
         panic.setBounds(r.removeFromTop(48).removeFromLeft(320)); r.removeFromTop(24);
         szLbl.setBounds(r.removeFromTop(20));
-        auto row = r.removeFromTop(36); for (int i = 0; i < 4; ++i) sz[i].setBounds(row.removeFromLeft(190).reduced(2));
+        auto row = r.removeFromTop(36); for (int i = 0; i < 6; ++i) sz[i].setBounds(row.removeFromLeft(110).reduced(2));
         r.removeFromTop(24);
         skinLbl.setBounds(r.removeFromTop(20)); skinBox.setBounds(r.removeFromTop(32).removeFromLeft(320).reduced(2)); r.removeFromTop(24);
         auto row2 = r.removeFromTop(36); tour.setBounds(row2.removeFromLeft(220).reduced(2)); folder.setBounds(row2.removeFromLeft(220).reduced(2)); wizard.setBounds(row2.removeFromLeft(220).reduced(2));
