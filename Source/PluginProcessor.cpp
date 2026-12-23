@@ -249,14 +249,57 @@ void HardKickProcessor::resetToDefaults()
     fx.clear();
 }
 
+namespace
+{
+    struct PresetVariant { const char* name; const char* desc; int base; float rootDelta, decScale, peTimeScale, peAmtScale; };
+    constexpr int kNumBasePresets = 33;
+    const PresetVariant kPresetVariants[] = {
+        { "Clean Tight Kick Heavy",       "Clean tight kick with a deeper, longer pitch drop for more weight.", 19, 0.f, 1.2f, 1.1f, 1.2f },
+        { "Euphoric Kick Deep",           "Euphoric kick tuned three semitones lower with a longer tail.", 2, -3.f, 1.2f, 1.f, 1.f },
+        { "Euphoric Kick Short",          "Euphoric kick with a shorter tail, easier to fit in busy mixes.", 2, 0.f, 0.65f, 1.f, 1.f },
+        { "Frenchcore Distorted Low",     "Frenchcore kick tuned two semitones lower for a heavier thud.", 13, -2.f, 1.f, 1.f, 1.f },
+        { "Gated Punch Tight",            "Even shorter gated punch for very fast tempos.", 3, 0.f, 0.7f, 0.7f, 1.f },
+        { "Hardcore Gabber Short",        "Gabber kick with a shorter body for faster tracks.", 14, 0.f, 0.6f, 0.9f, 1.f },
+        { "Old School 2010 Long",         "Old-school 2010 kick with a longer body.", 11, 0.f, 1.4f, 1.f, 1.f },
+        { "Raw Hardstyle Kick High",      "Raw hardstyle kick tuned two semitones higher.", 1, 2.f, 1.f, 1.f, 1.f },
+        { "Raw Hardstyle Kick Long",      "Raw hardstyle kick with a longer body and tail.", 1, 0.f, 1.4f, 1.f, 1.f },
+        { "Raw Hardstyle Kick Low",       "Raw hardstyle kick tuned two semitones lower.", 1, -2.f, 1.f, 1.f, 1.f },
+        { "Raw Hardstyle Kick Short",     "Raw hardstyle kick with a short, punchy body.", 1, 0.f, 0.6f, 0.8f, 1.f },
+        { "Rawstyle Screech Kick High",   "Rawstyle screech kick tuned three semitones higher.", 4, 3.f, 1.f, 1.f, 1.f },
+    };
+}
+
 juce::StringArray HardKickProcessor::factoryPresetNames()
 {
-    return { "Init Kick", "Raw Hardstyle Kick", "Euphoric Kick", "Gated Punch Kick", "Rawstyle Screech Kick", "Long Tail Harmonic Kick", "Asym Crunch Kick", "Hybrid Reverb Kick", "Punch Shaper Kick", "Lo-Fi Crunch Kick", "Melodic Drop Kick", "Old School 2010 Kick", "Reverse Bass Kick",
+    juce::StringArray a { "Init Kick", "Raw Hardstyle Kick", "Euphoric Kick", "Gated Punch Kick", "Rawstyle Screech Kick", "Long Tail Harmonic Kick", "Asym Crunch Kick", "Hybrid Reverb Kick", "Punch Shaper Kick", "Lo-Fi Crunch Kick", "Melodic Drop Kick", "Old School 2010 Kick", "Reverse Bass Kick",
              "Frenchcore Distorted", "Hardcore Gabber", "Uptempo Industrial", "Euphoric Wide Lead Tail", "Rawstyle Growl", "Sub Boom Intro", "Clean Tight Kick", "Hybrid Click Layer", "Bouncy Pumping Kick", "Wide Euphoric", "Distorted Chorus Kick", "Pitch Dive Screech", "Bright Tilt Raw", "Old School Gabber 90s", "Dark Rumble Kick", "Ring Metal Kick", "Short Gated Raw", "Modern Raw Mid Scoop", "Phased Atmosphere Kick", "Tape Warm Kick" };
+    for (auto& v : kPresetVariants) a.add(v.name);
+    return a;
+
 }
 
 void HardKickProcessor::applyFactoryPreset(int idx)
 {
+    if (idx >= kNumBasePresets && idx < kNumBasePresets + (int) std::size(kPresetVariants))
+    {
+        const auto& v = kPresetVariants[idx - kNumBasePresets];
+        applyFactoryPreset(v.base);
+        const float r0 = *apvts.getRawParameterValue("g_root"), r1 = r0 + v.rootDelta;
+        const float f0 = 440.f * std::exp2((r0 - 69.f) / 12.f), f1 = 440.f * std::exp2((r1 - 69.f) / 12.f);
+        setParamReal("g_root", r1);
+        setParamReal("a_dec", *apvts.getRawParameterValue("a_dec") * v.decScale);
+        setParamReal("pe_time", *apvts.getRawParameterValue("pe_time") * v.peTimeScale);
+        setParamReal("pe_amt", *apvts.getRawParameterValue("pe_amt") * v.peAmtScale);
+        if (v.rootDelta != 0.f)   // reafinar los picos de EQ de la etapa de tono a la nueva nota
+            for (auto& u : fx.snapshot())
+                if (u->type == hk::FX_EQ && std::abs(u->get(8) - f0) < 0.5f && std::abs(u->get(14) - 3.f * f0) < 1.5f)
+                { u->set(8, f1); u->set(14, f1 * 3.f); u->set(20, f1 * 5.f); }
+        currentProgram = idx;
+        presetName = factoryPresetNames()[idx];
+        presetInfo = { juce::String(v.desc), "Any (set Root)", "150-160", "Factory" };
+        levelMatchPreset();
+        return;
+    }
     resetToDefaults();
     currentProgram = idx;
     presetName = factoryPresetNames()[juce::jlimit(0, factoryPresetNames().size() - 1, idx)];
@@ -469,8 +512,31 @@ void HardKickProcessor::applyFactoryPreset(int idx)
         }
     }
 
+    if (idx >= 1) levelMatchPreset();
+}
+
+juce::File HardKickProcessor::presetsRoot()
+{
+    auto d = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("Presets");
+    d.createDirectory();
+    return d;
+}
+HardKickProcessor::PresetInfo HardKickProcessor::readPresetInfo(const juce::File& f)
+{
+    PresetInfo pi;
+    juce::MemoryBlock mb;
+    if (!f.loadFileAsData(mb)) return pi;
+    if (auto xml = getXmlFromBinary(mb.getData(), (int) mb.getSize()))
+        if (auto* e = xml->getChildByName("EXTRA"))
+        {
+            pi.desc = e->getStringAttribute("desc"); pi.note = e->getStringAttribute("pnote"); pi.bpm = e->getStringAttribute("bpm");
+        }
+    return pi;
+}
+void HardKickProcessor::levelMatchPreset()
+{
+    setParamReal("m_gain", 0.f);   // medir siempre desde 0 dB (las variantes parten de un preset ya nivelado)
     // Igualar volumen entre presets: cambiar de preset no debe dar saltos de nivel (hasta 15 dB antes).
-    if (idx >= 1)
     {
         ExportOptions o; o.lengthSec = 0.8f; o.holdMs = 400.f; o.removeDc = true; juce::AudioBuffer<float> b; int total = 0;
         if (renderKickBuffer(o, b, total))
@@ -494,26 +560,9 @@ void HardKickProcessor::applyFactoryPreset(int idx)
     }
 }
 
-juce::File HardKickProcessor::presetsRoot()
-{
-    auto d = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("Presets");
-    d.createDirectory();
-    return d;
-}
-HardKickProcessor::PresetInfo HardKickProcessor::readPresetInfo(const juce::File& f)
-{
-    PresetInfo pi;
-    juce::MemoryBlock mb;
-    if (!f.loadFileAsData(mb)) return pi;
-    if (auto xml = getXmlFromBinary(mb.getData(), (int) mb.getSize()))
-        if (auto* e = xml->getChildByName("EXTRA"))
-        {
-            pi.desc = e->getStringAttribute("desc"); pi.note = e->getStringAttribute("pnote"); pi.bpm = e->getStringAttribute("bpm");
-        }
-    return pi;
-}
 juce::String HardKickProcessor::factoryPresetDesc(int idx)
 {
+    if (idx >= kNumBasePresets && idx < kNumBasePresets + (int) std::size(kPresetVariants)) return kPresetVariants[idx - kNumBasePresets].desc;
     switch (idx)
     {
         case 0: return "Clean starting point. Sine body + pitch envelope.";

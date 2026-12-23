@@ -43,6 +43,7 @@ public:
     void resetToDefaults();
     void applyFactoryPreset(int idx);
     static juce::StringArray factoryPresetNames();
+    void levelMatchPreset();
     struct PresetInfo { juce::String desc, note, bpm, folder; };
     PresetInfo presetInfo;
     static juce::File presetsRoot();

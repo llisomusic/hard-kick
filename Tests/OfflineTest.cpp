@@ -578,6 +578,34 @@ int main()
         std::printf("Mono Below 200 Hz sobre señal lado-puro: %.1f dB\n", 10.0 * std::log10((eOut + 1e-12) / (eIn + 1e-12)));
         CHECK(eOut < eIn * 0.5, "Mono Below no reduce el lado grave");
     }
+    // ------------------------------------------------------------ mismo sonido a 44.1 / 48 / 96 kHz (nivel y duracion de cada preset)
+    {
+        std::vector<std::array<double, 3>> rmsDb;
+        int worst = -1; double worstD = 0;
+        const double rates[3] = { 44100.0, 48000.0, 96000.0 };
+        for (int ri = 0; ri < 3; ++ri)
+        {
+            HardKickProcessor q; q.setPlayConfigDetails(0, 2, rates[ri], 512); q.prepareToPlay(rates[ri], 512);
+            for (int i = 1; i < HardKickProcessor::factoryPresetNames().size(); ++i)
+            {
+                q.applyFactoryPreset(i); q.doReset();
+                auto x = renderKick(q, rates[ri], (int) q.apvts.getRawParameterValue("g_root")->load(), 0.6);
+                const int n = std::min((int) x.size(), (int) (0.3 * rates[ri])); double e = 0;
+                for (int j = 0; j < n; ++j) e += (double) x[(size_t) j] * x[(size_t) j];
+                if ((int) rmsDb.size() < i) rmsDb.push_back({ 0, 0, 0 });
+                rmsDb[(size_t) i - 1][(size_t) ri] = 10 * std::log10(e / std::max(1, n) + 1e-20);
+            }
+        }
+        for (int i = 0; i < (int) rmsDb.size(); ++i)
+        {
+            const double d = std::max(std::abs(rmsDb[(size_t) i][0] - rmsDb[(size_t) i][1]), std::abs(rmsDb[(size_t) i][2] - rmsDb[(size_t) i][1]));
+            if (d > worstD) { worstD = d; worst = i + 1; }
+            if (d > 3.0) printf("[AVISO] preset %d: nivel distinto segun sample rate (%.1f dB)\n", i + 1, d);
+        }
+        printf("sample-rate: peor diferencia de nivel %.2f dB (preset %d)\n", worstD, worst);
+        CHECK(worstD < 6.0, "preset %d suena distinto segun el sample rate (%.1f dB)", worst, worstD);
+    }
+
     // ------------------------------------------------------------ calidad: volcado 48k vs 96k de cada preset (para medir aliasing fuera del test)
     if (std::getenv("HK_ALIAS"))
     {
