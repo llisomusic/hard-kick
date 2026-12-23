@@ -317,7 +317,8 @@ void HardKickProcessor::applyFactoryPreset(int idx)
     switch (idx)
     {
         case 0: // 909 Kick (Init): onda seno + caida de tono rapida + decaimiento ~380 ms, solo Osc 1 activo (punto de partida limpio)
-            S("g_root", 31); S("pe_amt", 26); S("pe_time", 45); S("a_dec", 380); S("a_curve", -0.45f); S("o1_level", 0.85f);
+            S("g_root", 31); S("pe_amt", 26); S("pe_time", 70); S("a_dec", 380); S("a_curve", -0.45f); S("o1_level", 0.85f);
+            shared.pitchCurve.fromString("0 1 -0.45;1 0 0");   // caida de tono mas suave que la curva por defecto (la del 909 se oye como un "bup")
             break;
         case 1: // Raw Hardstyle Kick
             S("g_root", 30); S("pe_amt", 50); S("pe_time", 150); S("a_dec", 650); S("a_curve", -0.35f);
