@@ -8,7 +8,7 @@ void EngineParams::bind(juce::AudioProcessorValueTreeState& a)
 {
     using juce::String;
     mono = getP(a, "g_mono"); oneshot = getP(a, "g_oneshot"); keytrack = getP(a, "g_keytrack");
-    root = getP(a, "g_root"); tune = getP(a, "g_tune"); velsens = getP(a, "g_velsens");
+    samehit = getP(a, "g_samehit"); root = getP(a, "g_root"); tune = getP(a, "g_tune"); velsens = getP(a, "g_velsens");
     peOn = getP(a, "pe_on"); peAmt = getP(a, "pe_amt"); peTime = getP(a, "pe_time");
     aAtt = getP(a, "a_att"); aHold = getP(a, "a_hold"); aDec = getP(a, "a_dec");
     aSus = getP(a, "a_sus"); aRel = getP(a, "a_rel"); aCurve = getP(a, "a_curve"); aLen = getP(a, "a_len");
@@ -183,6 +183,7 @@ public:
         note = n; velocity = vel; active = true; t = 0.f;
         noteHz = 440.f * std::exp2(((float) n - 69.f) / 12.f);
         rootHz = 440.f * std::exp2(((float) P->root() - 69.f) / 12.f);
+        if (P->samehit() > 0.5f) rng.setSeed(0x1234ABCDLL);   // mismo golpe siempre (ruido, claps, fases aleatorias)
         randVal = rng.nextFloat() * 2.f - 1.f;
         ampEnv.set({ P->aAtt, P->aHold, P->aDec, P->aSus, P->aRel, P->aCurve, P->aLen }, true, cx.bpm);
         ampEnv.trigger();
