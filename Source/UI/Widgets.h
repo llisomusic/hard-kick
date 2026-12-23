@@ -342,8 +342,13 @@ struct WavePreview : Component, Timer
     void paint(Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        g.setColour(col::panel2); g.fillRoundedRectangle(r, 4.f);
-        g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth());
+        // fondo oscuro con rejilla y viñeta (estilo visor de wavetable)
+        g.setGradientFill(ColourGradient(col::deep.darker(0.25f), 0.f, r.getY(), col::deep2.darker(0.1f), 0.f, r.getBottom(), false)); g.fillRoundedRectangle(r, 4.f);
+        g.setColour(col::grid.withAlpha(0.55f));
+        for (int i = 1; i < 8; ++i) g.drawVerticalLine((int) (r.getWidth() * (float) i / 8.f), r.getY() + 2.f, r.getBottom() - 2.f);
+        g.drawHorizontalLine((int) (r.getCentreY() - r.getHeight() * 0.25f), 0.f, r.getWidth());
+        g.drawHorizontalLine((int) (r.getCentreY() + r.getHeight() * 0.25f), 0.f, r.getWidth());
+        g.setColour(col::line.brighter(0.2f)); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth());
         const auto& wt = hk::WaveTables::get();
         std::shared_ptr<const hk::CustomWT> cw;
         if (shared != nullptr) { const SpinLock::ScopedLockType l(shared->lock); cw = shared->wts[osc]; }
@@ -353,7 +358,8 @@ struct WavePreview : Component, Timer
         const int uni = jlimit(1, 16, (int) std::lround(prm("uni")));
         const float det = prm("det"), blend = prm("blend");
         const float fmAmt = m1 == hk::W_FM ? a1 : (m2 == hk::W_FM ? a2 : 0.f), fmRatio = prm("fmratio");
-        auto look = [&](float ph) { return cw != nullptr ? hk::WaveTables::lookupData(cw->data.data(), cw->frames, pos, ph, 6) : wt.lookup(pos, ph, 6); };
+        float curPos = pos;
+        auto look = [&](float ph) { return cw != nullptr ? hk::WaveTables::lookupData(cw->data.data(), cw->frames, curPos, ph, 6) : wt.lookup(curPos, ph, 6); };
         auto wave = [&](float ph)
         {
             float p = frc(ph);
@@ -365,6 +371,24 @@ struct WavePreview : Component, Timer
             return y;
         };
         const int W = (int) r.getWidth(); const float cycles = 2.f, amp = r.getHeight() * 0.40f;
+        const Colour oc = osc == 0 ? col::accent2 : (osc == 1 ? Colour(0xff4fe0cc) : Colour(0xffff8ae0));
+        {   // pila 3D de fotogramas de la wavetable (como Serum): los vecinos se ven detras, mas pequeños y mas tenues
+            const int nGhost = 9;
+            for (int k = nGhost; k >= 1; --k)
+            {
+                const float fp = jlimit(0.f, 1.f, pos + ((float) k - nGhost * 0.5f) / (float) nGhost * 0.9f);
+                curPos = fp;
+                const float f = (float) k / (float) nGhost, dx = f * 10.f, dy = f * 13.f, sc = 0.42f - 0.1f * f;
+                Path gp; bool first = true;
+                for (int x = 0; x < W - (int) dx; x += 2)
+                {
+                    const float py = r.getCentreY() - wave((float) x / (float) W * cycles) * amp * sc - dy;
+                    if (first) { gp.startNewSubPath((float) x + dx, py); first = false; } else gp.lineTo((float) x + dx, py);
+                }
+                g.setColour(oc.withAlpha(0.06f + 0.10f * (1.f - f))); g.strokePath(gp, PathStrokeType(1.f));
+            }
+            curPos = pos;
+        }
         std::vector<float> sum((size_t) W, 0.f);
         for (int v = 0; v < uni; ++v)
         {
@@ -386,12 +410,13 @@ struct WavePreview : Component, Timer
         if (disp.size() != (size_t) W) disp = sum;
         else { float diff = 0.f; for (int x = 0; x < W; ++x) { diff = jmax(diff, std::abs(sum[(size_t) x] - disp[(size_t) x])); disp[(size_t) x] += (sum[(size_t) x] - disp[(size_t) x]) * 0.35f; } anim = diff > 0.003f; }
         for (int x = 0; x < W; ++x) { const float py = r.getCentreY() - disp[(size_t) x] * amp; if (x == 0) sp.startNewSubPath(0.f, py); else sp.lineTo((float) x, py); }
-        const Colour oc = osc == 0 ? col::accent2 : (osc == 1 ? Colour(0xff4fe0cc) : Colour(0xffff8ae0));
         { Path fillP(sp); fillP.lineTo(r.getWidth(), r.getCentreY()); fillP.lineTo(0.f, r.getCentreY()); fillP.closeSubPath();
           g.setGradientFill(ColourGradient(oc.withAlpha(0.28f), 0.f, r.getY(), oc.withAlpha(0.02f), 0.f, r.getCentreY(), false)); g.fillPath(fillP); }
         g.setColour(oc.withAlpha(0.22f)); g.strokePath(sp, PathStrokeType(5.f));
         g.setColour(oc); g.strokePath(sp, PathStrokeType(1.8f));
         if (uni > 1) { g.setColour(col::dim); g.setFont(Font(FontOptions(10.f))); g.drawText(String(uni) + " voices", getLocalBounds().reduced(4, 2), Justification::topRight); }
+        g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.55f), 0.f, r.getY(), Colours::white.withAlpha(0.10f), 0.f, r.getBottom(), false));   // borde hundido
+        g.drawRoundedRectangle(r.reduced(0.5f), 4.f, 1.2f);
     }
 };
 
