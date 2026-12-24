@@ -29,7 +29,7 @@ struct OscPanel : Panel, Timer
     Toggle *on, *track, *sloop, *strack;
     Combo *mode, *w1m, *w2m, *fmsrc;
     Expandable* wave; ComboBox* waveSel; int lastWaveSel = -999;
-    Toggle* pol; Knob* stretch; Combo* dtype;
+    Toggle* pol; Knob* stretch; Combo* dtype; Label dtLbl;
     Knob *pos, *level, *pan, *phase, *rnd, *oct, *semi, *fine, *pe, *uni, *det, *blend, *spread, *w1a, *w2a, *fmratio, *sstart, *sroot, *delay;
     TextButton *load, *clear, *wtLoad, *wtClear, *wtSave, *advBtn;
     Label* sname;
@@ -66,7 +66,7 @@ struct OscPanel : Panel, Timer
         oct = &add<Knob>(a, s + "oct", "Octave");     semi = &add<Knob>(a, s + "semi", "Semi");
         fine = &add<Knob>(a, s + "fine", "Fine");     pe = &add<Knob>(a, s + "pe", "Pitch Env");
         track = &add<Toggle>(a, s + "track", "KEY");
-        pol = &add<Toggle>(a, s + "pol", "INV"); stretch = &add<Knob>(a, s + "stretch", "PE Stretch"); dtype = &add<Combo>(a, s + "dtype");
+        pol = &add<Toggle>(a, s + "pol", "INV"); stretch = &add<Knob>(a, s + "stretch", "PE Stretch"); dtype = &add<Combo>(a, s + "dtype"); dtLbl.setText("DETUNE TYPE", dontSendNotification); dtLbl.setFont(Font(FontOptions(10.f))); dtLbl.setColour(Label::textColourId, col::dim); dtLbl.setInterceptsMouseClicks(false, false); addAndMakeVisible(dtLbl);
         delay = &add<Knob>(a, s + "delay", "Start", " ms");
         w1m = &add<Combo>(a, s + "w1m"); w1a = &add<Knob>(a, s + "w1a", "Amount");
         w2m = &add<Combo>(a, s + "w2m"); w2a = &add<Knob>(a, s + "w2a", "Amount");
@@ -136,7 +136,7 @@ struct OscPanel : Panel, Timer
             const bool smp = m == 1;
             for (auto* c : std::vector<Component*> { pos, uni, det, w1m, w2m, wave, wtLoad, wtClear, wtSave, waveSel }) c->setVisible(!smp);
             for (auto* c : std::vector<Component*> { pan, level, oct, semi, fine }) c->setVisible(true);
-            for (auto* c : std::vector<Component*> { phase, rnd, pe, stretch, blend, spread, delay, track, dtype }) c->setVisible(!smp && adv);
+            for (auto* c : std::vector<Component*> { phase, rnd, pe, stretch, blend, spread, delay, track, dtype, &dtLbl }) c->setVisible(!smp && adv);
             pe->setVisible(adv || smp); track->setVisible(smp || adv); delay->setVisible(adv || smp);
             advBtn->setVisible(!smp);
             w1a->setVisible(!smp && w1 == 1); w2a->setVisible(!smp && w2 == 1);
@@ -163,7 +163,7 @@ struct OscPanel : Panel, Timer
             if (adv)
             {
                 auto a2 = r.removeFromBottom(kh * 2 + 24);
-                dtype->setBounds(a2.removeFromTop(22).reduced(2, 0));
+                { auto dr = a2.removeFromTop(22).reduced(2, 0); dtLbl.setBounds(dr.removeFromLeft(78)); dtype->setBounds(dr); }
                 grid(a2, 4, { pe, stretch, phase, rnd, blend, spread, delay, track }, 2);
             }
             advBtn->setBounds(r.removeFromBottom(22).reduced(2, 1));
@@ -490,7 +490,7 @@ struct FilterPanel : Panel
         on->setBounds(top.removeFromLeft(28).reduced(1)); type->setBounds(top.reduced(1));
         auto src = r.removeFromBottom(compact ? 52 : 30);
         grid(src, compact ? 3 : 6, srcs, 3);
-        auto kn = r.removeFromBottom(compact ? jlimit(64, 90, r.getHeight() / 2) : 90);
+        auto kn = r.removeFromBottom(compact ? jlimit(58, 84, (int) (r.getHeight() * 0.42f)) : 90);
         grid(kn, (int) knobs.size(), knobs, 2);
         resp->setBounds(r.reduced(2));
     }
