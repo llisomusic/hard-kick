@@ -606,6 +606,40 @@ int main()
         }
     }
 
+    // ------------------------------------------------------------ armonicos por oscilador + guardar wavetable
+    {
+        HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);
+        auto harmOf = [&](HardKickProcessor& pp, int frame, int k)
+        {
+            std::shared_ptr<const hk::CustomWT> cw; { const juce::SpinLock::ScopedLockType l(pp.shared.lock); cw = pp.shared.wts[0]; }
+            const float* d = cw != nullptr ? cw->data.data() : hk::WaveTables::get().rawData(); const int N = hk::WaveTables::N;
+            const float* cyc = d + (size_t) frame * hk::WaveTables::kLevels * (size_t) N; double re = 0, im = 0;
+            for (int n = 0; n < N; ++n) { re += cyc[n] * std::cos(2.0 * 3.14159265358979 * k * n / N); im += cyc[n] * std::sin(2.0 * 3.14159265358979 * k * n / N); }
+            return std::sqrt(re * re + im * im);
+        };
+        q.shared.setWT(0, nullptr, {});
+        const double h1a = harmOf(q, 7, 1), h2a = harmOf(q, 7, 2);
+        for (int k = 1; k < hk::Shared::kHarm; ++k) q.shared.harm[0][k] = 0.f;     // solo el fundamental
+        q.shared.applyHarm(0);
+        const double h1b = harmOf(q, 7, 1), h2b = harmOf(q, 7, 2), h5b = harmOf(q, 7, 5);
+        std::printf("Armonicos: antes h2/h1 = %.3f | solo fundamental h2/h1 = %.5f h5/h1 = %.5f\n", h2a / std::max(1e-9, h1a), h2b / std::max(1e-9, h1b), h5b / std::max(1e-9, h1b));
+        CHECK(h2b / std::max(1e-9, h1b) < 0.01 && h5b / std::max(1e-9, h1b) < 0.01, "armonicos: quitar armonicos no elimina los armonicos 2 y 5");
+        // subir un armonico lo aumenta respecto al fundamental
+        q.shared.harm[0][1] = 2.f; q.shared.applyHarm(0); CHECK(harmOf(q, 7, 2) / harmOf(q, 7, 1) > 0.5, "armonicos: subir el armonico 2 no tiene efecto");
+        // guardar -> importar conserva la forma
+        auto f = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("hk_wt_test.wav");
+        CHECK(q.saveWavetable(0, f), "no se pudo guardar la wavetable");
+        HardKickProcessor q2; q2.setPlayConfigDetails(0, 2, sr, 512); q2.prepareToPlay(sr, 512);
+        CHECK(q2.loadWavetable(0, f), "no se pudo importar la wavetable guardada");
+        const double r2 = harmOf(q2, 7, 2) / std::max(1e-9, harmOf(q2, 7, 1));
+        std::printf("Guardar/importar wavetable: h2/h1 = %.3f (esperado ~%.3f)\n", r2, harmOf(q, 7, 2) / harmOf(q, 7, 1));
+        CHECK(std::abs(r2 - harmOf(q, 7, 2) / harmOf(q, 7, 1)) < 0.12, "guardar/importar cambia el espectro de la wavetable");
+        f.deleteFile();
+        // el estado guarda y restaura las ganancias
+        juce::MemoryBlock mb; q.getStateInformation(mb); HardKickProcessor q3; q3.setPlayConfigDetails(0, 2, sr, 512); q3.prepareToPlay(sr, 512); q3.setStateInformation(mb.getData(), (int) mb.getSize());
+        CHECK(std::abs(q3.shared.harm[0][1] - 2.f) < 0.01f && q3.shared.harm[0][5] < 0.01f, "armonicos: el estado no restaura las ganancias");
+    }
+
     // ------------------------------------------------------------ arranque limpio: una instancia nueva solo tiene Osc 1 activo
     {
         HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);

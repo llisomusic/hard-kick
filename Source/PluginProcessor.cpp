@@ -217,6 +217,33 @@ bool HardKickProcessor::loadWavetable(int slot, const juce::File& f)
     return true;
 }
 
+juce::File HardKickProcessor::wavetablesFolder()
+{
+    auto d = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("Wavetables");
+    d.createDirectory(); return d;
+}
+
+bool HardKickProcessor::saveWavetable(int slot, const juce::File& fIn)
+{
+    if (slot < 0 || slot > 2) return false;
+    std::shared_ptr<const hk::CustomWT> cw;
+    { const juce::SpinLock::ScopedLockType l(shared.lock); cw = shared.wts[slot]; }
+    const float* d = cw != nullptr ? cw->data.data() : hk::WaveTables::get().rawData();
+    const int F = cw != nullptr ? cw->frames : hk::WaveTables::kFrames, N = hk::WaveTables::N;
+    juce::AudioBuffer<float> b(1, F * N);
+    for (int f = 0; f < F; ++f) b.copyFrom(0, f * N, d + (size_t) f * hk::WaveTables::kLevels * (size_t) N, N);   // nivel 0 = banda completa
+    auto f = fIn.hasFileExtension("wav") ? fIn : fIn.withFileExtension("wav");
+    f.getParentDirectory().createDirectory();
+    f.deleteFile();
+    std::unique_ptr<juce::FileOutputStream> os(f.createOutputStream());
+    if (os == nullptr) return false;
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w(wav.createWriterFor(os.get(), 44100.0, 1, 32, {}, 0));
+    if (w == nullptr) return false;
+    os.release();
+    return w->writeFromAudioSampleBuffer(b, 0, b.getNumSamples());
+}
+
 bool HardKickProcessor::loadBuiltinWave(int slot, int k)
 {
     if (slot < 0 || slot > 2 || k < 0 || k >= hk::WaveTables::extraNames().size()) return false;
@@ -245,7 +272,7 @@ void HardKickProcessor::resetToDefaults()
     shared.pitchCurve.setDefault(true);
     for (auto& c : shared.lfoCurve) c.setDefault(false);
     for (int i = 0; i < 4; ++i) shared.setSample(i, nullptr, {});
-    for (int i = 0; i < 3; ++i) shared.setWT(i, nullptr, {});
+    for (int i = 0; i < 3; ++i) { for (auto& v : shared.harm[i]) v = 1.f; shared.setWT(i, nullptr, {}); }
     fx.clear();
 }
 
@@ -766,7 +793,7 @@ void HardKickProcessor::getStateInformation(juce::MemoryBlock& dest)
     extra.setProperty("pitch", shared.pitchCurve.toString(), nullptr);
     for (int l = 0; l < hk::kNumLfo; ++l) extra.setProperty("lfo" + juce::String(l), shared.lfoCurve[l].toString(), nullptr);
     for (int i = 0; i < 4; ++i) extra.setProperty("sample" + juce::String(i), shared.samplePath[i], nullptr);
-    for (int i = 0; i < 3; ++i) extra.setProperty("wt" + juce::String(i), shared.wtPath[i], nullptr);
+    for (int i = 0; i < 3; ++i) { extra.setProperty("wt" + juce::String(i), shared.wtPath[i], nullptr); extra.setProperty("harm" + juce::String(i), shared.harmToString(i), nullptr); }
     extra.setProperty("preset", presetName, nullptr);
     for (int i = 0; i < 4; ++i) extra.setProperty("mn" + juce::String(i), macroNames[i], nullptr);
     extra.setProperty("desc", presetInfo.desc, nullptr); extra.setProperty("pnote", presetInfo.note, nullptr);
@@ -799,6 +826,7 @@ void HardKickProcessor::setStateInformation(const void* data, int size)
         }
         for (int i = 0; i < 3; ++i)
         {
+            shared.harmFromString(i, extra.getProperty("harm" + juce::String(i)).toString());
             const juce::String path = extra.getProperty("wt" + juce::String(i)).toString();
             if (path.startsWith("builtin:")) loadBuiltinWave(i, path.fromFirstOccurrenceOf(":", false, false).getIntValue()); else if (path.isNotEmpty()) loadWavetable(i, juce::File(path)); else clearWavetable(i);
         }

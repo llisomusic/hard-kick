@@ -155,6 +155,8 @@ public:
         return c;
     }
 
+public:
+    const float* rawData() const noexcept { return data.data(); }
 private:
     std::vector<float> data;
 

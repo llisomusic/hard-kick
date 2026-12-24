@@ -36,15 +36,64 @@ struct Shared
     juce::String wtPath[3];
     std::vector<std::shared_ptr<const CustomWT>> wtGrave;
 
+    // ---- control de armonicos por oscilador: ganancia de cada armonico (1 = sin cambio, 0 = quitado, 2 = +6 dB). Solo hilo de interfaz.
+    static constexpr int kHarm = 24;
+    float harm[3][kHarm] {};
+    std::shared_ptr<const CustomWT> wtOrig[3];   // tabla cargada sin armonicos aplicados (nullptr = tabla interna)
+
     void setWT(int i, std::shared_ptr<const CustomWT> w, const juce::String& path)
     {
+        {
+            const juce::SpinLock::ScopedLockType l(lock);
+            wtGrave.push_back(wts[i]);
+            wtOrig[i] = w;
+            wts[i] = std::move(w);
+            wtPath[i] = path;
+        }
+        applyHarm(i);
+    }
+    bool harmNeutral(int i) const { for (int k = 0; k < kHarm; ++k) if (std::abs(harm[i][k] - 1.f) > 1.0e-3f) return false; return true; }
+    void resetHarm(int i) { for (int k = 0; k < kHarm; ++k) harm[i][k] = 1.f; applyHarm(i); }
+    juce::String harmToString(int i) const { juce::String s; for (int k = 0; k < kHarm; ++k) s << juce::String(harm[i][k], 3) << " "; return s; }
+    void harmFromString(int i, const juce::String& s)
+    {
+        for (int k = 0; k < kHarm; ++k) harm[i][k] = 1.f;
+        auto t = juce::StringArray::fromTokens(s, " ", "");
+        for (int k = 0; k < std::min(kHarm, t.size()); ++k) harm[i][k] = juce::jlimit(0.f, 2.f, t[k].getFloatValue());
+    }
+    // reconstruye la tabla del oscilador i aplicando las ganancias de armonicos (tabla original -> FFT -> ganancias -> mipmaps)
+    void applyHarm(int i)
+    {
+        std::shared_ptr<const CustomWT> out;
+        if (harmNeutral(i)) out = wtOrig[i];
+        else
+        {
+            const float* d = wtOrig[i] != nullptr ? wtOrig[i]->data.data() : WaveTables::get().rawData();
+            const int F = wtOrig[i] != nullptr ? wtOrig[i]->frames : WaveTables::kFrames, N = WaveTables::N;
+            std::vector<float> audio((size_t) std::max(2, F) * (size_t) N, 0.f);
+            juce::dsp::FFT fft(11);
+            std::vector<std::complex<float>> in((size_t) N), spec((size_t) N), res((size_t) N);
+            for (int f = 0; f < F; ++f)
+            {
+                const float* cyc = d + ((size_t) f * WaveTables::kLevels) * (size_t) N;   // nivel 0 = banda completa
+                for (int n = 0; n < N; ++n) in[(size_t) n] = { cyc[n], 0.f };
+                fft.perform(in.data(), spec.data(), false);
+                for (int k = 1; k < N / 2; ++k) { const float g = k <= kHarm ? harm[i][k - 1] : 1.f; spec[(size_t) k] *= g; spec[(size_t) (N - k)] *= g; }
+                fft.perform(spec.data(), res.data(), true);
+                for (int n = 0; n < N; ++n) audio[(size_t) f * (size_t) N + (size_t) n] = res[(size_t) n].real();
+            }
+            if (F == 1) std::copy(audio.begin(), audio.begin() + N, audio.begin() + N);
+            auto w = std::make_shared<CustomWT>();
+            w->data = WaveTables::fromAudio(audio, w->frames);
+            w->name = wtOrig[i] != nullptr ? wtOrig[i]->name : juce::String("Morph");
+            out = w;
+        }
         const juce::SpinLock::ScopedLockType l(lock);
         wtGrave.push_back(wts[i]);
-        wts[i] = std::move(w);
-        wtPath[i] = path;
+        wts[i] = out;
     }
 
-    Shared() { for (auto& c : lfoCurve) c.setDefault(false); }
+    Shared() { for (auto& c : lfoCurve) c.setDefault(false); for (auto& h : harm) for (auto& v : h) v = 1.f; }
 
     void setSample(int i, std::shared_ptr<const SampleData> s, const juce::String& path)
     {

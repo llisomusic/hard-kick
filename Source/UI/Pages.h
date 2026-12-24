@@ -31,7 +31,7 @@ struct OscPanel : Panel, Timer
     Expandable* wave; ComboBox* waveSel; int lastWaveSel = -999;
     Toggle* pol; Knob* stretch;
     Knob *pos, *level, *pan, *phase, *rnd, *oct, *semi, *fine, *pe, *uni, *det, *blend, *spread, *w1a, *w2a, *fmratio, *sstart, *sroot, *delay;
-    TextButton *load, *clear, *wtLoad, *wtClear, *advBtn;
+    TextButton *load, *clear, *wtLoad, *wtClear, *wtSave, *advBtn;
     Label* sname;
     std::unique_ptr<FileChooser> chooser;
     int lastMode = -1, lastFm = -1, lastW1 = -1, lastW2 = -1; bool adv = false;
@@ -42,7 +42,7 @@ struct OscPanel : Panel, Timer
         on = &add<Toggle>(a, s + "on", "ON");
         mode = &add<Combo>(a, s + "mode");
         wave = &add<Expandable>([&a, idx, sh = &p.shared] { return std::make_unique<WavePreview>(a, idx, sh); });
-        wtLoad = &add<TextButton>("Import WT..."); wtClear = &add<TextButton>("X");
+        wtLoad = &add<TextButton>("Import WT..."); wtClear = &add<TextButton>("X"); wtSave = &add<TextButton>("Save");
         waveSel = &add<ComboBox>();
         {
             static const char* fn[] = { "Sine", "Triangle", "Saw", "Square", "Soft Sine (Tanh)", "Half Sine", "Pulse 25%", "FM Sine" };
@@ -91,10 +91,18 @@ struct OscPanel : Panel, Timer
         clear->onClick = [this] { proc.clearSample(o); };
         wtLoad->onClick = [this]
         {
-            chooser = std::make_unique<FileChooser>("Import wavetable (any WAV: 2048-sample frames, or a single cycle)", File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg");
+            chooser = std::make_unique<FileChooser>("Import wavetable (any WAV: 2048-sample frames, or a single cycle)", HardKickProcessor::wavetablesFolder(), "*.wav;*.aif;*.aiff;*.flac;*.ogg");
             Component::SafePointer<OscPanel> sp(this);
             chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
                                  [sp](const FileChooser& fc) { if (sp != nullptr && fc.getResult().existsAsFile()) sp->proc.loadWavetable(sp->o, fc.getResult()); });
+        };
+        wtSave->setTooltip("Save this oscillator's wavetable (including your harmonic edits) as a WAV you can import again or use in Serum / Vital");
+        wtSave->onClick = [this]
+        {
+            chooser = std::make_unique<FileChooser>("Save wavetable as WAV", HardKickProcessor::wavetablesFolder().getChildFile("My Wavetable " + String(o + 1) + ".wav"), "*.wav");
+            Component::SafePointer<OscPanel> sp(this);
+            chooser->launchAsync(FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting,
+                                 [sp](const FileChooser& fc) { if (sp != nullptr && fc.getResult() != File()) sp->proc.saveWavetable(sp->o, fc.getResult()); });
         };
         wtClear->onClick = [this] { proc.clearWavetable(o); };
         startTimerHz(10);
@@ -126,7 +134,7 @@ struct OscPanel : Panel, Timer
         {
             lastMode = m; lastFm = fmNow; lastW1 = w1; lastW2 = w2;
             const bool smp = m == 1;
-            for (auto* c : std::vector<Component*> { pos, uni, det, w1m, w2m, wave, wtLoad, wtClear, waveSel }) c->setVisible(!smp);
+            for (auto* c : std::vector<Component*> { pos, uni, det, w1m, w2m, wave, wtLoad, wtClear, wtSave, waveSel }) c->setVisible(!smp);
             for (auto* c : std::vector<Component*> { pan, level, oct, semi, fine }) c->setVisible(true);
             for (auto* c : std::vector<Component*> { phase, rnd, pe, stretch, blend, spread, delay, track }) c->setVisible(!smp && adv);
             pe->setVisible(adv || smp); track->setVisible(smp || adv); delay->setVisible(adv || smp);
@@ -178,7 +186,7 @@ struct OscPanel : Panel, Timer
             auto mid = r.reduced(2);
             wtClear->setBounds(mid.removeFromBottom(0)); // reservado
             auto bar = mid.removeFromBottom(20);
-            wtClear->setBounds(bar.removeFromRight(24)); waveSel->setBounds(bar.removeFromLeft(bar.getWidth() * 52 / 100).reduced(2, 0)); wtLoad->setBounds(bar.reduced(2, 0));
+            wtClear->setBounds(bar.removeFromRight(24)); wtSave->setBounds(bar.removeFromRight(46).reduced(2, 0)); waveSel->setBounds(bar.removeFromLeft(bar.getWidth() * 48 / 100).reduced(2, 0)); wtLoad->setBounds(bar.reduced(2, 0));
             wave->setBounds(mid);
         }
         else

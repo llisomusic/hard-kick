@@ -38,6 +38,8 @@ public:
     bool loadSample(int slot, const juce::File& f);
     void clearSample(int slot);
     bool loadWavetable(int slot, const juce::File& f);
+    bool saveWavetable(int slot, const juce::File& f);   // guarda la tabla actual del oscilador (con los armonicos aplicados) como WAV de fotogramas de 2048 muestras
+    static juce::File wavetablesFolder();
     void clearWavetable(int slot);
     bool loadBuiltinWave(int slot, int k);
     void resetToDefaults();

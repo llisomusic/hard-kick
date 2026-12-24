@@ -296,19 +296,50 @@ struct WavePreview : Component, Timer
     float key = -1.f; int ver = -1; std::vector<float> disp; bool anim = false;
     ParamDrag drag;
     WavePreview(APVTS& a, int o, hk::Shared* sh = nullptr) : apvts(a), osc(o), shared(sh) { startTimerHz(20); drag.setIds(a, {}, "o" + String(o + 1) + "_pos"); setMouseCursor(MouseCursor::UpDownResizeCursor); }
-    static bool& viewOut(int o) { static bool v[3] = { false, false, false }; return v[jlimit(0, 2, o)]; }   // false = waterfall de la tabla, true = salida real del oscilador
-    void mouseDown(const MouseEvent&) override { drag.down(); }
-    void mouseDrag(const MouseEvent& e) override { drag.drag(e, (float) getWidth(), (float) getHeight()); }
-    void mouseUp(const MouseEvent& e) override { if (!e.mouseWasDraggedSinceMouseDown()) { viewOut(osc) = !viewOut(osc); key = -1.f; repaint(); } }   // clic = cambia de vista (como Serum)
+    static int& viewMode(int o) { static int v[3] = { 0, 0, 0 }; return v[jlimit(0, 2, o)]; }   // 0 = waterfall de la tabla, 1 = salida real, 2 = armonicos
+    bool dirtyHarm = false; float lastBar = -1.f;
+    bool canView() const { return getHeight() >= 44 && getWidth() >= 200; }
+    Rectangle<int> harmArea() const { return getLocalBounds().reduced(10, 4).withTrimmedTop(14).withTrimmedBottom(8); }
+    void setHarmAt(Point<float> p, bool fromDown)
+    {
+        if (shared == nullptr) return;
+        const auto a = harmArea().toFloat(); const float bw = a.getWidth() / (float) hk::Shared::kHarm;
+        const int k = jlimit(0, hk::Shared::kHarm - 1, (int) ((p.x - a.getX()) / bw));
+        float g = jlimit(0.f, 2.f, 2.f * (1.f - (p.y - a.getY()) / a.getHeight()));
+        if (std::abs(g - 1.f) < 0.05f) g = 1.f;
+        const int from = (fromDown || lastBar < 0.f) ? k : (int) lastBar;   // rellena las barras que el raton se salto al arrastrar rapido
+        for (int j = std::min(from, k); j <= std::max(from, k); ++j) shared->harm[osc][j] = g;
+        lastBar = (float) k; dirtyHarm = true; repaint();
+    }
+    void mouseDown(const MouseEvent& e) override
+    {
+        lastBar = -1.f;
+        if (viewMode(osc) == 2 && canView() && !(e.x < 120 && e.y < 16)) { setHarmAt(e.position, true); return; }
+        drag.down();
+    }
+    void mouseDrag(const MouseEvent& e) override
+    {
+        if (viewMode(osc) == 2 && canView() && !(e.getMouseDownX() < 120 && e.getMouseDownY() < 16)) { setHarmAt(e.position, false); return; }
+        drag.drag(e, (float) getWidth(), (float) getHeight());
+    }
+    void mouseDoubleClick(const MouseEvent&) override { if (viewMode(osc) == 2 && shared != nullptr) { for (auto& v : shared->harm[osc]) v = 1.f; dirtyHarm = true; repaint(); } }
+    void mouseUp(const MouseEvent& e) override
+    {
+        if (e.mouseWasDraggedSinceMouseDown() || !canView()) return;
+        if (viewMode(osc) == 2 && !(e.getMouseDownX() < 120 && e.getMouseDownY() < 16)) return;   // en la vista de armonicos un clic en las barras no cambia de vista
+        viewMode(osc) = (viewMode(osc) + 1) % 3; key = -1.f; repaint();   // clic = cambia de vista (como Serum)
+    }
     float prm(const char* n) const { return *apvts.getRawParameterValue("o" + String(osc + 1) + "_" + n); }
     float hashParams() const
     {
         float k = 0.f, m = 1.f;
         for (auto* n : { "pos", "w1m", "w1a", "w2m", "w2a", "uni", "det", "blend", "fmratio" }) { k += prm(n) * m; m += 1.37f; }
+        if (shared != nullptr) for (int h = 0; h < hk::Shared::kHarm; ++h) { k += shared->harm[osc][h] * m; m += 0.77f; }
         return k;
     }
     void timerCallback() override
     {
+        if (dirtyHarm && shared != nullptr) { dirtyHarm = false; shared->applyHarm(osc); }   // reconstruye la tabla (FFT) como mucho 20 veces por segundo
         int v = 0;
         if (shared != nullptr) { const SpinLock::ScopedLockType l(shared->lock); v = shared->wts[osc] != nullptr ? (int) shared->wts[osc]->data.size() : 0; }
         const float k = hashParams();
@@ -376,7 +407,21 @@ struct WavePreview : Component, Timer
         const Colour oc0 = osc == 0 ? col::accent2 : (osc == 1 ? Colour(0xff4fe0cc) : Colour(0xffff8ae0));
         const Colour oc = col::bg.getBrightness() > 0.55f ? oc0.darker(0.55f) : oc0;   // skin claro: lineas mas oscuras para que se vean
         const bool canWf = r.getHeight() >= 44.f && r.getWidth() >= 200.f;
-        const bool split = canWf && !viewOut(osc);   // waterfall de la tabla (clic: cambia a la salida real del oscilador)
+        const bool split = canWf && viewMode(osc) == 0;   // waterfall de la tabla (clic: cambia a la salida real del oscilador)
+        if (canWf && viewMode(osc) == 2 && shared != nullptr)
+        {   // vista de armonicos: una barra por armonico (1 = original, 0 = quitado, 2 = +6 dB)
+            const auto a = harmArea().toFloat(); const float bw = a.getWidth() / (float) hk::Shared::kHarm;
+            g.setColour(col::line); g.drawHorizontalLine((int) (a.getY() + a.getHeight() * 0.5f), a.getX(), a.getRight());   // linea de ganancia 1
+            for (int k = 0; k < hk::Shared::kHarm; ++k)
+            {
+                const float gain = shared->harm[osc][k], h = gain * 0.5f * a.getHeight();
+                Rectangle<float> b(a.getX() + (float) k * bw + 1.5f, a.getBottom() - h, bw - 3.f, h);
+                const bool changed = std::abs(gain - 1.f) > 1.0e-3f;
+                g.setGradientFill(ColourGradient(oc.withAlpha(changed ? 0.95f : 0.55f), 0.f, b.getY(), oc.withAlpha(changed ? 0.35f : 0.15f), 0.f, a.getBottom(), false));
+                g.fillRoundedRectangle(b, 1.5f);
+                if (k < 12 || (k & 1) == 0) { g.setColour(col::dim.withAlpha(0.7f)); g.setFont(Font(FontOptions(8.f))); g.drawText(String(k + 1), Rectangle<float>(a.getX() + (float) k * bw, a.getBottom() + 0.f, bw, 9.f), Justification::centred); }
+            }
+        }
         if (split)
         {   // "waterfall" de la wavetable como en Serum: todos los fotogramas apilados en 3D, el fotograma activo resaltado
             const int N = 20;
@@ -407,7 +452,7 @@ struct WavePreview : Component, Timer
             }
             curPos = pos;
         }
-        if (!split) {
+        if (!split && !(canWf && viewMode(osc) == 2)) {
         std::vector<float> sum((size_t) W, 0.f);
         for (int v = 0; v < uni; ++v)
         {
@@ -434,7 +479,7 @@ struct WavePreview : Component, Timer
         g.setColour(oc.withAlpha(0.22f)); g.strokePath(sp, PathStrokeType(5.f));
         g.setColour(oc); g.strokePath(sp, PathStrokeType(1.8f));
         }   // fin salida real
-        if (canWf) { g.setColour(col::dim.withAlpha(0.8f)); g.setFont(Font(FontOptions(9.f))); g.drawText(split ? "TABLE  (click: output)" : "OUTPUT  (click: table)", getLocalBounds().reduced(5, 2), Justification::bottomLeft); }
+        if (canWf) { g.setColour(col::dim.withAlpha(0.8f)); g.setFont(Font(FontOptions(9.f))); g.drawText(viewMode(osc) == 0 ? "TABLE  (click: output)" : viewMode(osc) == 1 ? "OUTPUT  (click: harmonics)" : "HARMONICS: drag bars, dbl-click = reset   [click here: next view]", getLocalBounds().reduced(5, 2), viewMode(osc) == 2 ? Justification::topLeft : Justification::bottomLeft); }
         if (uni > 1) { g.setColour(col::dim); g.setFont(Font(FontOptions(10.f))); g.drawText(String(uni) + " voices", getLocalBounds().reduced(4, 2), Justification::topRight); }
         g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.55f), 0.f, r.getY(), Colours::white.withAlpha(0.10f), 0.f, r.getBottom(), false));   // borde hundido
         g.drawRoundedRectangle(r.reduced(0.5f), 4.f, 1.2f);
@@ -469,7 +514,7 @@ struct TransientPreview : Component, Timer
     void paint(Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        g.setColour(col::panel2); g.fillRoundedRectangle(r, 4.f);
+        paintScopeBg(g, r);
         g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth());
         const bool on = prm("t_on") > 0.5f;
         const int type = (int) std::lround(prm("t_type"));
@@ -552,7 +597,7 @@ struct NoisePreview : Component, Timer
     void paint(Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        g.setColour(col::panel2); g.fillRoundedRectangle(r, 4.f);
+        paintScopeBg(g, r);
         g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth());
         const bool on = prm("n_on") > 0.5f; const float lvl = prm("n_level"), att = prm("n_att") * 0.001f, dec = prm("n_dec") * 0.001f;
         const float hp = prm("n_hp"), lp = prm("n_lp"); const int type = (int) std::lround(prm("n_type"));
@@ -599,7 +644,7 @@ struct SubPreview : Component, Timer
     void paint(Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        g.setColour(col::panel2); g.fillRoundedRectangle(r, 4.f);
+        paintScopeBg(g, r);
         g.setColour(col::grid); for (int i = 1; i < 8; ++i) g.drawVerticalLine((int) (r.getWidth() * i / 8.f), r.getY(), r.getBottom());
         g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth());
         const bool on = prm("s_on") > 0.5f; const int wv = (int) std::lround(prm("s_wave")); const float lvl = prm("s_level"), dec = prm("s_dec") * 0.001f, phs = prm("s_phase") / 360.f;
@@ -871,7 +916,7 @@ struct FilterResponse : Component, Timer
     void paint(Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        g.setColour(col::panel2); g.fillRoundedRectangle(r, 4.f);
+        paintScopeBg(g, r);
         g.setColour(col::line);
         for (float f : { 100.f, 1000.f, 10000.f }) g.drawVerticalLine((int) freqToX(f, r.getWidth()), 0.f, r.getHeight());
         g.drawHorizontalLine((int) jmap(0.f, -36.f, 24.f, r.getHeight(), 0.f), 0.f, r.getWidth());

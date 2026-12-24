@@ -47,6 +47,15 @@ inline void paintRaised(Graphics& g, Rectangle<float> r, float corner = 3.f)
     g.setColour(col::line.withAlpha(0.7f)); g.drawRoundedRectangle(r.reduced(0.5f), corner, 1.f);
 }
 
+
+// fondo de visor "hundido" (degradado oscuro + borde interior): lo usan todas las pantallas de forma de onda / filtro
+inline void paintScopeBg(Graphics& g, Rectangle<float> r)
+{
+    g.setGradientFill(ColourGradient(col::deep.darker(0.25f), 0.f, r.getY(), col::deep2.darker(0.1f), 0.f, r.getBottom(), false)); g.fillRoundedRectangle(r, 4.f);
+    g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.55f), 0.f, r.getY(), Colours::white.withAlpha(0.10f), 0.f, r.getBottom(), false));
+    g.drawRoundedRectangle(r.reduced(0.5f), 4.f, 1.2f);
+}
+
 class Look : public LookAndFeel_V4
 {
 public:
