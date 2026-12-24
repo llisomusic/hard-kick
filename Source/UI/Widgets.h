@@ -1011,14 +1011,24 @@ struct FilterResponse : Component, Timer
             g.setColour(col::line.withAlpha(major ? 0.9f : 0.35f)); g.drawVerticalLine((int) x, 0.f, H);
             if (major && H > 70.f) { g.setColour(col::dim.withAlpha(0.8f)); g.drawText(f >= 1000.f ? String((int) (f / 1000.f)) + "k" : String((int) f), (int) x + 2, (int) H - 11, 30, 10, Justification::left); }
         }
-        Path p;
-        for (int x = 0; x < (int) W; ++x) { const float y = yOf(magAt((float) x, W)); if (x == 0) p.startNewSubPath((float) x, y); else p.lineTo((float) x, y); }
-        Path fill(p); fill.lineTo(W, H); fill.lineTo(0.f, H); fill.closeSubPath();
+        // solo se dibuja lo que pasa: donde el filtro lo elimina todo (fondo) no hay linea ni relleno
+        Path p, fill; bool open = false; float x0 = 0.f, lastX = 0.f, lastY = 0.f;
+        auto closeSeg = [&] { if (open) { fill.lineTo(lastX, H); fill.lineTo(x0, H); fill.closeSubPath(); open = false; } };
+        for (int x = 0; x < (int) W; ++x)
+        {
+            const float db = magAt((float) x, W);
+            if (db < -34.f) { closeSeg(); continue; }
+            const float y = yOf(db);
+            if (!open) { p.startNewSubPath((float) x, y); fill.startNewSubPath((float) x, y); x0 = (float) x; open = true; }
+            else { p.lineTo((float) x, y); fill.lineTo((float) x, y); }
+            lastX = (float) x; lastY = y;
+        }
+        closeSeg();
         g.setGradientFill(ColourGradient(col::accent.withAlpha(0.45f), 0.f, 0.f, col::accent.withAlpha(0.03f), 0.f, H, false)); g.fillPath(fill);
         g.setColour(col::accent.withAlpha(0.18f)); g.strokePath(p, PathStrokeType(5.f));   // brillo
         g.setColour(col::accent); g.strokePath(p, PathStrokeType(2.f));
         // marcador de corte: arrastra X = cutoff, Y = resonancia
-        const float cx = freqToX(v("cut"), W), cy = yOf(magAt(cx, W));
+        const float cx = freqToX(v("cut"), W), cy = yOf(jmax(-34.f, magAt(cx, W)));
         g.setColour(col::accent.withAlpha(0.5f)); g.drawVerticalLine((int) cx, 0.f, H);
         const float rad = (hover || dragging) ? 6.5f : 5.f;
         g.setColour(col::accent.withAlpha(0.3f)); g.fillEllipse(cx - rad - 3.f, cy - rad - 3.f, 2.f * (rad + 3.f), 2.f * (rad + 3.f));
