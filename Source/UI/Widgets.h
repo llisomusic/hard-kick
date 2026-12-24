@@ -373,22 +373,42 @@ struct WavePreview : Component, Timer
         const int W = (int) r.getWidth(); const float cycles = 2.f, amp = r.getHeight() * 0.40f;
         const Colour oc0 = osc == 0 ? col::accent2 : (osc == 1 ? Colour(0xff4fe0cc) : Colour(0xffff8ae0));
         const Colour oc = col::bg.getBrightness() > 0.55f ? oc0.darker(0.55f) : oc0;   // skin claro: lineas mas oscuras para que se vean
-        {   // pila 3D de fotogramas de la wavetable (como Serum): los vecinos se ven detras, mas pequeños y mas tenues
-            const int nGhost = 9;
-            for (int k = nGhost; k >= 1; --k)
+        const bool split = r.getHeight() >= 44.f && r.getWidth() >= 200.f;   // izquierda: waterfall de la tabla; derecha: salida real del oscilador
+        if (split)
+        {   // "waterfall" de la wavetable como en Serum: todos los fotogramas apilados en 3D, el fotograma activo resaltado
+            const int N = 20;
+            const float x0 = r.getWidth() * 0.03f, pw = r.getWidth() * 0.48f;               // ancho de un fotograma
+            const float totDX = r.getWidth() * 0.17f, totDY = r.getHeight() * 0.50f;       // desplazamiento del primero al ultimo
+            const float fh = r.getHeight() * 0.20f;                                         // altura de un fotograma
+            const float baseY = r.getBottom() - r.getHeight() * 0.14f;                      // linea base del fotograma frontal
+            const int sel = jlimit(0, N - 1, (int) std::lround(pos * (float) (N - 1)));
+            const auto bgTop = col::deep.darker(0.25f);
+            for (int k = N - 1; k >= 0; --k)   // de atras (pos 1) hacia delante (pos 0): los frontales tapan a los traseros
             {
-                const float fp = jlimit(0.f, 1.f, pos + ((float) k - nGhost * 0.5f) / (float) nGhost * 0.9f);
-                curPos = fp;
-                const float f = (float) k / (float) nGhost, dx = f * 10.f, dy = f * 13.f, sc = 0.42f - 0.1f * f;
-                Path gp; bool first = true;
-                for (int x = 0; x < W - (int) dx; x += 2)
+                const float fpos = (float) k / (float) (N - 1);
+                curPos = fpos;
+                const float ox = x0 + totDX * fpos, oy = baseY - totDY * fpos;
+                Path wp; const int steps = 64;
+                for (int i = 0; i <= steps; ++i)
                 {
-                    const float py = r.getCentreY() - wave((float) x / (float) W * cycles) * amp * sc - dy;
-                    if (first) { gp.startNewSubPath((float) x + dx, py); first = false; } else gp.lineTo((float) x + dx, py);
+                    const float ph = (float) i / (float) steps;
+                    const float px = ox + pw * ph, py = oy - look(ph) * fh;
+                    if (i == 0) wp.startNewSubPath(px, py); else wp.lineTo(px, py);
                 }
-                g.setColour(oc.withAlpha(0.06f + 0.10f * (1.f - f))); g.strokePath(gp, PathStrokeType(1.f));
+                Path fp(wp); fp.lineTo(ox + pw, oy + fh * 0.9f); fp.lineTo(ox, oy + fh * 0.9f); fp.closeSubPath();
+                g.setColour(bgTop.withAlpha(0.92f)); g.fillPath(fp);                 // oculta lo que queda detras
+                const bool isSel = k == sel;
+                const float depth = 1.f - fpos;                                       // 1 = frontal
+                g.setColour(isSel ? oc : oc.withAlpha(0.22f + 0.38f * depth)); g.strokePath(wp, PathStrokeType(isSel ? 2.2f : 1.f));
+                if (isSel) { g.setColour(oc.withAlpha(0.18f)); g.strokePath(wp, PathStrokeType(6.f)); }
             }
             curPos = pos;
+        }
+        if (split)
+        {   // la salida real (con warp, unison...) se dibuja comprimida en el cuarto derecho
+            g.setColour(col::line); g.drawVerticalLine((int) (r.getWidth() * 0.72f), r.getY() + 3.f, r.getBottom() - 3.f);
+            g.saveState(); g.reduceClipRegion(Rectangle<int>((int) (r.getWidth() * 0.72f) + 1, 0, (int) (r.getWidth() * 0.28f), (int) r.getHeight()));
+            g.addTransform(AffineTransform::scale(0.28f, 1.f).translated(r.getWidth() * 0.72f, 0.f));
         }
         std::vector<float> sum((size_t) W, 0.f);
         for (int v = 0; v < uni; ++v)
@@ -415,6 +435,7 @@ struct WavePreview : Component, Timer
           g.setGradientFill(ColourGradient(oc.withAlpha(0.28f), 0.f, r.getY(), oc.withAlpha(0.02f), 0.f, r.getCentreY(), false)); g.fillPath(fillP); }
         g.setColour(oc.withAlpha(0.22f)); g.strokePath(sp, PathStrokeType(5.f));
         g.setColour(oc); g.strokePath(sp, PathStrokeType(1.8f));
+        if (split) g.restoreState();
         if (uni > 1) { g.setColour(col::dim); g.setFont(Font(FontOptions(10.f))); g.drawText(String(uni) + " voices", getLocalBounds().reduced(4, 2), Justification::topRight); }
         g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.55f), 0.f, r.getY(), Colours::white.withAlpha(0.10f), 0.f, r.getBottom(), false));   // borde hundido
         g.drawRoundedRectangle(r.reduced(0.5f), 4.f, 1.2f);
