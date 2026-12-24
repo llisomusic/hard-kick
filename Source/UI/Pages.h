@@ -1179,4 +1179,81 @@ struct SoundPage : Component
         filt->setBounds(Rectangle<int>(x, r.getY(), r.getRight() - x, r.getHeight()).reduced(3));
     }
 };
+
+// ====================================================================== WAVE: editor de wavetable (armonicos, perfiles, guardar / importar)
+struct WavePage : Component, Timer
+{
+    HardKickProcessor& proc; int osc = 0;
+    TextButton oscBtn[3] { TextButton("OSC 1"), TextButton("OSC 2"), TextButton("OSC 3") };
+    WavePreview view; HarmonicEditor harm;
+    TextButton reset { "Reset all" }, odd { "Odd only" }, even { "Even only" }, saw { "Saw  1/n" }, square { "Square  1/n odd" }, tilt { "Soften highs" }, bright { "Brighten" }, rnd { "Random" }, save { "Save WT..." }, load { "Import WT..." };
+    Label hint, wtName;
+    std::unique_ptr<FileChooser> chooser;
+    std::unique_ptr<Knob> posKnob;
+    explicit WavePage(HardKickProcessor& p) : proc(p), view(p.apvts, 0, &p.shared), harm(p.shared)
+    {
+        view.allowToggle = false; view.forcedMode = 0;
+        addAndMakeVisible(view); addAndMakeVisible(harm);
+        for (int i = 0; i < 3; ++i) { oscBtn[i].setClickingTogglesState(true); oscBtn[i].setRadioGroupId(7001); oscBtn[i].onClick = [this, i] { select(i); }; addAndMakeVisible(oscBtn[i]); }
+        oscBtn[0].setToggleState(true, dontSendNotification);
+        for (auto* b : { &reset, &odd, &even, &saw, &square, &tilt, &bright, &rnd, &save, &load }) addAndMakeVisible(*b);
+        hint.setText("Drag across the bars to raise or lower each harmonic (100% = original, 0% = removed, 200% = +6 dB). Double-click the bars to reset. Works on any wavetable.", dontSendNotification);
+        hint.setColour(Label::textColourId, col::dim); hint.setFont(Font(FontOptions(12.f))); addAndMakeVisible(hint);
+        wtName.setColour(Label::textColourId, col::text); wtName.setFont(Font(FontOptions(13.f, Font::bold))); addAndMakeVisible(wtName);
+        auto setAll = [this](std::function<float(int)> f) { for (int k = 0; k < hk::Shared::kHarm; ++k) proc.shared.harm[osc][k] = jlimit(0.f, 2.f, f(k + 1)); proc.shared.applyHarm(osc); repaint(); harm.repaint(); view.repaint(); };
+        reset.onClick = [setAll] { setAll([](int) { return 1.f; }); };
+        odd.onClick = [setAll] { setAll([](int h) { return (h & 1) ? 1.f : 0.f; }); };
+        even.onClick = [setAll] { setAll([](int h) { return (h == 1 || !(h & 1)) ? 1.f : 0.f; }); };
+        saw.onClick = [setAll] { setAll([](int h) { return 2.f / (float) h; }); };
+        square.onClick = [setAll] { setAll([](int h) { return (h & 1) ? 2.f / (float) h : 0.f; }); };
+        tilt.onClick = [this, setAll] { auto cur = std::vector<float>(proc.shared.harm[osc], proc.shared.harm[osc] + hk::Shared::kHarm); setAll([cur](int h) { return cur[(size_t) h - 1] * (1.f - 0.035f * (float) (h - 1)); }); };
+        bright.onClick = [this, setAll] { auto cur = std::vector<float>(proc.shared.harm[osc], proc.shared.harm[osc] + hk::Shared::kHarm); setAll([cur](int h) { return cur[(size_t) h - 1] * (1.f + 0.03f * (float) (h - 1)); }); };
+        rnd.onClick = [setAll] { juce::Random r; setAll([&r](int h) { return h == 1 ? 1.f : r.nextFloat() * 1.6f; }); };
+        save.onClick = [this]
+        {
+            chooser = std::make_unique<FileChooser>("Save wavetable as WAV", HardKickProcessor::wavetablesFolder().getChildFile("My Wavetable " + String(osc + 1) + ".wav"), "*.wav");
+            Component::SafePointer<WavePage> sp(this);
+            chooser->launchAsync(FileBrowserComponent::saveMode | FileBrowserComponent::canSelectFiles | FileBrowserComponent::warnAboutOverwriting,
+                                 [sp](const FileChooser& fc) { if (sp != nullptr && fc.getResult() != File()) sp->proc.saveWavetable(sp->osc, fc.getResult()); });
+        };
+        load.onClick = [this]
+        {
+            chooser = std::make_unique<FileChooser>("Import wavetable (any WAV: 2048-sample frames, or a single cycle)", HardKickProcessor::wavetablesFolder(), "*.wav;*.aif;*.aiff;*.flac;*.ogg");
+            Component::SafePointer<WavePage> sp(this);
+            chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles,
+                                 [sp](const FileChooser& fc) { if (sp != nullptr && fc.getResult().existsAsFile()) sp->proc.loadWavetable(sp->osc, fc.getResult()); });
+        };
+        save.setTooltip("Save this oscillator's wavetable (with your harmonic edits) as a WAV: re-import it later or use it in Serum / Vital");
+        posKnob = std::make_unique<Knob>(p.apvts, "o1_pos", "Position");
+        addAndMakeVisible(*posKnob);
+        startTimerHz(4);
+    }
+    void select(int i)
+    {
+        osc = i; view.setOsc(i); harm.setOsc(i);
+        posKnob.reset(); posKnob = std::make_unique<Knob>(proc.apvts, "o" + String(i + 1) + "_pos", "Position"); addAndMakeVisible(*posKnob); resized();
+        timerCallback(); repaint();
+    }
+    void timerCallback() override
+    {
+        String n = "Built-in morph table"; { const SpinLock::ScopedLockType l(proc.shared.lock); if (proc.shared.wtOrig[osc] != nullptr) n = proc.shared.wtOrig[osc]->name; }
+        wtName.setText("OSC " + String(osc + 1) + ":  " + n + (proc.shared.harmNeutral(osc) ? "" : "   (harmonics edited)"), dontSendNotification);
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced(8);
+        auto top = r.removeFromTop(30);
+        for (int i = 0; i < 3; ++i) oscBtn[i].setBounds(top.removeFromLeft(84).reduced(2, 2));
+        top.removeFromLeft(10); wtName.setBounds(top.removeFromLeft(top.getWidth() - 250));
+        load.setBounds(top.removeFromLeft(120).reduced(2, 2)); save.setBounds(top.removeFromLeft(120).reduced(2, 2));
+        auto mid = r.removeFromTop((int) (r.getHeight() * 0.42f));
+        posKnob->setBounds(mid.removeFromRight(90));
+        view.setBounds(mid.reduced(0, 2));
+        hint.setBounds(r.removeFromBottom(22));
+        auto row = r.removeFromBottom(32);
+        { const int n = 8; const int w = row.getWidth() / n; TextButton* bs[] = { &reset, &odd, &even, &saw, &square, &tilt, &bright, &rnd }; for (auto* b : bs) b->setBounds(row.removeFromLeft(w).reduced(2, 2)); }
+        harm.setBounds(r.reduced(0, 2));
+    }
+    void paint(Graphics& g) override { paintRaised(g, getLocalBounds().toFloat().reduced(2.f)); }
+};
 } // namespace hkui

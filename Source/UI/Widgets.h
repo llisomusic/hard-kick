@@ -297,7 +297,8 @@ struct WavePreview : Component, Timer
     ParamDrag drag;
     WavePreview(APVTS& a, int o, hk::Shared* sh = nullptr) : apvts(a), osc(o), shared(sh) { startTimerHz(20); drag.setIds(a, {}, "o" + String(o + 1) + "_pos"); setMouseCursor(MouseCursor::UpDownResizeCursor); }
     static int& viewMode(int o) { static int v[3] = { 0, 0, 0 }; return v[jlimit(0, 2, o)]; }   // 0 = waterfall de la tabla, 1 = salida real, 2 = armonicos
-    bool dirtyHarm = false; float lastBar = -1.f;
+    bool dirtyHarm = false; float lastBar = -1.f; bool allowToggle = true; int forcedMode = -1;   // forcedMode: la pestana WAVE fuerza el waterfall
+    void setOsc(int o) { osc = jlimit(0, 2, o); drag.setIds(apvts, {}, "o" + String(osc + 1) + "_pos"); key = -1.f; disp.clear(); repaint(); }
     bool canView() const { return getHeight() >= 44 && getWidth() >= 200; }
     Rectangle<int> harmArea() const { return getLocalBounds().reduced(10, 4).withTrimmedTop(14).withTrimmedBottom(8); }
     void setHarmAt(Point<float> p, bool fromDown)
@@ -314,12 +315,12 @@ struct WavePreview : Component, Timer
     void mouseDown(const MouseEvent& e) override
     {
         lastBar = -1.f;
-        if (viewMode(osc) == 2 && canView() && !(e.x < 120 && e.y < 16)) { setHarmAt(e.position, true); return; }
+        if (false && canView() && !(e.x < 120 && e.y < 16)) { setHarmAt(e.position, true); return; }
         drag.down();
     }
     void mouseDrag(const MouseEvent& e) override
     {
-        if (viewMode(osc) == 2 && canView() && !(e.getMouseDownX() < 120 && e.getMouseDownY() < 16)) { setHarmAt(e.position, false); return; }
+        if (false && canView() && !(e.getMouseDownX() < 120 && e.getMouseDownY() < 16)) { setHarmAt(e.position, false); return; }
         drag.drag(e, (float) getWidth(), (float) getHeight());
     }
     void mouseDoubleClick(const MouseEvent&) override { if (viewMode(osc) == 2 && shared != nullptr) { for (auto& v : shared->harm[osc]) v = 1.f; dirtyHarm = true; repaint(); } }
@@ -327,7 +328,7 @@ struct WavePreview : Component, Timer
     {
         if (e.mouseWasDraggedSinceMouseDown() || !canView()) return;
         if (viewMode(osc) == 2 && !(e.getMouseDownX() < 120 && e.getMouseDownY() < 16)) return;   // en la vista de armonicos un clic en las barras no cambia de vista
-        viewMode(osc) = (viewMode(osc) + 1) % 3; key = -1.f; repaint();   // clic = cambia de vista (como Serum)
+        if (allowToggle) { viewMode(osc) = (viewMode(osc) + 1) % 2; key = -1.f; repaint(); }   // clic = cambia de vista (como Serum)
     }
     float prm(const char* n) const { return *apvts.getRawParameterValue("o" + String(osc + 1) + "_" + n); }
     float hashParams() const
@@ -407,7 +408,7 @@ struct WavePreview : Component, Timer
         const Colour oc0 = osc == 0 ? col::accent2 : (osc == 1 ? Colour(0xff4fe0cc) : Colour(0xffff8ae0));
         const Colour oc = col::bg.getBrightness() > 0.55f ? oc0.darker(0.55f) : oc0;   // skin claro: lineas mas oscuras para que se vean
         const bool canWf = r.getHeight() >= 44.f && r.getWidth() >= 200.f;
-        const bool split = canWf && viewMode(osc) == 0;   // waterfall de la tabla (clic: cambia a la salida real del oscilador)
+        const bool split = canWf && (forcedMode >= 0 ? forcedMode == 0 : viewMode(osc) == 0);   // waterfall de la tabla (clic: cambia a la salida real del oscilador)
         if (canWf && viewMode(osc) == 2 && shared != nullptr)
         {   // vista de armonicos: una barra por armonico (1 = original, 0 = quitado, 2 = +6 dB)
             const auto a = harmArea().toFloat(); const float bw = a.getWidth() / (float) hk::Shared::kHarm;
@@ -426,9 +427,9 @@ struct WavePreview : Component, Timer
         {   // "waterfall" de la wavetable como en Serum: todos los fotogramas apilados en 3D, el fotograma activo resaltado
             const int N = 20;
             const float x0 = r.getWidth() * 0.04f, pw = r.getWidth() * 0.66f;               // ancho de un fotograma
-            const float totDX = r.getWidth() * 0.26f, totDY = r.getHeight() * 0.50f;       // desplazamiento del primero al ultimo
-            const float fh = r.getHeight() * 0.20f;                                         // altura de un fotograma
-            const float baseY = r.getBottom() - r.getHeight() * 0.14f;                      // linea base del fotograma frontal
+            const float totDX = r.getWidth() * 0.26f, totDY = r.getHeight() * 0.48f;       // desplazamiento del primero al ultimo
+            const float fh = r.getHeight() * 0.17f;                                         // altura de un fotograma
+            const float baseY = r.getBottom() - r.getHeight() * 0.22f;                      // linea base del fotograma frontal
             const int sel = jlimit(0, N - 1, (int) std::lround(pos * (float) (N - 1)));
             const auto bgTop = col::deep.darker(0.25f);
             for (int k = N - 1; k >= 0; --k)   // de atras (pos 1) hacia delante (pos 0): los frontales tapan a los traseros
@@ -479,10 +480,61 @@ struct WavePreview : Component, Timer
         g.setColour(oc.withAlpha(0.22f)); g.strokePath(sp, PathStrokeType(5.f));
         g.setColour(oc); g.strokePath(sp, PathStrokeType(1.8f));
         }   // fin salida real
-        if (canWf) { g.setColour(col::dim.withAlpha(0.8f)); g.setFont(Font(FontOptions(9.f))); g.drawText(viewMode(osc) == 0 ? "TABLE  (click: output)" : viewMode(osc) == 1 ? "OUTPUT  (click: harmonics)" : "HARMONICS: drag bars, dbl-click = reset   [click here: next view]", getLocalBounds().reduced(5, 2), viewMode(osc) == 2 ? Justification::topLeft : Justification::bottomLeft); }
+        if (canWf && allowToggle) { g.setColour(col::dim.withAlpha(0.8f)); g.setFont(Font(FontOptions(9.f))); g.drawText(viewMode(osc) == 0 ? "TABLE  (click: output)" : "OUTPUT  (click: table)", getLocalBounds().reduced(5, 2), Justification::bottomLeft); }
         if (uni > 1) { g.setColour(col::dim); g.setFont(Font(FontOptions(10.f))); g.drawText(String(uni) + " voices", getLocalBounds().reduced(4, 2), Justification::topRight); }
         g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.55f), 0.f, r.getY(), Colours::white.withAlpha(0.10f), 0.f, r.getBottom(), false));   // borde hundido
         g.drawRoundedRectangle(r.reduced(0.5f), 4.f, 1.2f);
+    }
+};
+
+
+// ------------------------------------------------------------------------ editor de armonicos grande (pestana WAVE)
+struct HarmonicEditor : Component, Timer
+{
+    hk::Shared& shared; int osc = 0; bool dirty = false; int lastBar = -1, hoverBar = -1;
+    explicit HarmonicEditor(hk::Shared& s) : shared(s) { startTimerHz(20); setMouseCursor(MouseCursor::CrosshairCursor); }
+    void setOsc(int o) { osc = jlimit(0, 2, o); repaint(); }
+    Rectangle<float> area() const { return getLocalBounds().toFloat().reduced(34.f, 12.f).withTrimmedBottom(14.f); }
+    void timerCallback() override { if (dirty) { dirty = false; shared.applyHarm(osc); } }
+    void edit(Point<float> p, bool first)
+    {
+        const auto a = area(); const float bw = a.getWidth() / (float) hk::Shared::kHarm;
+        const int k = jlimit(0, hk::Shared::kHarm - 1, (int) ((p.x - a.getX()) / bw));
+        float g = jlimit(0.f, 2.f, 2.f * (1.f - (p.y - a.getY()) / a.getHeight()));
+        if (std::abs(g - 1.f) < 0.04f) g = 1.f;
+        const int from = (first || lastBar < 0) ? k : lastBar;
+        for (int j = std::min(from, k); j <= std::max(from, k); ++j) shared.harm[osc][j] = g;
+        lastBar = k; hoverBar = k; dirty = true; repaint();
+    }
+    void mouseDown(const MouseEvent& e) override { lastBar = -1; edit(e.position, true); }
+    void mouseDrag(const MouseEvent& e) override { edit(e.position, false); }
+    void mouseMove(const MouseEvent& e) override { const auto a = area(); hoverBar = a.contains(e.position) ? jlimit(0, hk::Shared::kHarm - 1, (int) ((e.position.x - a.getX()) / (a.getWidth() / (float) hk::Shared::kHarm))) : -1; repaint(); }
+    void mouseExit(const MouseEvent&) override { hoverBar = -1; repaint(); }
+    void mouseDoubleClick(const MouseEvent&) override { for (auto& v : shared.harm[osc]) v = 1.f; dirty = true; repaint(); }
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat(); paintScopeBg(g, r);
+        const auto a = area(); const float bw = a.getWidth() / (float) hk::Shared::kHarm;
+        const Colour oc0 = osc == 0 ? col::accent2 : (osc == 1 ? Colour(0xff4fe0cc) : Colour(0xffff8ae0));
+        const Colour oc = col::bg.getBrightness() > 0.55f ? oc0.darker(0.55f) : oc0;
+        g.setFont(Font(FontOptions(10.f)));
+        for (int i = 0; i <= 4; ++i)   // rejilla horizontal: 0 / 50 / 100 / 150 / 200 %
+        {
+            const float y = a.getBottom() - a.getHeight() * (float) i / 4.f;
+            g.setColour(i == 2 ? col::line.brighter(0.3f) : col::grid.withAlpha(0.6f)); g.drawHorizontalLine((int) y, a.getX(), a.getRight());
+            g.setColour(col::dim); g.drawText(String(i * 50) + "%", Rectangle<float>(2.f, y - 7.f, 30.f, 14.f), Justification::centredRight);
+        }
+        for (int k = 0; k < hk::Shared::kHarm; ++k)
+        {
+            const float gain = shared.harm[osc][k], h = gain * 0.5f * a.getHeight();
+            Rectangle<float> b(a.getX() + (float) k * bw + 2.f, a.getBottom() - h, bw - 4.f, h);
+            const bool changed = std::abs(gain - 1.f) > 1.0e-3f, hov = k == hoverBar;
+            g.setGradientFill(ColourGradient(oc.withAlpha(hov ? 1.f : changed ? 0.95f : 0.6f), 0.f, b.getY(), oc.withAlpha(changed ? 0.35f : 0.18f), 0.f, a.getBottom(), false));
+            g.fillRoundedRectangle(b, 2.f);
+            if (hov) { g.setColour(Colours::white.withAlpha(0.8f)); g.drawRoundedRectangle(b, 2.f, 1.f); }
+            g.setColour(col::dim); g.drawText(String(k + 1), Rectangle<float>(a.getX() + (float) k * bw, a.getBottom() + 1.f, bw, 12.f), Justification::centred);
+        }
+        if (hoverBar >= 0) { g.setColour(col::text); g.setFont(Font(FontOptions(12.f, Font::bold))); g.drawText("Harmonic " + String(hoverBar + 1) + ":  " + String((int) std::lround(shared.harm[osc][hoverBar] * 100.f)) + " %", Rectangle<float>(a.getX() + 6.f, r.getY() + 2.f, 220.f, 14.f), Justification::centredLeft); }
     }
 };
 

@@ -291,7 +291,7 @@ class MainView : public Component, public Timer, public DragAndDropContainer
 {
 public:
     explicit MainView(HardKickProcessor& p)
-        : proc(p), sound(p), env(p), lfoPg(p), mod(p), fxPage(p), masterPg(p), mixPg(p), globalPg(p), strip(p), keys(p.keyState, MidiKeyboardComponent::horizontalKeyboard)
+        : proc(p), sound(p), env(p), lfoPg(p), mod(p), fxPage(p), masterPg(p), mixPg(p), globalPg(p), strip(p), wavePg(p), keys(p.keyState, MidiKeyboardComponent::horizontalKeyboard)
     {
         setLookAndFeel(&lnf);
         titleLbl.setText("HARDKICK", dontSendNotification);
@@ -335,9 +335,9 @@ public:
             else if (!kickBtn.isDown() && playing >= 0) { proc.keyState.noteOff(1, playing, 0.f); playing = -1; }
         };
 
-        const char* names[] = { "MAIN", "MIX", "ENV", "LFO", "MATRIX", "FX", "MASTER", "GLOBAL" };
-        Component* pg[] = { &sound, &mixPg, &env, &lfoPg, &mod, &fxPage, &masterPg, &globalPg };
-        for (int i = 0; i < 8; ++i)
+        const char* names[] = { "MAIN", "MIX", "ENV", "LFO", "MATRIX", "FX", "MASTER", "GLOBAL", "WAVE" };
+        Component* pg[] = { &sound, &mixPg, &env, &lfoPg, &mod, &fxPage, &masterPg, &globalPg, &wavePg };
+        for (int i = 0; i < 9; ++i)
         {
             tabs[i].setButtonText(names[i]); tabs[i].setClickingTogglesState(true); tabs[i].setRadioGroupId(4242);
             tabs[i].onClick = [this, i] { showTab(i); };
@@ -367,7 +367,7 @@ public:
 
     ~MainView() override { setLookAndFeel(nullptr); }
 
-    void showTab(int i) { for (int k = 0; k < 8; ++k) pages[k]->setVisible(k == i); strip.setVisible(i == 0); resized(); }
+    void showTab(int i) { for (int k = 0; k < 9; ++k) pages[k]->setVisible(k == i); strip.setVisible(i == 0); resized(); }
 
     void stepPreset(int d)
     {
@@ -525,10 +525,10 @@ public:
         kickBtn.setBounds(bar.removeFromRight(66).reduced(2, 0));
         bar.removeFromRight(10);
         auto tabArea = twoRows ? tabRow : bar;
-        const int tw = jmin(twoRows ? 120 : 88, tabArea.getWidth() / 8);
-        const int total = tw * 8;
+        const int tw = jmin(twoRows ? 110 : 84, tabArea.getWidth() / 9);
+        const int total = tw * 9;
         auto tb = tabArea.withSizeKeepingCentre(total, tabArea.getHeight());
-        for (int i = 0; i < 8; ++i) tabs[i].setBounds(tb.removeFromLeft(tw).reduced(2, 0));
+        for (int i = 0; i < 9; ++i) tabs[i].setBounds(tb.removeFromLeft(tw).reduced(2, 0));
 
         keys.setBounds(r.removeFromBottom(40));
         if (strip.isVisible()) strip.setBounds(r.removeFromBottom(200).reduced(4, 2));
@@ -545,11 +545,11 @@ private:
     ComboBox presetBox; std::vector<int> presetOrder;
     TextButton prevBtn { "<" }, nextBtn { ">" }, saveBtn { "Save" }, loadBtn { "Presets" }, exportBtn { "Export WAV" }, kickBtn { "KICK" }, regenBtn { "REGEN" }, undoBtn { "UNDO" }, redoBtn { "REDO" }, abBtn[2] { TextButton("A"), TextButton("B") }, abCopyBtn { ">" };
     int histTick = 0;
-    TextButton tabs[8];
-    SoundPage sound; EnvPage env; LfoPage lfoPg; ModPage mod; FxPage fxPage; MasterPage masterPg; MixPage mixPg; GlobalPage globalPg; MiniStrip strip;
+    TextButton tabs[9];
+    SoundPage sound; EnvPage env; LfoPage lfoPg; ModPage mod; FxPage fxPage; MasterPage masterPg; MixPage mixPg; GlobalPage globalPg; MiniStrip strip; WavePage wavePg;
     std::unique_ptr<Knob> volKnob;
     HardKickProcessor::ExportOptions expOpts;
-    Component* pages[8] {};
+    Component* pages[9] {};
     MidiKeyboardComponent keys;
     std::unique_ptr<FileChooser> chooser;
     int playing = -1;
