@@ -334,7 +334,7 @@ struct WavePreview : Component, Timer
     float hashParams() const
     {
         float k = 0.f, m = 1.f;
-        for (auto* n : { "pos", "w1m", "w1a", "w2m", "w2a", "uni", "det", "blend", "fmratio" }) { k += prm(n) * m; m += 1.37f; }
+        for (auto* n : { "pos", "w1m", "w1a", "w2m", "w2a", "uni", "det", "dtype", "blend", "fmratio" }) { k += prm(n) * m; m += 1.37f; }
         if (shared != nullptr) for (int h = 0; h < hk::Shared::kHarm; ++h) { k += shared->harm[osc][h] * m; m += 0.77f; }
         return k;
     }
@@ -390,7 +390,7 @@ struct WavePreview : Component, Timer
         const int m1 = (int) std::lround(prm("w1m")), m2 = (int) std::lround(prm("w2m"));
         const float a1 = prm("w1a"), a2 = prm("w2a");
         const int uni = jlimit(1, 16, (int) std::lround(prm("uni")));
-        const float det = prm("det"), blend = prm("blend");
+        const float det = prm("det"), blend = prm("blend"); const int dtype = (int) std::lround(prm("dtype"));
         const float fmAmt = m1 == hk::W_FM ? a1 : (m2 == hk::W_FM ? a2 : 0.f), fmRatio = prm("fmratio");
         float curPos = pos;
         auto look = [&](float ph) { return cw != nullptr ? hk::WaveTables::lookupData(cw->data.data(), cw->frames, curPos, ph, 6) : wt.lookup(curPos, ph, 6); };
@@ -458,7 +458,18 @@ struct WavePreview : Component, Timer
         for (int v = 0; v < uni; ++v)
         {
             const float t = uni > 1 ? ((float) v / (float) (uni - 1) - 0.5f) * 2.f : 0.f;
-            const float off = t * det * 0.14f, gain = uni > 1 ? (std::abs(t) < 1.0e-4f ? 1.f : 0.35f + 0.65f * blend) : 1.f;
+            float sh = t;   // forma del reparto, igual que en el motor
+            switch (dtype)
+            {
+                case 1: sh = (t < 0.f ? -1.f : 1.f) * t * t; break;
+                case 2: { static const float st[8] = { 0.f, 7.f, -7.f, 12.f, 5.f, -5.f, 19.f, -12.f }; sh = (st[v & 7] + t * det * det * 1.5f * 0.12f) / jmax(0.05f, det * det * 1.5f) ; break; }
+                case 3: sh = (t < 0.f ? -1.f : 1.f) * std::sqrt(std::abs(t)); break;
+                case 4: { static const float st[8] = { 0.f, 12.f, -12.f, 24.f, -24.f, 12.f, -12.f, 0.f }; sh = (st[v & 7] + t * det * det * 1.5f * 0.12f) / jmax(0.05f, det * det * 1.5f); break; }
+                case 5: { const uint32_t hh = (uint32_t) (v + 1) * 2654435761u; sh = (float) ((hh >> 8) & 0xffff) / 32767.5f - 1.f; break; }
+                case 6: { const float ax = std::abs(t); sh = (t < 0.f ? -1.f : 1.f) * (0.35f * ax + 0.65f * ax * ax * ax); break; }
+                default: break;
+            }
+            const float off = jlimit(-3.f, 3.f, sh) * det * 0.14f, gain = uni > 1 ? (std::abs(t) < 1.0e-4f ? 1.f : 0.35f + 0.65f * blend) : 1.f;
             Path p;
             for (int x = 0; x < W; ++x)
             {
