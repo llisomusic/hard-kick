@@ -1036,9 +1036,8 @@ struct MiniStrip : Component, Timer
     }
     void paint(Graphics& g) override
     {
-        g.setColour(col::panel);
-        g.fillRoundedRectangle(getLocalBounds().removeFromLeft(kMacW).reduced(3).toFloat(), 3.f);
-        g.fillRoundedRectangle(envArea().toFloat(), 3.f); g.fillRoundedRectangle(lfoArea().toFloat(), 3.f);
+        paintRaised(g, getLocalBounds().removeFromLeft(kMacW).reduced(3).toFloat());
+        paintRaised(g, envArea().toFloat()); paintRaised(g, lfoArea().toFloat());
         if (lfoCur < 0) { g.setColour(col::dim); g.setFont(Font(FontOptions(12.f))); g.drawText("No LFOs yet: press + to add one", lfoArea().withTrimmedTop(30), Justification::centred); }
     }
 };

@@ -37,6 +37,16 @@ inline void applySkin(int i)
 inline int loadSkinIndex() { const int i = skinFile().existsAsFile() ? skinFile().loadFileAsString().trim().getIntValue() : 0; return jlimit(0, (int) skins().size() - 1, i); }
 inline void saveSkinIndex(int i) { skinFile().getParentDirectory().createDirectory(); skinFile().replaceWithText(String(i)); }
 
+
+// panel con relieve (degradado, filo de luz arriba, sombra abajo y borde fino): lo usan los paneles y las zonas de macros / envelopes / LFO
+inline void paintRaised(Graphics& g, Rectangle<float> r, float corner = 3.f)
+{
+    g.setGradientFill(ColourGradient(col::panel.brighter(0.05f), 0.f, r.getY(), col::panel.darker(0.14f), 0.f, r.getBottom(), false)); g.fillRoundedRectangle(r, corner);
+    g.setColour(Colours::white.withAlpha(0.07f)); g.drawLine(r.getX() + 3.f, r.getY() + 0.8f, r.getRight() - 3.f, r.getY() + 0.8f, 1.f);
+    g.setColour(Colours::black.withAlpha(0.30f)); g.drawLine(r.getX() + 3.f, r.getBottom() - 1.2f, r.getRight() - 3.f, r.getBottom() - 1.2f, 1.5f);
+    g.setColour(col::line.withAlpha(0.7f)); g.drawRoundedRectangle(r.reduced(0.5f), corner, 1.f);
+}
+
 class Look : public LookAndFeel_V4
 {
 public:
