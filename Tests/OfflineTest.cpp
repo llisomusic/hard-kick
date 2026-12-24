@@ -578,6 +578,34 @@ int main()
         std::printf("Mono Below 200 Hz sobre señal lado-puro: %.1f dB\n", 10.0 * std::log10((eOut + 1e-12) / (eIn + 1e-12)));
         CHECK(eOut < eIn * 0.5, "Mono Below no reduce el lado grave");
     }
+    // ------------------------------------------------------------ diagnostico de aliasing de los FX no lineales (HK_FXALIAS=1)
+    if (std::getenv("HK_FXALIAS"))
+    {
+        for (int t = 0; t < hk::FX_Count; ++t)
+        {
+            auto u48 = hk::FxUnit::create(t); if (u48 == nullptr) continue;
+            const auto& ps = hk::fxParams(t); bool hasDrive = false; for (auto& pi : ps) if (pi.name.containsIgnoreCase("drive") || pi.name.containsIgnoreCase("amount") || pi.name.containsIgnoreCase("fold")) hasDrive = true;
+            if (!hasDrive) continue;
+            const double f0 = 1700.0; const int N = 1 << 15; double res[2] = {};
+            for (int m = 0; m < 2; ++m)
+            {
+                const double r = m == 0 ? 48000.0 : 192000.0; const int n = N * (m == 0 ? 1 : 4);
+                auto u = hk::FxUnit::create(t); u->setDefaults(); u->prepare(r, 512); u->reset();
+                for (int pi = 0; pi < (int) ps.size(); ++pi) if (ps[(size_t) pi].name.containsIgnoreCase("drive")) u->set(pi, ps[(size_t) pi].def + 0.7f * (ps[(size_t) pi].mx - ps[(size_t) pi].def));
+                std::vector<float> L((size_t) n), R((size_t) n);
+                for (int i = 0; i < n; ++i) L[(size_t) i] = R[(size_t) i] = 0.5f * (float) std::sin(2.0 * 3.14159265358979 * f0 * i / r);
+                hk::FxContext cx; for (int i = 0; i < n; i += 512) u->process(L.data() + i, R.data() + i, std::min(512, n - i), cx);
+                juce::dsp::FFT fft(15); std::vector<float> buf((size_t) N * 2, 0.f);
+                for (int i = 0; i < N; ++i) buf[(size_t) i] = L[(size_t) (n - N + i)] * (0.5f - 0.5f * std::cos(2.f * 3.14159265f * i / N));
+                fft.performFrequencyOnlyForwardTransform(buf.data());
+                const double bw = r / N; double tot = 0, harm = 0;
+                for (int b = 1; b < (int) (24000.0 / bw); ++b) { const double f = b * bw; const double e = (double) buf[(size_t) b] * buf[(size_t) b]; const double hh = f / f0; if (std::abs(hh - std::round(hh)) * f0 < 4.0 * bw) harm += e; else tot += e; }
+                res[m] = 10 * std::log10((tot + 1e-12) / (harm + 1e-12));
+            }
+            std::printf("FXALIAS %-28s no-armonico/armonico: 48k %.1f dB | referencia 192k %.1f dB\n", hk::fxName(t).toRawUTF8(), res[0], res[1]);
+        }
+    }
+
     // ------------------------------------------------------------ arranque limpio: una instancia nueva solo tiene Osc 1 activo
     {
         HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);

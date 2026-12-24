@@ -36,7 +36,7 @@ std::vector<FxParamInfo> buildInfo(int type)
         case FX_Dist:
             v = { C("Mode", { "Soft (tanh)", "Hard Clip", "Wavefold", "Tube", "Sine", "Bitcrush", "Asym Tanh", "Diode", "Half-Wave Rect", "Full-Wave Rect", "Chebyshev 3", "Chebyshev 5", "Sine Fold", "Parabolic", "Tape (2nd)", "Asym Clip", "Foldback", "Arctan", "Algebraic", "Hyperbolic", "Triangle Fold", "Exp Soft", "Zero Square", "Soft Square", "X-Shaper", "X-Shaper (Asym)", "Sine Shaper", "Stomp Box", "Tape Stage" }, 0), F("Drive", 0, 48, 12, -1e9f, "dB"),
                   F("Bias", -1, 1, 0), F("Tone", 500, 20000, 20000, 3000, "Hz"), F("Output", -24, 12, 0, -1e9f, "dB"),
-                  F("Mix", 0, 1, 1), C("Oversample", osNames, 1), F("Asymmetry", -1, 1, 0) }; break;
+                  F("Mix", 0, 1, 1), C("Oversample", osNames, 2), F("Asymmetry", -1, 1, 0) }; break;
         case FX_Clip:
             v = { F("Drive", 0, 36, 6, -1e9f, "dB"), F("Ceiling", -24, 0, -0.5f, -1e9f, "dB"), F("Softness", 0, 1, 0.3f),
                   C("Oversample", osNames, 2), F("Mix", 0, 1, 1), T("Hard Ceiling", true) }; break;
@@ -1727,6 +1727,35 @@ std::shared_ptr<FxUnit> makePunchUnit() { return std::make_shared<PunchUnit>(FX_
 
 } // namespace
 
+
+// Envoltorio de sobremuestreo: ejecuta una unidad no lineal a 2x o 4x la frecuencia de muestreo para que sus armonicos
+// no se plieguen (aliasing). Los parametros se copian al interior antes de cada bloque.
+class OsWrapUnit : public FxUnit
+{
+public:
+    OsWrapUnit(int t, std::shared_ptr<FxUnit> in, int stages) : FxUnit(t), inner(std::move(in)), nStages(stages) {}
+    void prepare(double sr, int maxBlock) override
+    {
+        factor = 1 << nStages;
+        os = std::make_unique<juce::dsp::Oversampling<float>>(2, (size_t) nStages, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, false);
+        os->initProcessing((size_t) maxBlock);
+        inner->prepare(sr * factor, maxBlock * factor);
+    }
+    void reset() override { if (os) os->reset(); inner->reset(); }
+    void process(float* L, float* R, int n, const FxContext& cx) override
+    {
+        if (os == nullptr || n <= 0) return;
+        for (int i = 0; i < kFxParams; ++i) inner->p[i].store(get(i), std::memory_order_relaxed);
+        float* ch[2] = { L, R };
+        juce::dsp::AudioBlock<float> blk(ch, 2, (size_t) n);
+        auto up = os->processSamplesUp(blk);
+        inner->process(up.getChannelPointer(0), up.getChannelPointer(1), (int) up.getNumSamples(), cx);
+        os->processSamplesDown(blk);
+    }
+private:
+    std::shared_ptr<FxUnit> inner; int nStages = 1, factor = 2; std::unique_ptr<juce::dsp::Oversampling<float>> os;
+};
+
 std::shared_ptr<FxUnit> FxUnit::create(int type)
 {
     std::shared_ptr<FxUnit> u;
@@ -1751,16 +1780,16 @@ std::shared_ptr<FxUnit> FxUnit::create(int type)
         case FX_MS: u = std::make_shared<MsUnit>(type); break;
         case FX_Decim: u = std::make_shared<DecimUnit>(type); break;
         case FX_Hyper: u = std::make_shared<HyperUnit>(type); break;
-        case FX_MbDist: u = std::make_shared<MbDistUnit>(type); break;
+        case FX_MbDist: u = std::make_shared<OsWrapUnit>(type, std::make_shared<MbDistUnit>(type), 1); break;
         case FX_Pitch: u = std::make_shared<PitchUnit>(type); break;
         case FX_Formant: u = std::make_shared<FormantUnit>(type); break;
-        case FX_Sat: u = std::make_shared<SatUnit>(type); break;
+        case FX_Sat: u = std::make_shared<OsWrapUnit>(type, std::make_shared<SatUnit>(type), 2); break;
         case FX_Crush: u = std::make_shared<CrushUnit>(type); break;
         case FX_Duck: u = std::make_shared<DuckUnit>(type); break;
         case FX_Widen: u = std::make_shared<WidenUnit>(type); break;
         case FX_Disperser: u = std::make_shared<DisperserUnit>(type); break;
         case FX_Chroma: u = std::make_shared<ChromaUnit>(type); break;
-        case FX_Layer: u = std::make_shared<LayerUnit>(type); break;
+        case FX_Layer: u = std::make_shared<OsWrapUnit>(type, std::make_shared<LayerUnit>(type), 2); break;
         default: u = std::make_shared<UtilUnit>(FX_Util); break;
     }
     u->setDefaults();
