@@ -976,25 +976,61 @@ struct FilterResponse : Component, Timer
             mag[(size_t) b] = (float) (20.0 * std::log10(std::max(1.0e-6, std::sqrt(re * re + im * im))));
         }
     }
+    ParamDrag pd; bool dragging = false, hover = false;
+    void mouseEnter(const MouseEvent&) override { hover = true; repaint(); }
+    void mouseExit(const MouseEvent&) override { hover = false; repaint(); }
+    void mouseDown(const MouseEvent&) override { pd.setIds(apvts, pfx + "cut", pfx + "res"); pd.down(); dragging = true; setMouseCursor(MouseCursor::NoCursor); }
+    void mouseDrag(const MouseEvent& e) override { pd.drag(e, (float) getWidth(), (float) getHeight()); }
+    void mouseUp(const MouseEvent&) override { dragging = false; setMouseCursor(MouseCursor::NormalCursor); repaint(); }
+    void mouseDoubleClick(const MouseEvent&) override
+    {
+        for (auto* id : { "cut", "res" }) if (auto* p = apvts.getParameter(pfx + id)) { p->beginChangeGesture(); p->setValueNotifyingHost(p->getDefaultValue()); p->endChangeGesture(); }
+    }
+    float magAt(float x, float w) const
+    {
+        const float b = jlimit(0.f, 255.f, x / w * 255.f); const int b0 = jlimit(0, 254, (int) b);
+        return mag[(size_t) b0] + (mag[(size_t) b0 + 1] - mag[(size_t) b0]) * (b - (float) b0);
+    }
     void paint(Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
         paintScopeBg(g, r);
-        g.setColour(col::line);
-        for (float f : { 100.f, 1000.f, 10000.f }) g.drawVerticalLine((int) freqToX(f, r.getWidth()), 0.f, r.getHeight());
-        g.drawHorizontalLine((int) jmap(0.f, -36.f, 24.f, r.getHeight(), 0.f), 0.f, r.getWidth());
-        Path p;
-        for (int x = 0; x < (int) r.getWidth(); ++x)
+        const float W = r.getWidth(), H = r.getHeight();
+        auto yOf = [&](float db) { return jmap(jlimit(-36.f, 24.f, db), -36.f, 24.f, H - 2.f, 2.f); };
+        // rejilla: decadas y lineas de dB con etiquetas
+        g.setFont(Font(FontOptions(9.f)));
+        for (float db : { -24.f, -12.f, 0.f, 12.f })
         {
-            const float b = (float) x / r.getWidth() * 255.f;
-            const int b0 = jlimit(0, 254, (int) b);
-            const float db = mag[(size_t) b0] + (mag[(size_t) b0 + 1] - mag[(size_t) b0]) * (b - (float) b0);
-            const float y = jmap(jlimit(-36.f, 24.f, db), -36.f, 24.f, r.getHeight() - 2.f, 2.f);
-            if (x == 0) p.startNewSubPath((float) x, y); else p.lineTo((float) x, y);
+            const float y = yOf(db);
+            g.setColour(col::line.withAlpha(db == 0.f ? 0.9f : 0.45f)); g.drawHorizontalLine((int) y, 0.f, W);
+            if (H > 70.f) { g.setColour(col::dim.withAlpha(0.8f)); g.drawText(String((int) db) + " dB", 3, (int) y - 11, 40, 10, Justification::left); }
         }
-        Path fill(p); fill.lineTo(r.getWidth(), r.getHeight()); fill.lineTo(0.f, r.getHeight()); fill.closeSubPath();
-        g.setColour(col::accent.withAlpha(0.15f)); g.fillPath(fill);
-        g.setColour(col::accent); g.strokePath(p, PathStrokeType(1.8f));
+        for (float f : { 50.f, 100.f, 200.f, 500.f, 1000.f, 2000.f, 5000.f, 10000.f })
+        {
+            const float x = freqToX(f, W); const bool major = f == 100.f || f == 1000.f || f == 10000.f;
+            g.setColour(col::line.withAlpha(major ? 0.9f : 0.35f)); g.drawVerticalLine((int) x, 0.f, H);
+            if (major && H > 70.f) { g.setColour(col::dim.withAlpha(0.8f)); g.drawText(f >= 1000.f ? String((int) (f / 1000.f)) + "k" : String((int) f), (int) x + 2, (int) H - 11, 30, 10, Justification::left); }
+        }
+        Path p;
+        for (int x = 0; x < (int) W; ++x) { const float y = yOf(magAt((float) x, W)); if (x == 0) p.startNewSubPath((float) x, y); else p.lineTo((float) x, y); }
+        Path fill(p); fill.lineTo(W, H); fill.lineTo(0.f, H); fill.closeSubPath();
+        g.setGradientFill(ColourGradient(col::accent.withAlpha(0.45f), 0.f, 0.f, col::accent.withAlpha(0.03f), 0.f, H, false)); g.fillPath(fill);
+        g.setColour(col::accent.withAlpha(0.18f)); g.strokePath(p, PathStrokeType(5.f));   // brillo
+        g.setColour(col::accent); g.strokePath(p, PathStrokeType(2.f));
+        // marcador de corte: arrastra X = cutoff, Y = resonancia
+        const float cx = freqToX(v("cut"), W), cy = yOf(magAt(cx, W));
+        g.setColour(col::accent.withAlpha(0.5f)); g.drawVerticalLine((int) cx, 0.f, H);
+        const float rad = (hover || dragging) ? 6.5f : 5.f;
+        g.setColour(col::accent.withAlpha(0.3f)); g.fillEllipse(cx - rad - 3.f, cy - rad - 3.f, 2.f * (rad + 3.f), 2.f * (rad + 3.f));
+        g.setColour(Colours::white); g.fillEllipse(cx - rad, cy - rad, 2.f * rad, 2.f * rad);
+        g.setColour(col::accent); g.drawEllipse(cx - rad, cy - rad, 2.f * rad, 2.f * rad, 2.f);
+        if ((hover || dragging) && H > 50.f)
+        {
+            const float f = v("cut");
+            const String t = (f >= 1000.f ? String(f / 1000.f, 2) + " kHz" : String((int) f) + " Hz") + "   Res " + String((int) std::lround(v("res") * 100.f)) + "%";
+            g.setColour(col::dim); g.setFont(Font(FontOptions(10.f)));
+            g.drawText(t, getLocalBounds().reduced(5, 3), cx > W * 0.5f ? Justification::topLeft : Justification::topRight);
+        }
     }
 };
 } // namespace hkui
