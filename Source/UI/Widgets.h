@@ -296,8 +296,10 @@ struct WavePreview : Component, Timer
     float key = -1.f; int ver = -1; std::vector<float> disp; bool anim = false;
     ParamDrag drag;
     WavePreview(APVTS& a, int o, hk::Shared* sh = nullptr) : apvts(a), osc(o), shared(sh) { startTimerHz(20); drag.setIds(a, {}, "o" + String(o + 1) + "_pos"); setMouseCursor(MouseCursor::UpDownResizeCursor); }
+    static bool& viewOut(int o) { static bool v[3] = { false, false, false }; return v[jlimit(0, 2, o)]; }   // false = waterfall de la tabla, true = salida real del oscilador
     void mouseDown(const MouseEvent&) override { drag.down(); }
     void mouseDrag(const MouseEvent& e) override { drag.drag(e, (float) getWidth(), (float) getHeight()); }
+    void mouseUp(const MouseEvent& e) override { if (!e.mouseWasDraggedSinceMouseDown()) { viewOut(osc) = !viewOut(osc); key = -1.f; repaint(); } }   // clic = cambia de vista (como Serum)
     float prm(const char* n) const { return *apvts.getRawParameterValue("o" + String(osc + 1) + "_" + n); }
     float hashParams() const
     {
@@ -373,12 +375,13 @@ struct WavePreview : Component, Timer
         const int W = (int) r.getWidth(); const float cycles = 2.f, amp = r.getHeight() * 0.40f;
         const Colour oc0 = osc == 0 ? col::accent2 : (osc == 1 ? Colour(0xff4fe0cc) : Colour(0xffff8ae0));
         const Colour oc = col::bg.getBrightness() > 0.55f ? oc0.darker(0.55f) : oc0;   // skin claro: lineas mas oscuras para que se vean
-        const bool split = r.getHeight() >= 44.f && r.getWidth() >= 200.f;   // izquierda: waterfall de la tabla; derecha: salida real del oscilador
+        const bool canWf = r.getHeight() >= 44.f && r.getWidth() >= 200.f;
+        const bool split = canWf && !viewOut(osc);   // waterfall de la tabla (clic: cambia a la salida real del oscilador)
         if (split)
         {   // "waterfall" de la wavetable como en Serum: todos los fotogramas apilados en 3D, el fotograma activo resaltado
             const int N = 20;
-            const float x0 = r.getWidth() * 0.03f, pw = r.getWidth() * 0.48f;               // ancho de un fotograma
-            const float totDX = r.getWidth() * 0.17f, totDY = r.getHeight() * 0.50f;       // desplazamiento del primero al ultimo
+            const float x0 = r.getWidth() * 0.04f, pw = r.getWidth() * 0.66f;               // ancho de un fotograma
+            const float totDX = r.getWidth() * 0.26f, totDY = r.getHeight() * 0.50f;       // desplazamiento del primero al ultimo
             const float fh = r.getHeight() * 0.20f;                                         // altura de un fotograma
             const float baseY = r.getBottom() - r.getHeight() * 0.14f;                      // linea base del fotograma frontal
             const int sel = jlimit(0, N - 1, (int) std::lround(pos * (float) (N - 1)));
@@ -404,12 +407,7 @@ struct WavePreview : Component, Timer
             }
             curPos = pos;
         }
-        if (split)
-        {   // la salida real (con warp, unison...) se dibuja comprimida en el cuarto derecho
-            g.setColour(col::line); g.drawVerticalLine((int) (r.getWidth() * 0.72f), r.getY() + 3.f, r.getBottom() - 3.f);
-            g.saveState(); g.reduceClipRegion(Rectangle<int>((int) (r.getWidth() * 0.72f) + 1, 0, (int) (r.getWidth() * 0.28f), (int) r.getHeight()));
-            g.addTransform(AffineTransform::scale(0.28f, 1.f).translated(r.getWidth() * 0.72f, 0.f));
-        }
+        if (!split) {
         std::vector<float> sum((size_t) W, 0.f);
         for (int v = 0; v < uni; ++v)
         {
@@ -435,7 +433,8 @@ struct WavePreview : Component, Timer
           g.setGradientFill(ColourGradient(oc.withAlpha(0.28f), 0.f, r.getY(), oc.withAlpha(0.02f), 0.f, r.getCentreY(), false)); g.fillPath(fillP); }
         g.setColour(oc.withAlpha(0.22f)); g.strokePath(sp, PathStrokeType(5.f));
         g.setColour(oc); g.strokePath(sp, PathStrokeType(1.8f));
-        if (split) g.restoreState();
+        }   // fin salida real
+        if (canWf) { g.setColour(col::dim.withAlpha(0.8f)); g.setFont(Font(FontOptions(9.f))); g.drawText(split ? "TABLE  (click: output)" : "OUTPUT  (click: table)", getLocalBounds().reduced(5, 2), Justification::bottomLeft); }
         if (uni > 1) { g.setColour(col::dim); g.setFont(Font(FontOptions(10.f))); g.drawText(String(uni) + " voices", getLocalBounds().reduced(4, 2), Justification::topRight); }
         g.setGradientFill(ColourGradient(Colours::black.withAlpha(0.55f), 0.f, r.getY(), Colours::white.withAlpha(0.10f), 0.f, r.getBottom(), false));   // borde hundido
         g.drawRoundedRectangle(r.reduced(0.5f), 4.f, 1.2f);
