@@ -150,6 +150,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
         F(p + "rand", n + "Rand Phase", 0.f, 100.f, 0.f);
         F(p + "lock", n + "Phase Lock", 0.f, 100.f, 100.f);
         I(p + "uni", n + "Unison", 1, kMaxUni, 1);
+        C(p + "dtype", n + "Detune Type", { "Classic", "Exponential", "Fifths", "Inverse", "Octaves", "Random", "Supersaw" }, 0);
         F(p + "det", n + "Detune", 0.f, 1.f, 0.25f);
         F(p + "blend", n + "Blend", 0.f, 1.f, 0.75f);
         F(p + "spread", n + "Stereo", 0.f, 1.f, 0.5f);

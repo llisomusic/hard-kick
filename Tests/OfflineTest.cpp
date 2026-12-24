@@ -606,6 +606,22 @@ int main()
         }
     }
 
+    // ------------------------------------------------------------ tipos de detune del unison: cada uno suena distinto y no rompe nada
+    {
+        HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);
+        std::vector<std::vector<float>> outs; int bad = 0;
+        for (int t = 0; t < 7; ++t)
+        {
+            q.applyFactoryPreset(0); q.setParamReal("o1_uni", 7.f); q.setParamReal("o1_det", 0.6f); q.setParamReal("o1_dtype", (float) t); q.fx.clear(); q.doReset();
+            auto x = renderKick(q, sr, 36, 0.4); for (float v : x) if (!std::isfinite(v) || std::abs(v) > 20.f) { ++bad; break; }
+            outs.push_back(x);
+        }
+        double minDiff = 1e9; for (int t = 1; t < 7; ++t) { double d = 0, e = 1e-9; for (size_t i = 0; i < outs[0].size(); ++i) { d += std::pow(outs[(size_t) t][i] - outs[0][i], 2); e += std::pow(outs[0][i], 2); } minDiff = std::min(minDiff, d / e); }
+        std::printf("Tipos de detune: diferencia minima respecto a Classic %.3f, casos invalidos %d\n", minDiff, bad);
+        CHECK(bad == 0, "detune: salida no finita o excesiva");
+        CHECK(minDiff > 0.01, "detune: algun tipo suena igual que Classic");
+    }
+
     // ------------------------------------------------------------ armonicos por oscilador + guardar wavetable
     {
         HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);
@@ -635,6 +651,15 @@ int main()
         std::printf("Guardar/importar wavetable: h2/h1 = %.3f (esperado ~%.3f)\n", r2, harmOf(q, 7, 2) / harmOf(q, 7, 1));
         CHECK(std::abs(r2 - harmOf(q, 7, 2) / harmOf(q, 7, 1)) < 0.12, "guardar/importar cambia el espectro de la wavetable");
         f.deleteFile();
+        {   // coste de reconstruir una tabla grande (64 fotogramas) al editar armonicos
+            std::vector<float> au((size_t) 64 * 2048); juce::Random rr(5); for (auto& v : au) v = rr.nextFloat() * 2.f - 1.f;
+            auto w = std::make_shared<hk::CustomWT>(); w->data = hk::WaveTables::fromAudio(au, w->frames); w->name = "big";
+            q.shared.setWT(1, w, {}); q.shared.harm[1][3] = 0.3f;
+            const double t0 = juce::Time::getMillisecondCounterHiRes(); q.shared.applyHarm(1); const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+            std::printf("applyHarm con %d fotogramas: %.1f ms\n", w->frames, ms);
+            CHECK(ms < 400.0, "armonicos: reconstruir una tabla de 64 fotogramas tarda %.0f ms", ms);
+            for (auto& v : q.shared.harm[1]) v = 1.f; q.shared.applyHarm(1);
+        }
         // el estado guarda y restaura las ganancias
         juce::MemoryBlock mb; q.getStateInformation(mb); HardKickProcessor q3; q3.setPlayConfigDetails(0, 2, sr, 512); q3.prepareToPlay(sr, 512); q3.setStateInformation(mb.getData(), (int) mb.getSize());
         CHECK(std::abs(q3.shared.harm[0][1] - 2.f) < 0.01f && q3.shared.harm[0][5] < 0.01f, "armonicos: el estado no restaura las ganancias");

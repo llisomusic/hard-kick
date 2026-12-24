@@ -29,7 +29,7 @@ struct OscPanel : Panel, Timer
     Toggle *on, *track, *sloop, *strack;
     Combo *mode, *w1m, *w2m, *fmsrc;
     Expandable* wave; ComboBox* waveSel; int lastWaveSel = -999;
-    Toggle* pol; Knob* stretch;
+    Toggle* pol; Knob* stretch; Combo* dtype;
     Knob *pos, *level, *pan, *phase, *rnd, *oct, *semi, *fine, *pe, *uni, *det, *blend, *spread, *w1a, *w2a, *fmratio, *sstart, *sroot, *delay;
     TextButton *load, *clear, *wtLoad, *wtClear, *wtSave, *advBtn;
     Label* sname;
@@ -66,7 +66,7 @@ struct OscPanel : Panel, Timer
         oct = &add<Knob>(a, s + "oct", "Octave");     semi = &add<Knob>(a, s + "semi", "Semi");
         fine = &add<Knob>(a, s + "fine", "Fine");     pe = &add<Knob>(a, s + "pe", "Pitch Env");
         track = &add<Toggle>(a, s + "track", "KEY");
-        pol = &add<Toggle>(a, s + "pol", "INV"); stretch = &add<Knob>(a, s + "stretch", "PE Stretch");
+        pol = &add<Toggle>(a, s + "pol", "INV"); stretch = &add<Knob>(a, s + "stretch", "PE Stretch"); dtype = &add<Combo>(a, s + "dtype");
         delay = &add<Knob>(a, s + "delay", "Start", " ms");
         w1m = &add<Combo>(a, s + "w1m"); w1a = &add<Knob>(a, s + "w1a", "Amount");
         w2m = &add<Combo>(a, s + "w2m"); w2a = &add<Knob>(a, s + "w2a", "Amount");
@@ -136,7 +136,7 @@ struct OscPanel : Panel, Timer
             const bool smp = m == 1;
             for (auto* c : std::vector<Component*> { pos, uni, det, w1m, w2m, wave, wtLoad, wtClear, wtSave, waveSel }) c->setVisible(!smp);
             for (auto* c : std::vector<Component*> { pan, level, oct, semi, fine }) c->setVisible(true);
-            for (auto* c : std::vector<Component*> { phase, rnd, pe, stretch, blend, spread, delay, track }) c->setVisible(!smp && adv);
+            for (auto* c : std::vector<Component*> { phase, rnd, pe, stretch, blend, spread, delay, track, dtype }) c->setVisible(!smp && adv);
             pe->setVisible(adv || smp); track->setVisible(smp || adv); delay->setVisible(adv || smp);
             advBtn->setVisible(!smp);
             w1a->setVisible(!smp && w1 == 1); w2a->setVisible(!smp && w2 == 1);
@@ -162,7 +162,8 @@ struct OscPanel : Panel, Timer
             // de abajo hacia arriba: ADV, warp, FM, filas de knobs; el resto es para la forma de onda
             if (adv)
             {
-                auto a2 = r.removeFromBottom(kh * 2);
+                auto a2 = r.removeFromBottom(kh * 2 + 24);
+                dtype->setBounds(a2.removeFromTop(22).reduced(2, 0));
                 grid(a2, 4, { pe, stretch, phase, rnd, blend, spread, delay, track }, 2);
             }
             advBtn->setBounds(r.removeFromBottom(22).reduced(2, 1));

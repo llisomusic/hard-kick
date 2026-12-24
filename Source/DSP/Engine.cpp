@@ -20,7 +20,7 @@ void EngineParams::bind(juce::AudioProcessorValueTreeState& a)
         s.on = getP(a, p + "on"); s.mode = getP(a, p + "mode"); s.pos = getP(a, p + "pos");
         s.oct = getP(a, p + "oct"); s.semi = getP(a, p + "semi"); s.fine = getP(a, p + "fine");
         s.level = getP(a, p + "level"); s.pan = getP(a, p + "pan"); s.phase = getP(a, p + "phase");
-        s.rand = getP(a, p + "rand"); s.lock = getP(a, p + "lock"); s.uni = getP(a, p + "uni"); s.det = getP(a, p + "det");
+        s.rand = getP(a, p + "rand"); s.lock = getP(a, p + "lock"); s.uni = getP(a, p + "uni"); s.dtype = getP(a, p + "dtype"); s.det = getP(a, p + "det");
         s.blend = getP(a, p + "blend"); s.spread = getP(a, p + "spread");
         s.w1m = getP(a, p + "w1m"); s.w1a = getP(a, p + "w1a"); s.w2m = getP(a, p + "w2m"); s.w2a = getP(a, p + "w2a");
         s.pe = getP(a, p + "pe"); s.track = getP(a, p + "track"); s.pol = getP(a, p + "pol"); s.stretch = getP(a, p + "stretch"); s.fmsrc = getP(a, p + "fmsrc"); s.fmratio = getP(a, p + "fmratio");
@@ -403,13 +403,24 @@ private:
             const float blend = juce::jlimit(0.f, 1.f, s.blend() + dm[base + OD_Blend]);
             const float spread = s.spread();
             const float opan = juce::jlimit(-1.f, 1.f, s.pan() + dm[base + OD_Pan]);
-            const float detSemi = det * det * 1.5f;
+            const float detSemi = det * det * 1.5f; const int dtypeI = s.dtype.i();
             float sumSq = 0.f, w[kMaxUni];
             r.maxFactor = 1.f;
             for (int v = 0; v < r.uni; ++v)
             {
                 const float x = r.uni == 1 ? 0.f : ((float) v / (float) (r.uni - 1)) * 2.f - 1.f;
-                r.factor[v] = std::exp2(x * detSemi / 12.f);
+                float semi = x * detSemi;   // 0 Classic: reparto lineal
+                switch (dtypeI)
+                {
+                    case 1: semi = (x < 0.f ? -1.f : 1.f) * x * x * detSemi; break;                                   // Exponential: centro apretado, extremos abiertos
+                    case 2: { static const float st[8] = { 0.f, 7.f, -7.f, 12.f, 5.f, -5.f, 19.f, -12.f }; semi = st[v & 7] + x * detSemi * 0.12f; break; }   // Fifths
+                    case 3: semi = (x < 0.f ? -1.f : 1.f) * std::sqrt(std::abs(x)) * detSemi; break;                  // Inverse: centro abierto, extremos juntos
+                    case 4: { static const float st[8] = { 0.f, 12.f, -12.f, 24.f, -24.f, 12.f, -12.f, 0.f }; semi = st[v & 7] + x * detSemi * 0.12f; break; }   // Octaves
+                    case 5: { const uint32_t h = (uint32_t) (v + 1) * 2654435761u; semi = ((float) ((h >> 8) & 0xffff) / 32767.5f - 1.f) * detSemi; break; }   // Random (fijo por voz)
+                    case 6: { const float ax = std::abs(x); semi = (x < 0.f ? -1.f : 1.f) * (0.35f * ax + 0.65f * ax * ax * ax) * detSemi; break; }       // Supersaw: curva tipo JP-8000
+                    default: break;
+                }
+                r.factor[v] = std::exp2(semi / 12.f);
                 r.maxFactor = std::max(r.maxFactor, r.factor[v]);
                 w[v] = r.uni == 1 ? 1.f : (1.f - std::abs(x)) + blend * std::abs(x);
                 sumSq += w[v] * w[v];

@@ -104,7 +104,7 @@ struct Shared
     }
 };
 
-struct OscP { Ptr on, mode, pos, oct, semi, fine, level, pan, phase, rand, lock, uni, det, blend, spread, w1m, w1a, w2m, w2a, pe, track, fmsrc, fmratio, sstart, sloop, sroot, strack, pol, stretch, delay; };
+struct OscP { Ptr dtype, on, mode, pos, oct, semi, fine, level, pan, phase, rand, lock, uni, det, blend, spread, w1m, w1a, w2m, w2a, pe, track, fmsrc, fmratio, sstart, sloop, sroot, strack, pol, stretch, delay; };
 struct FilterP { Ptr on, type, cut, res, drive, mix, ktrack; Ptr src[6]; };
 struct EnvP { Ptr a, h, d, s, r, curve, len; };
 struct LfoP { Ptr shape, rate, sync, div, mode, phase, fade, smooth, rmode, ms, uni, lock; };
