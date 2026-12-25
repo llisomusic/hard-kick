@@ -134,10 +134,11 @@ public:
     void drawButtonBackground(Graphics& g, Button& b, const Colour&, bool hi, bool down) override
     {
         auto r = b.getLocalBounds().toFloat().reduced(0.5f);
-        Colour c = b.getToggleState() ? col::accent : col::panel2;
+        const Colour onC = b.getProperties().contains("onCol") ? Colour((uint32) (int64) b.getProperties()["onCol"]) : col::accent;
+        Colour c = b.getToggleState() ? onC : col::panel2;
         if (hi) c = c.brighter(0.12f);
         if (down) c = c.brighter(0.2f);
-        if (b.getToggleState()) { g.setColour(col::accent.withAlpha(0.25f)); g.fillRoundedRectangle(r.expanded(2.f), 6.f); }
+        if (b.getToggleState()) { g.setColour(onC.withAlpha(0.25f)); g.fillRoundedRectangle(r.expanded(2.f), 6.f); }
         if (!down) { g.setColour(Colours::black.withAlpha(0.35f)); g.fillRoundedRectangle(r.translated(0.f, 1.6f), 4.f); }   // relieve: sombra inferior
         const auto top = down ? c.darker(0.22f) : c.brighter(0.16f), bot = down ? c.darker(0.05f) : c.darker(0.22f);
         const auto rr = down ? r.translated(0.f, 1.f) : r;

@@ -482,7 +482,8 @@ struct FilterPanel : Panel
                   &add<Knob>(a, s + "mix", "Mix") };
         if (!compact) knobs.push_back(&add<Knob>(a, s + "ktrack", "Key Track"));
         const char* ids[] = { "o1", "o2", "o3", "n", "t", "s" }; const char* nm[] = { "OSC 1", "OSC 2", "OSC 3", "NOISE", "TRANS", "SUB" };
-        for (int i = 0; i < 6; ++i) srcs.push_back(&add<Toggle>(a, s + "src_" + ids[i], nm[i]));
+        static const uint32 srcCol[6] = { 0xff9b7bff, 0xff4fe0cc, 0xffff8ae0, 0xffc8d0e0, 0xffffc857, 0xff6fb4ff };   // mismo color que cada oscilador en las pantallas
+        for (int i = 0; i < 6; ++i) { auto* t = &add<Toggle>(a, s + "src_" + ids[i], nm[i]); t->getProperties().set("onCol", (int64) srcCol[i]); srcs.push_back(t); }
     }
     void resized() override
     {
