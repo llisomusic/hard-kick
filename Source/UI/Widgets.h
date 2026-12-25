@@ -342,7 +342,7 @@ struct WavePreview : Component, Timer
     {
         if (dirtyHarm && shared != nullptr) { dirtyHarm = false; shared->applyHarm(osc); }   // reconstruye la tabla (FFT) como mucho 20 veces por segundo
         int v = 0;
-        if (shared != nullptr) { const SpinLock::ScopedLockType l(shared->lock); v = shared->wts[osc] != nullptr ? (int) shared->wts[osc]->data.size() : 0; }
+        if (shared != nullptr) { const SpinLock::ScopedLockType l(shared->lock); v = shared->wts[osc] != nullptr ? (int) (((uintptr_t) shared->wts[osc].get() >> 4) & 0x7fffffff) : 0; }   // identidad de la tabla: detecta tambien dibujos nuevos de igual tamano
         const float k = hashParams();
         if (std::abs(k - key) > 1.0e-5f || v != ver || anim) { key = k; ver = v; repaint(); }
     }
