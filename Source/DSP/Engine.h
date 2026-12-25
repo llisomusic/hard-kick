@@ -39,6 +39,7 @@ struct Shared
     // ---- control de armonicos por oscilador: ganancia de cada armonico (1 = sin cambio, 0 = quitado, 2 = +6 dB). Solo hilo de interfaz.
     static constexpr int kHarm = 24;
     float harm[3][kHarm] {};
+    float harmPh[3][kHarm] {};   // fase de cada armonico en vueltas (-0.5..0.5), 0 = original
     std::shared_ptr<const CustomWT> wtOrig[3];   // tabla cargada sin armonicos aplicados (nullptr = tabla interna)
 
     void setWT(int i, std::shared_ptr<const CustomWT> w, const juce::String& path)
@@ -68,14 +69,16 @@ struct Shared
         for (auto& x : t) if (x.isNotEmpty()) v.push_back(juce::jlimit(-1.f, 1.f, x.getFloatValue()));
         return v;
     }
-    bool harmNeutral(int i) const { for (int k = 0; k < kHarm; ++k) if (std::abs(harm[i][k] - 1.f) > 1.0e-3f) return false; return true; }
-    void resetHarm(int i) { for (int k = 0; k < kHarm; ++k) harm[i][k] = 1.f; applyHarm(i); }
-    juce::String harmToString(int i) const { juce::String s; for (int k = 0; k < kHarm; ++k) s << juce::String(harm[i][k], 3) << " "; return s; }
+    bool harmNeutral(int i) const { for (int k = 0; k < kHarm; ++k) if (std::abs(harm[i][k] - 1.f) > 1.0e-3f || std::abs(harmPh[i][k]) > 1.0e-3f) return false; return true; }
+    void resetHarm(int i) { for (int k = 0; k < kHarm; ++k) { harm[i][k] = 1.f; harmPh[i][k] = 0.f; } applyHarm(i); }
+    juce::String harmToString(int i) const { juce::String s; for (int k = 0; k < kHarm; ++k) s << juce::String(harm[i][k], 3) << " "; for (int k = 0; k < kHarm; ++k) s << juce::String(harmPh[i][k], 3) << " "; return s; }
     void harmFromString(int i, const juce::String& s)
     {
         for (int k = 0; k < kHarm; ++k) harm[i][k] = 1.f;
         auto t = juce::StringArray::fromTokens(s, " ", "");
+        for (int k = 0; k < kHarm; ++k) harmPh[i][k] = 0.f;
         for (int k = 0; k < std::min(kHarm, t.size()); ++k) harm[i][k] = juce::jlimit(0.f, 2.f, t[k].getFloatValue());
+        for (int k = 0; k < kHarm && kHarm + k < t.size(); ++k) harmPh[i][k] = juce::jlimit(-0.5f, 0.5f, t[kHarm + k].getFloatValue());
     }
     // reconstruye la tabla del oscilador i aplicando las ganancias de armonicos (tabla original -> FFT -> ganancias -> mipmaps)
     void applyHarm(int i)
@@ -94,7 +97,12 @@ struct Shared
                 const float* cyc = d + ((size_t) f * WaveTables::kLevels) * (size_t) N;   // nivel 0 = banda completa
                 for (int n = 0; n < N; ++n) in[(size_t) n] = { cyc[n], 0.f };
                 fft.perform(in.data(), spec.data(), false);
-                for (int k = 1; k < N / 2; ++k) { const float g = k <= kHarm ? harm[i][k - 1] : 1.f; spec[(size_t) k] *= g; spec[(size_t) (N - k)] *= g; }
+                for (int k = 1; k < N / 2; ++k)
+                {
+                    const float g = k <= kHarm ? harm[i][k - 1] : 1.f, ph = k <= kHarm ? harmPh[i][k - 1] * 6.2831853f : 0.f;
+                    const std::complex<float> rot(std::cos(ph), std::sin(ph));
+                    spec[(size_t) k] *= g * rot; spec[(size_t) (N - k)] *= g * std::conj(rot);
+                }
                 fft.perform(spec.data(), res.data(), true);
                 for (int n = 0; n < N; ++n) audio[(size_t) f * (size_t) N + (size_t) n] = res[(size_t) n].real();
             }

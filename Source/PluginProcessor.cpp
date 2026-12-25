@@ -272,7 +272,7 @@ void HardKickProcessor::resetToDefaults()
     shared.pitchCurve.setDefault(true);
     for (auto& c : shared.lfoCurve) c.setDefault(false);
     for (int i = 0; i < 4; ++i) shared.setSample(i, nullptr, {});
-    for (int i = 0; i < 3; ++i) { for (auto& v : shared.harm[i]) v = 1.f; shared.setWT(i, nullptr, {}); }
+    for (int i = 0; i < 3; ++i) { for (auto& v : shared.harm[i]) v = 1.f; for (auto& v : shared.harmPh[i]) v = 0.f; shared.setWT(i, nullptr, {}); }
     fx.clear();
 }
 

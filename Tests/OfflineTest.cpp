@@ -675,9 +675,19 @@ int main()
             CHECK(ms < 400.0, "armonicos: reconstruir una tabla de 64 fotogramas tarda %.0f ms", ms);
             for (auto& v : q.shared.harm[1]) v = 1.f; q.shared.applyHarm(1);
         }
+        {   // fase de armonicos: mismo espectro de magnitudes, forma de onda distinta
+            auto cyc0 = [&](HardKickProcessor& pp) { std::vector<float> v; std::shared_ptr<const hk::CustomWT> cw; { const juce::SpinLock::ScopedLockType l(pp.shared.lock); cw = pp.shared.wts[0]; } const float* d = cw != nullptr ? cw->data.data() : hk::WaveTables::get().rawData(); const float* c = d + (size_t) 7 * hk::WaveTables::kLevels * (size_t) hk::WaveTables::N; v.assign(c, c + hk::WaveTables::N); return v; };
+            const auto a0 = cyc0(q); const double m1 = harmOf(q, 7, 1), m2 = harmOf(q, 7, 2);
+            q.shared.harmPh[0][1] = 0.25f; q.shared.applyHarm(0);
+            const auto a1 = cyc0(q); double dd = 0; for (size_t n = 0; n < a0.size(); ++n) dd += std::pow(a1[n] - a0[n], 2);
+            std::printf("Fase de armonicos: magnitud h2 %.2f -> %.2f, diferencia de onda %.3f\n", m2, harmOf(q, 7, 2), dd);
+            CHECK(std::abs(harmOf(q, 7, 2) - m2) < 0.05 * m2 + 0.5 && std::abs(harmOf(q, 7, 1) - m1) < 0.05 * m1 + 0.5, "fase: cambia las magnitudes");
+            CHECK(dd > 1.0, "fase: no cambia la forma de onda");
+        }
         // el estado guarda y restaura las ganancias
         juce::MemoryBlock mb; q.getStateInformation(mb); HardKickProcessor q3; q3.setPlayConfigDetails(0, 2, sr, 512); q3.prepareToPlay(sr, 512); q3.setStateInformation(mb.getData(), (int) mb.getSize());
         CHECK(std::abs(q3.shared.harm[0][1] - 2.f) < 0.01f && q3.shared.harm[0][5] < 0.01f, "armonicos: el estado no restaura las ganancias");
+        CHECK(std::abs(q3.shared.harmPh[0][1] - 0.25f) < 0.01f, "armonicos: el estado no restaura las fases");
     }
 
     // ------------------------------------------------------------ arranque limpio: una instancia nueva solo tiene Osc 1 activo

@@ -1187,7 +1187,7 @@ struct WavePage : Component, Timer
 {
     HardKickProcessor& proc; int osc = 0;
     TextButton oscBtn[3] { TextButton("OSC 1"), TextButton("OSC 2"), TextButton("OSC 3") };
-    WavePreview view; HarmonicEditor harm; WaveDraw draw; TextButton drawBtn { "Draw wave" }, dSmooth { "Smooth" }, dNorm { "Normalise" }, dFlat { "Clear" };
+    WavePreview view; HarmonicEditor harm; WaveDraw draw; TextButton drawBtn { "Draw wave" }, dSmooth { "Smooth" }, dNorm { "Normalise" }, dFlat { "Clear" }, dUndo { "Undo" }, dRedo { "Redo" }, phaseBtn { "Phase" };
     TextButton reset { "Reset all" }, odd { "Odd only" }, even { "Even only" }, saw { "Saw  1/n" }, square { "Square  1/n odd" }, tilt { "Soften highs" }, bright { "Brighten" }, rnd { "Random" }, save { "Save WT..." }, load { "Import WT..." };
     Label hint, wtName;
     std::unique_ptr<FileChooser> chooser;
@@ -1197,10 +1197,13 @@ struct WavePage : Component, Timer
         view.allowToggle = false; view.forcedMode = 0;
         addAndMakeVisible(view); addAndMakeVisible(harm); addChildComponent(draw);
         drawBtn.setClickingTogglesState(true); addAndMakeVisible(drawBtn);
-        for (auto* b : { &dSmooth, &dNorm, &dFlat }) addChildComponent(*b);
+        for (auto* b : { &dSmooth, &dNorm, &dFlat, &dUndo, &dRedo }) addChildComponent(*b);
+        phaseBtn.setClickingTogglesState(true); addAndMakeVisible(phaseBtn);
+        phaseBtn.setTooltip("Edit the PHASE of each harmonic instead of its level (changes the shape of the wave without changing its tone)");
+        phaseBtn.onClick = [this] { harm.setPhaseMode(phaseBtn.getToggleState()); hint.setText(phaseBtn.getToggleState() ? String("PHASE: drag the bars up or down to rotate each harmonic (+-180 degrees). Same level, different wave shape: great for punchier kick attacks. Double-click to reset the phases.") : String("Drag across the bars to raise or lower each harmonic (100% = original, 0% = removed, 200% = +6 dB). Double-click the bars to reset. Works on any wavetable."), dontSendNotification); };
         drawBtn.setTooltip("Paint your own single-cycle waveform with the mouse (starts from the sound you hear now)");
         drawBtn.onClick = [this] { setDrawMode(drawBtn.getToggleState()); };
-        dSmooth.onClick = [this] { draw.smooth(); }; dNorm.onClick = [this] { draw.normalise(); }; dFlat.onClick = [this] { draw.clearFlat(); };
+        dSmooth.onClick = [this] { draw.smooth(); }; dNorm.onClick = [this] { draw.normalise(); }; dFlat.onClick = [this] { draw.clearFlat(); }; dUndo.onClick = [this] { draw.undo(); }; dRedo.onClick = [this] { draw.redo(); };
         for (int i = 0; i < 3; ++i) { oscBtn[i].setClickingTogglesState(true); oscBtn[i].setRadioGroupId(7001); oscBtn[i].onClick = [this, i] { select(i); }; addAndMakeVisible(oscBtn[i]); }
         oscBtn[0].setToggleState(true, dontSendNotification);
         for (auto* b : { &reset, &odd, &even, &saw, &square, &tilt, &bright, &rnd, &save, &load }) addAndMakeVisible(*b);
@@ -1208,7 +1211,7 @@ struct WavePage : Component, Timer
         hint.setColour(Label::textColourId, col::dim); hint.setFont(Font(FontOptions(12.f))); addAndMakeVisible(hint);
         wtName.setColour(Label::textColourId, col::text); wtName.setFont(Font(FontOptions(13.f, Font::bold))); addAndMakeVisible(wtName);
         auto setAll = [this](std::function<float(int)> f) { for (int k = 0; k < hk::Shared::kHarm; ++k) proc.shared.harm[osc][k] = jlimit(0.f, 2.f, f(k + 1)); proc.shared.applyHarm(osc); repaint(); harm.repaint(); view.repaint(); };
-        reset.onClick = [setAll] { setAll([](int) { return 1.f; }); };
+        reset.onClick = [this, setAll] { for (auto& v : proc.shared.harmPh[osc]) v = 0.f; setAll([](int) { return 1.f; }); };
         odd.onClick = [setAll] { setAll([](int h) { return (h & 1) ? 1.f : 0.f; }); };
         even.onClick = [setAll] { setAll([](int h) { return (h == 1 || !(h & 1)) ? 1.f : 0.f; }); };
         saw.onClick = [setAll] { setAll([](int h) { return 2.f / (float) h; }); };
@@ -1237,7 +1240,7 @@ struct WavePage : Component, Timer
     }
     void setDrawMode(bool on)
     {
-        draw.setVisible(on); dSmooth.setVisible(on); dNorm.setVisible(on); dFlat.setVisible(on);
+        draw.setVisible(on); dSmooth.setVisible(on); dNorm.setVisible(on); dFlat.setVisible(on); dUndo.setVisible(on); dRedo.setVisible(on); phaseBtn.setVisible(!on);
         harm.setVisible(!on); for (auto* b : { &reset, &odd, &even, &saw, &square, &tilt, &bright, &rnd }) b->setVisible(!on);
         hint.setText(on ? String("Paint one cycle with the mouse. Smooth rounds sharp edges, Normalise fills the full height, Clear flattens. Save WT... keeps it as a WAV. Your drawing is stored in the project.")
                         : String("Drag across the bars to raise or lower each harmonic (100% = original, 0% = removed, 200% = +6 dB). Double-click the bars to reset. Works on any wavetable."), dontSendNotification);
@@ -1260,7 +1263,7 @@ struct WavePage : Component, Timer
         auto r = getLocalBounds().reduced(8);
         auto top = r.removeFromTop(30);
         for (int i = 0; i < 3; ++i) oscBtn[i].setBounds(top.removeFromLeft(84).reduced(2, 2));
-        top.removeFromLeft(10); wtName.setBounds(top.removeFromLeft(top.getWidth() - 370)); drawBtn.setBounds(top.removeFromLeft(120).reduced(2, 2));
+        top.removeFromLeft(10); wtName.setBounds(top.removeFromLeft(top.getWidth() - 490)); phaseBtn.setBounds(top.removeFromLeft(120).reduced(2, 2)); drawBtn.setBounds(top.removeFromLeft(120).reduced(2, 2));
         load.setBounds(top.removeFromLeft(120).reduced(2, 2)); save.setBounds(top.removeFromLeft(120).reduced(2, 2));
         auto mid = r.removeFromTop((int) (r.getHeight() * 0.42f));
         posKnob->setBounds(mid.removeFromRight(90));
@@ -1269,7 +1272,7 @@ struct WavePage : Component, Timer
         auto row = r.removeFromBottom(32); const auto rowFull = row;
         { const int n = 8; const int w = row.getWidth() / n; TextButton* bs[] = { &reset, &odd, &even, &saw, &square, &tilt, &bright, &rnd }; for (auto* b : bs) b->setBounds(row.removeFromLeft(w).reduced(2, 2)); }
         harm.setBounds(r.reduced(0, 2)); draw.setBounds(harm.getBounds());
-        { auto rw = rowFull; const int w = rw.getWidth() / 8; for (auto* b : { &dSmooth, &dNorm, &dFlat }) b->setBounds(rw.removeFromLeft(w).reduced(2, 2)); }
+        { auto rw = rowFull; const int w = rw.getWidth() / 8; for (auto* b : { &dSmooth, &dNorm, &dFlat, &dUndo, &dRedo }) b->setBounds(rw.removeFromLeft(w).reduced(2, 2)); }
     }
     void paint(Graphics& g) override { paintRaised(g, getLocalBounds().toFloat().reduced(2.f)); }
 };

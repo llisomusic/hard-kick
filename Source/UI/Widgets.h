@@ -502,7 +502,8 @@ struct WavePreview : Component, Timer
 // ------------------------------------------------------------------------ editor de armonicos grande (pestana WAVE)
 struct HarmonicEditor : Component, Timer
 {
-    hk::Shared& shared; int osc = 0; bool dirty = false; int lastBar = -1, hoverBar = -1;
+    hk::Shared& shared; int osc = 0; bool dirty = false, phaseMode = false; int lastBar = -1, hoverBar = -1;
+    void setPhaseMode(bool m) { phaseMode = m; repaint(); }
     explicit HarmonicEditor(hk::Shared& s) : shared(s) { startTimerHz(20); setMouseCursor(MouseCursor::CrosshairCursor); }
     void setOsc(int o) { osc = jlimit(0, 2, o); repaint(); }
     Rectangle<float> area() const { return getLocalBounds().toFloat().reduced(34.f, 12.f).withTrimmedBottom(14.f); }
@@ -512,18 +513,45 @@ struct HarmonicEditor : Component, Timer
         const auto a = area(); const float bw = a.getWidth() / (float) hk::Shared::kHarm;
         const int k = jlimit(0, hk::Shared::kHarm - 1, (int) ((p.x - a.getX()) / bw));
         float g = jlimit(0.f, 2.f, 2.f * (1.f - (p.y - a.getY()) / a.getHeight()));
-        if (std::abs(g - 1.f) < 0.04f) g = 1.f;
+        if (phaseMode) { g = jlimit(-0.5f, 0.5f, 0.5f - (p.y - a.getY()) / a.getHeight()); if (std::abs(g) < 0.02f) g = 0.f; }
+        else if (std::abs(g - 1.f) < 0.04f) g = 1.f;
         const int from = (first || lastBar < 0) ? k : lastBar;
-        for (int j = std::min(from, k); j <= std::max(from, k); ++j) shared.harm[osc][j] = g;
+        for (int j = std::min(from, k); j <= std::max(from, k); ++j) (phaseMode ? shared.harmPh[osc][j] : shared.harm[osc][j]) = g;
         lastBar = k; hoverBar = k; dirty = true; repaint();
     }
     void mouseDown(const MouseEvent& e) override { lastBar = -1; edit(e.position, true); }
     void mouseDrag(const MouseEvent& e) override { edit(e.position, false); }
     void mouseMove(const MouseEvent& e) override { const auto a = area(); hoverBar = a.contains(e.position) ? jlimit(0, hk::Shared::kHarm - 1, (int) ((e.position.x - a.getX()) / (a.getWidth() / (float) hk::Shared::kHarm))) : -1; repaint(); }
     void mouseExit(const MouseEvent&) override { hoverBar = -1; repaint(); }
-    void mouseDoubleClick(const MouseEvent&) override { for (auto& v : shared.harm[osc]) v = 1.f; dirty = true; repaint(); }
+    void mouseDoubleClick(const MouseEvent&) override { if (phaseMode) for (auto& v : shared.harmPh[osc]) v = 0.f; else for (auto& v : shared.harm[osc]) v = 1.f; dirty = true; repaint(); }
+    void paintPhase(Graphics& g)
+    {
+        auto r = getLocalBounds().toFloat(); paintScopeBg(g, r);
+        const auto a = area(); const float bw = a.getWidth() / (float) hk::Shared::kHarm;
+        const Colour oc0 = osc == 0 ? col::accent2 : (osc == 1 ? Colour(0xff4fe0cc) : Colour(0xffff8ae0));
+        const Colour oc = col::bg.getBrightness() > 0.55f ? oc0.darker(0.55f) : oc0;
+        g.setFont(Font(FontOptions(10.f)));
+        const char* lab[] = { "+180", "+90", "0", "-90", "-180" };
+        for (int i = 0; i <= 4; ++i)
+        {
+            const float y = a.getY() + a.getHeight() * (float) i / 4.f;
+            g.setColour(i == 2 ? col::line.brighter(0.3f) : col::grid.withAlpha(0.6f)); g.drawHorizontalLine((int) y, a.getX(), a.getRight());
+            g.setColour(col::dim); g.drawText(lab[i], Rectangle<float>(0.f, y - 7.f, 32.f, 14.f), Justification::centredRight);
+        }
+        const float cy = a.getCentreY();
+        for (int k = 0; k < hk::Shared::kHarm; ++k)
+        {
+            const float ph = shared.harmPh[osc][k], h = ph * a.getHeight();
+            Rectangle<float> b(a.getX() + (float) k * bw + 2.f, ph >= 0.f ? cy - h : cy, bw - 4.f, std::abs(h));
+            const bool changed = std::abs(ph) > 1.0e-3f, hov = k == hoverBar;
+            g.setColour(oc.withAlpha(hov ? 1.f : changed ? 0.9f : 0.3f)); g.fillRoundedRectangle(b.withHeight(jmax(2.f, b.getHeight())), 2.f);
+            g.setColour(col::dim); g.drawText(String(k + 1), Rectangle<float>(a.getX() + (float) k * bw, a.getBottom() + 1.f, bw, 12.f), Justification::centred);
+        }
+        if (hoverBar >= 0) { g.setColour(col::text); g.setFont(Font(FontOptions(12.f, Font::bold))); g.drawText("Harmonic " + String(hoverBar + 1) + " phase:  " + String((int) std::lround(shared.harmPh[osc][hoverBar] * 360.f)) + " deg", Rectangle<float>(a.getX() + 6.f, r.getY() + 2.f, 260.f, 14.f), Justification::centredLeft); }
+    }
     void paint(Graphics& g) override
     {
+        if (phaseMode) { paintPhase(g); return; }
         auto r = getLocalBounds().toFloat(); paintScopeBg(g, r);
         const auto a = area(); const float bw = a.getWidth() / (float) hk::Shared::kHarm;
         const Colour oc0 = osc == 0 ? col::accent2 : (osc == 1 ? Colour(0xff4fe0cc) : Colour(0xffff8ae0));
@@ -554,8 +582,12 @@ struct WaveDraw : Component, Timer
 {
     hk::Shared& shared; APVTS& apvts; int osc = 0; static constexpr int NP = 256;
     std::vector<float> pts; bool dirty = false; int lastI = -1; float lastV = 0.f; bool loaded = false;
-    WaveDraw(hk::Shared& s, APVTS& a) : shared(s), apvts(a) { pts.assign(NP, 0.f); startTimerHz(15); setMouseCursor(MouseCursor::CrosshairCursor); }
-    void setOsc(int o) { osc = jlimit(0, 2, o); loadCurrent(); repaint(); }
+    std::vector<std::vector<float>> undoSt, redoSt;
+    void snap() { undoSt.push_back(pts); if (undoSt.size() > 60) undoSt.erase(undoSt.begin()); redoSt.clear(); }
+    void undo() { if (undoSt.empty()) return; redoSt.push_back(pts); pts = undoSt.back(); undoSt.pop_back(); dirty = true; repaint(); }
+    void redo() { if (redoSt.empty()) return; undoSt.push_back(pts); pts = redoSt.back(); redoSt.pop_back(); dirty = true; repaint(); }
+    WaveDraw(hk::Shared& s, APVTS& a) : shared(s), apvts(a) { pts.assign(NP, 0.f); startTimerHz(15); setMouseCursor(MouseCursor::CrosshairCursor); setWantsKeyboardFocus(true); }
+    void setOsc(int o) { osc = jlimit(0, 2, o); undoSt.clear(); redoSt.clear(); loadCurrent(); repaint(); }
     // empieza desde el ciclo que se esta oyendo ahora (fotograma de la posicion actual)
     void loadCurrent()
     {
@@ -570,6 +602,12 @@ struct WaveDraw : Component, Timer
         loaded = true;
     }
     void visibilityChanged() override { if (isVisible()) { loadCurrent(); repaint(); } }
+    bool keyPressed(const KeyPress& k) override
+    {
+        if (k.getModifiers().isCommandDown() && k.getKeyCode() == 'Z') { if (k.getModifiers().isShiftDown()) redo(); else undo(); return true; }
+        if (k.getModifiers().isCommandDown() && k.getKeyCode() == 'Y') { redo(); return true; }
+        return false;
+    }
     Rectangle<float> area() const { return getLocalBounds().toFloat().reduced(10.f, 14.f); }
     void commit() { shared.setDrawn(osc, pts); }
     void timerCallback() override { if (dirty) { dirty = false; commit(); } }
@@ -587,13 +625,13 @@ struct WaveDraw : Component, Timer
         }
         lastI = i; lastV = v; dirty = true; repaint();
     }
-    void mouseDown(const MouseEvent& e) override { lastI = -1; put(e.position, true); }
+    void mouseDown(const MouseEvent& e) override { grabKeyboardFocus(); snap(); lastI = -1; put(e.position, true); }
     void mouseDrag(const MouseEvent& e) override { put(e.position, false); }
     void mouseUp(const MouseEvent&) override { lastI = -1; if (dirty) { dirty = false; commit(); } }
-    void mouseDoubleClick(const MouseEvent&) override { for (int i = 0; i < NP; ++i) pts[(size_t) i] = std::sin(6.2831853f * (float) i / (float) NP); dirty = true; repaint(); }
-    void smooth() { auto c = pts; for (int i = 0; i < NP; ++i) pts[(size_t) i] = 0.25f * c[(size_t) ((i + NP - 1) % NP)] + 0.5f * c[(size_t) i] + 0.25f * c[(size_t) ((i + 1) % NP)]; dirty = true; repaint(); }
-    void normalise() { float mx = 1.0e-4f; for (float v : pts) mx = jmax(mx, std::abs(v)); for (auto& v : pts) v /= mx; dirty = true; repaint(); }
-    void clearFlat() { std::fill(pts.begin(), pts.end(), 0.f); dirty = true; repaint(); }
+    void mouseDoubleClick(const MouseEvent&) override { snap(); for (int i = 0; i < NP; ++i) pts[(size_t) i] = std::sin(6.2831853f * (float) i / (float) NP); dirty = true; repaint(); }
+    void smooth() { snap(); auto c = pts; for (int i = 0; i < NP; ++i) pts[(size_t) i] = 0.25f * c[(size_t) ((i + NP - 1) % NP)] + 0.5f * c[(size_t) i] + 0.25f * c[(size_t) ((i + 1) % NP)]; dirty = true; repaint(); }
+    void normalise() { snap(); float mx = 1.0e-4f; for (float v : pts) mx = jmax(mx, std::abs(v)); for (auto& v : pts) v /= mx; dirty = true; repaint(); }
+    void clearFlat() { snap(); std::fill(pts.begin(), pts.end(), 0.f); dirty = true; repaint(); }
     void paint(Graphics& g) override
     {
         auto r = getLocalBounds().toFloat(); paintScopeBg(g, r);
@@ -613,7 +651,7 @@ struct WaveDraw : Component, Timer
         g.setColour(oc.withAlpha(0.25f)); g.strokePath(p, PathStrokeType(5.f));
         g.setColour(oc); g.strokePath(p, PathStrokeType(2.f));
         g.setColour(col::dim); g.setFont(Font(FontOptions(11.f)));
-        g.drawText("DRAW: click and drag to paint one cycle  -  double-click: sine", getLocalBounds().reduced(8, 2), Justification::topLeft);
+        g.drawText("DRAW: click and drag to paint one cycle  -  double-click: sine  -  Ctrl+Z: undo", getLocalBounds().reduced(8, 2), Justification::topLeft);
     }
 };
 
