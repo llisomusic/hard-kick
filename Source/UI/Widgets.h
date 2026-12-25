@@ -504,10 +504,30 @@ struct HarmonicEditor : Component, Timer
 {
     hk::Shared& shared; int osc = 0; bool dirty = false, phaseMode = false; int lastBar = -1, hoverBar = -1;
     void setPhaseMode(bool m) { phaseMode = m; repaint(); }
+    APVTS* apvts = nullptr; std::array<float, hk::Shared::kHarm> spec {}; const void* specTab = nullptr; float specPos = -1.f;
+    // espectro real (magnitud de cada armonico) del ciclo que se oye ahora, en la posicion actual de la tabla
+    void updateSpec()
+    {
+        std::shared_ptr<const hk::CustomWT> o; { const SpinLock::ScopedLockType l(shared.lock); o = shared.wts[osc]; }
+        const float pos = apvts != nullptr ? apvts->getRawParameterValue("o" + String(osc + 1) + "_pos")->load() : 0.f;
+        if (o.get() == specTab && std::abs(pos - specPos) < 1.0e-4f) return;
+        specTab = o.get(); specPos = pos;
+        const float* d = o != nullptr ? o->data.data() : hk::WaveTables::get().rawData();
+        const int F = o != nullptr ? o->frames : hk::WaveTables::kFrames, N = hk::WaveTables::N;
+        const int f = jlimit(0, F - 1, (int) std::lround(pos * (float) (F - 1)));
+        const float* cyc = d + ((size_t) f * hk::WaveTables::kLevels) * (size_t) N;
+        float mx = 1.0e-9f;
+        for (int k = 1; k <= hk::Shared::kHarm; ++k)
+        {
+            double re = 0, im = 0; for (int n = 0; n < N; ++n) { const double w = 6.283185307179586 * k * n / N; re += cyc[n] * std::cos(w); im += cyc[n] * std::sin(w); }
+            spec[(size_t) k - 1] = (float) std::sqrt(re * re + im * im); mx = jmax(mx, spec[(size_t) k - 1]);
+        }
+        for (auto& v : spec) v /= mx;
+    }
     explicit HarmonicEditor(hk::Shared& s) : shared(s) { startTimerHz(20); setMouseCursor(MouseCursor::CrosshairCursor); }
     void setOsc(int o) { osc = jlimit(0, 2, o); repaint(); }
     Rectangle<float> area() const { return getLocalBounds().toFloat().reduced(34.f, 12.f).withTrimmedBottom(14.f); }
-    void timerCallback() override { if (dirty) { dirty = false; shared.applyHarm(osc); } }
+    void timerCallback() override { if (dirty) { dirty = false; shared.applyHarm(osc); } if (isShowing() && !phaseMode) { const void* t0 = specTab; const float p0 = specPos; updateSpec(); if (t0 != specTab || p0 != specPos) repaint(); } }
     void edit(Point<float> p, bool first)
     {
         const auto a = area(); const float bw = a.getWidth() / (float) hk::Shared::kHarm;
@@ -572,6 +592,17 @@ struct HarmonicEditor : Component, Timer
             g.fillRoundedRectangle(b, 2.f);
             if (hov) { g.setColour(Colours::white.withAlpha(0.8f)); g.drawRoundedRectangle(b, 2.f, 1.f); }
             g.setColour(col::dim); g.drawText(String(k + 1), Rectangle<float>(a.getX() + (float) k * bw, a.getBottom() + 1.f, bw, 12.f), Justification::centred);
+        }
+        {   // analizador: espectro real del ciclo actual (relativo al armonico mas fuerte), sobre las barras
+            Path sp; for (int k = 0; k < hk::Shared::kHarm; ++k)
+            {
+                const float x = a.getX() + ((float) k + 0.5f) * bw, y = a.getBottom() - jlimit(0.f, 1.f, spec[(size_t) k]) * a.getHeight() * 0.5f;
+                if (k == 0) sp.startNewSubPath(x, y); else sp.lineTo(x, y);
+            }
+            g.setColour(Colours::white.withAlpha(0.18f)); g.strokePath(sp, PathStrokeType(4.f));
+            g.setColour(Colours::white.withAlpha(0.85f)); g.strokePath(sp, PathStrokeType(1.5f));
+            for (int k = 0; k < hk::Shared::kHarm; ++k) { const float x = a.getX() + ((float) k + 0.5f) * bw, y = a.getBottom() - jlimit(0.f, 1.f, spec[(size_t) k]) * a.getHeight() * 0.5f; g.fillEllipse(x - 2.5f, y - 2.5f, 5.f, 5.f); }
+            g.setColour(col::dim); g.setFont(Font(FontOptions(10.f))); g.drawText("white line = real spectrum of the sound", getLocalBounds().reduced(8, 3), Justification::topRight);
         }
         if (hoverBar >= 0) { g.setColour(col::text); g.setFont(Font(FontOptions(12.f, Font::bold))); g.drawText("Harmonic " + String(hoverBar + 1) + ":  " + String((int) std::lround(shared.harm[osc][hoverBar] * 100.f)) + " %", Rectangle<float>(a.getX() + 6.f, r.getY() + 2.f, 220.f, 14.f), Justification::centredLeft); }
     }

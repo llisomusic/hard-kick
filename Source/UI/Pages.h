@@ -1194,7 +1194,7 @@ struct WavePage : Component, Timer
     std::unique_ptr<Knob> posKnob;
     explicit WavePage(HardKickProcessor& p) : proc(p), view(p.apvts, 0, &p.shared), harm(p.shared), draw(p.shared, p.apvts)
     {
-        view.allowToggle = false; view.forcedMode = 0;
+        view.allowToggle = false; view.forcedMode = 0; harm.apvts = &p.apvts;
         addAndMakeVisible(view); addAndMakeVisible(harm); addChildComponent(draw);
         drawBtn.setClickingTogglesState(true); addAndMakeVisible(drawBtn);
         for (auto* b : { &dSmooth, &dNorm, &dFlat, &dUndo, &dRedo }) addChildComponent(*b);
