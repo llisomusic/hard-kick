@@ -118,6 +118,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     I("g_root", "Fixed Note", 0, 127, 36);
     F("g_tune", "Master Tune", -24.f, 24.f, 0.f);
     F("g_velsens", "Velocity Sens", 0.f, 1.f, 0.f);
+    F("g_glide", "Glide", 0.f, 1000.f, 0.f, 100.f);   // ms: portamento entre notas en modo MONO
 
     // pitch envelope (curve is stored separately)
     B("pe_on", "PitchEnv On", true);

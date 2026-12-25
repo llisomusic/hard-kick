@@ -136,7 +136,7 @@ struct ModP { Ptr src, dst, amt, curve; };
 
 struct EngineParams
 {
-    Ptr mono, oneshot, keytrack, samehit, root, tune, velsens;
+    Ptr mono, oneshot, keytrack, samehit, root, tune, velsens, glide;
     Ptr peOn, peAmt, peTime;
     Ptr aAtt, aHold, aDec, aSus, aRel, aCurve, aLen;
     OscP osc[kNumOsc];

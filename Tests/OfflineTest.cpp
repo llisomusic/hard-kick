@@ -637,6 +637,34 @@ int main()
         CHECK(kept, "onda dibujada: no se restaura del estado");
     }
 
+    // ------------------------------------------------------------ glide (portamento) en modo MONO + KEY TRACK
+    {
+        auto run = [&](float glideMs, double& fEarly, double& fLate, bool& finite)
+        {
+            HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);
+            q.applyFactoryPreset(0); q.fx.clear(); q.doReset();
+            q.setParamReal("pe_amt", 0.f); q.setParamReal("a_dec", 3000.f); q.setParamReal("o1_track", 1.f); q.setParamReal("g_keytrack", 1.f); q.setParamReal("g_mono", 1.f);
+            q.setParamReal("g_oneshot", 0.f); q.setParamReal("g_glide", glideMs);
+            const int block = 512, total = (int) (1.2 * sr); std::vector<float> y((size_t) total, 0.f); juce::AudioBuffer<float> buf(2, block);
+            const int second = 20 * block;
+            for (int pos = 0; pos < total; pos += block)
+            {
+                const int n = std::min(block, total - pos); buf.setSize(2, n, false, false, true); juce::MidiBuffer midi;
+                if (pos == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 36, 1.0f), 0);
+                if (pos == second) midi.addEvent(juce::MidiMessage::noteOn(1, 48, 1.0f), 0);
+                q.processBlock(buf, midi);
+                for (int i = 0; i < n; ++i) { const float v = 0.5f * (buf.getSample(0, i) + buf.getSample(1, i)); y[(size_t) (pos + i)] = v; if (!std::isfinite(v)) finite = false; }
+            }
+            auto zc = [&](int a, int b) { int c = 0; for (int i = a + 1; i < b; ++i) if (y[(size_t) i - 1] < 0.f && y[(size_t) i] >= 0.f) ++c; return c / ((double) (b - a) / sr); };
+            fEarly = zc(second + 200, second + (int) (0.06 * sr)); fLate = zc((int) (1.0 * sr), (int) (1.15 * sr));
+        };
+        double e0, l0, e1, l1; bool fin = true; run(0.f, e0, l0, fin); run(300.f, e1, l1, fin);
+        std::printf("Glide: sin glide inicio %.1f Hz final %.1f Hz | con 300 ms inicio %.1f Hz final %.1f Hz\n", e0, l0, e1, l1);
+        CHECK(fin, "glide: salida no finita");
+        CHECK(std::abs(e0 - l0) < 0.15 * l0, "glide: con Glide 0 el tono cambia");
+        CHECK(e1 < 0.8 * l1 && std::abs(l1 - l0) < 0.1 * l0, "glide: no desliza desde la nota anterior hasta la nueva");
+    }
+
     // ------------------------------------------------------------ armonicos por oscilador + guardar wavetable
     {
         HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);

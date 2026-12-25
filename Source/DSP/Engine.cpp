@@ -8,7 +8,7 @@ void EngineParams::bind(juce::AudioProcessorValueTreeState& a)
 {
     using juce::String;
     mono = getP(a, "g_mono"); oneshot = getP(a, "g_oneshot"); keytrack = getP(a, "g_keytrack");
-    samehit = getP(a, "g_samehit"); root = getP(a, "g_root"); tune = getP(a, "g_tune"); velsens = getP(a, "g_velsens");
+    samehit = getP(a, "g_samehit"); glide = getP(a, "g_glide"); root = getP(a, "g_root"); tune = getP(a, "g_tune"); velsens = getP(a, "g_velsens");
     peOn = getP(a, "pe_on"); peAmt = getP(a, "pe_amt"); peTime = getP(a, "pe_time");
     aAtt = getP(a, "a_att"); aHold = getP(a, "a_hold"); aDec = getP(a, "a_dec");
     aSus = getP(a, "a_sus"); aRel = getP(a, "a_rel"); aCurve = getP(a, "a_curve"); aLen = getP(a, "a_len");
@@ -164,6 +164,7 @@ struct OscRT
 class Voice
 {
 public:
+    float glideSemis = 0.f, glideCoef = 1.f;   // portamento: desfase en semitonos respecto a la nota, decae exponencialmente a 0
     bool active = false;
     int note = -1;
     uint64_t age = 0;
@@ -180,7 +181,7 @@ public:
 
     void trigger(int n, float vel, const VoiceCtx& cx)
     {
-        note = n; velocity = vel; active = true; t = 0.f;
+        note = n; velocity = vel; active = true; t = 0.f; glideSemis = 0.f;
         noteHz = 440.f * std::exp2(((float) n - 69.f) / 12.f);
         rootHz = 440.f * std::exp2(((float) P->root() - 69.f) / 12.f);
         if (P->samehit() > 0.5f) rng.setSeed(0x1234ABCDLL);   // mismo golpe siempre (ruido, claps, fases aleatorias)
@@ -508,6 +509,8 @@ private:
         }
         pitchEnvValue = peVal;
         const float peSemis = peAmt * peVal;
+        float glideFac = 1.f;
+        if (glideSemis != 0.f) { glideSemis *= glideCoef; if (std::abs(glideSemis) < 1.0e-3f) glideSemis = 0.f; else glideFac = std::exp2(glideSemis / 12.f); }
 
         float src[6][2] {};
         float oscMono[kNumOsc] {};
@@ -525,7 +528,7 @@ private:
             const float semis = r.semis + peAmt * pv * r.peFollow;
             if (r.mode == 0)
             {
-                const float baseHz = (sp.track.b() && P->keytrack.b()) ? noteHz : rootHz;
+                const float baseHz = (sp.track.b() && P->keytrack.b()) ? noteHz * glideFac : rootHz;
                 const float f = baseHz * std::exp2(semis / 12.f);
                 const int lvl = wt.levelFor(f * r.maxFactor, sr);
                 float fmv = 0.f;
@@ -656,7 +659,7 @@ private:
         // sub
         if (subLevel > 0.f && t >= P->sDelay() * 0.001f)
         {
-            const float f = subHz * std::exp2(((float) subOct * 12.f + peSemis * subPe) / 12.f);
+            const float f = subHz * glideFac * std::exp2(((float) subOct * 12.f + peSemis * subPe) / 12.f);
             subPh = frac(subPh + f * invSr);
             float y;
             switch (subWave)
@@ -748,6 +751,8 @@ void Engine::noteOn(int note, float vel)
         if (l.isLocked()) { for (int i = 0; i < 4; ++i) ctx.samples[i] = shared.samples[i]; for (int i = 0; i < 3; ++i) ctx.wts[i] = shared.wts[i]; }
     }
     Voice* v = nullptr;
+    float prevPitch = 0.f; bool hadPrev = false;
+    if (P.mono.b() && voices[0]->active && voices[0]->note >= 0) { prevPitch = (float) voices[0]->note + voices[0]->glideSemis; hadPrev = true; }
     if (P.mono.b()) { v = voices[0].get(); for (size_t i = 1; i < voices.size(); ++i) voices[i]->killNow(); }
     else
     {
@@ -756,6 +761,13 @@ void Engine::noteOn(int note, float vel)
     }
     v->age = counter;
     v->trigger(note, vel, ctx);
+    const float gMs = P.glide();
+    if (hadPrev && gMs > 0.5f && P.mono.b() && P.keytrack.b())
+    {
+        v->glideSemis = prevPitch - (float) note;
+        v->glideCoef = std::exp(-1.f / (gMs * 0.001f * (float) ctx.sr));   // constante de tiempo = Glide (ms)
+        if (v->glideSemis == 0.f) v->glideSemis = 0.f;
+    }
 }
 
 void Engine::noteOff(int note)

@@ -383,7 +383,8 @@ struct GlobalPanel : Panel
     {
         auto& a = p.apvts;
         items = { &add<Toggle>(a, "g_mono", "MONO"), &add<Toggle>(a, "g_oneshot", "ONE-SHOT"), &add<Toggle>(a, "g_keytrack", "KEY TRACK"), &add<Toggle>(a, "g_samehit", "SAME HIT"),
-                  &add<Knob>(a, "g_root", "Fixed Note"), &add<Knob>(a, "g_tune", "Tune", " st"), &add<Knob>(a, "g_velsens", "Vel Sens") };
+                  &add<Knob>(a, "g_root", "Fixed Note"), &add<Knob>(a, "g_tune", "Tune", " st"), &add<Knob>(a, "g_velsens", "Vel Sens"), &add<Knob>(a, "g_glide", "Glide", " ms") };
+        if (auto* tc = dynamic_cast<SettableTooltipClient*>(items.back())) tc->setTooltip("Glide (portamento): in MONO + KEY TRACK mode, the pitch slides from the previous note to the new one. 0 = off.");
         if (auto* b = dynamic_cast<Button*>(items[3])) b->setTooltip("Same Hit: noise, clap/hat transients and random phases sound IDENTICAL on every hit, so what you hear is what you export. Turn off for natural variation.");
     }
     void resized() override
@@ -391,7 +392,7 @@ struct GlobalPanel : Panel
         auto r = body();
         auto t = r.removeFromTop(56);   // 2x2 interruptores para dejar sitio a los knobs
         for (int row = 0; row < 2; ++row) { auto tr = t.removeFromTop(28); const int hw = tr.getWidth() / 2; items[(size_t) row * 2]->setBounds(tr.removeFromLeft(hw).reduced(2, 2)); items[(size_t) row * 2 + 1]->setBounds(tr.reduced(2, 2)); }
-        grid(r, 3, { items[4], items[5], items[6] }, 2);
+        grid(r, 4, { items[4], items[5], items[6], items[7] }, 2);
     }
 };
 
