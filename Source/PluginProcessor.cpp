@@ -828,7 +828,7 @@ void HardKickProcessor::setStateInformation(const void* data, int size)
         {
             shared.harmFromString(i, extra.getProperty("harm" + juce::String(i)).toString());
             const juce::String path = extra.getProperty("wt" + juce::String(i)).toString();
-            if (path.startsWith("builtin:")) loadBuiltinWave(i, path.fromFirstOccurrenceOf(":", false, false).getIntValue()); else if (path.isNotEmpty()) loadWavetable(i, juce::File(path)); else clearWavetable(i);
+            if (path.startsWith("draw:")) shared.setDrawn(i, hk::Shared::parseDrawn(path)); else if (path.startsWith("builtin:")) loadBuiltinWave(i, path.fromFirstOccurrenceOf(":", false, false).getIntValue()); else if (path.isNotEmpty()) loadWavetable(i, juce::File(path)); else clearWavetable(i);
         }
         presetName = extra.getProperty("preset", "909 Kick (Init)").toString();
         for (int i = 0; i < 4; ++i) { auto n = extra.getProperty("mn" + juce::String(i)).toString(); macroNames[i] = n.isEmpty() ? "Macro " + juce::String(i + 1) : n; }

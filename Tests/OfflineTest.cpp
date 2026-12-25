@@ -622,6 +622,21 @@ int main()
         CHECK(minDiff > 0.01, "detune: algun tipo suena igual que Classic");
     }
 
+    // ------------------------------------------------------------ forma de onda dibujada a mano: suena, no rompe y sobrevive al guardado
+    {
+        HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);
+        q.applyFactoryPreset(0); q.fx.clear(); q.doReset();
+        std::vector<float> pts(256); for (int i = 0; i < 256; ++i) pts[(size_t) i] = 1.f - 2.f * (float) i / 255.f;   // sierra
+        q.shared.setDrawn(0, pts);
+        auto x = renderKick(q, sr, 36, 0.4); double e = 0; bool ok = true; for (float v : x) { if (!std::isfinite(v)) ok = false; e += (double) v * v; }
+        juce::MemoryBlock mb; q.getStateInformation(mb);
+        HardKickProcessor q2; q2.setPlayConfigDetails(0, 2, sr, 512); q2.prepareToPlay(sr, 512); q2.setStateInformation(mb.getData(), (int) mb.getSize());
+        const bool kept = q2.shared.wtPath[0].startsWith("draw:") && q2.shared.wtPath[0] == q.shared.wtPath[0];
+        std::printf("Onda dibujada: energia %.2f, estado restaurado %d\n", e, (int) kept);
+        CHECK(ok && e > 1.0, "onda dibujada: silencio o NaN");
+        CHECK(kept, "onda dibujada: no se restaura del estado");
+    }
+
     // ------------------------------------------------------------ armonicos por oscilador + guardar wavetable
     {
         HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);

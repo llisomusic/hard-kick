@@ -52,6 +52,22 @@ struct Shared
         }
         applyHarm(i);
     }
+    // forma de onda dibujada a mano: n puntos de un ciclo (-1..1); se guarda en el estado como texto "draw:..."
+    void setDrawn(int i, const std::vector<float>& pts)
+    {
+        if (pts.size() < 8) return;
+        auto w = std::make_shared<CustomWT>();
+        w->data = WaveTables::fromAudio(pts, w->frames);
+        w->name = "Drawn";
+        juce::String s("draw:"); for (float v : pts) s << juce::String(v, 3) << ",";
+        setWT(i, w, s);
+    }
+    static std::vector<float> parseDrawn(const juce::String& path)
+    {
+        std::vector<float> v; auto t = juce::StringArray::fromTokens(path.fromFirstOccurrenceOf(":", false, false), ",", "");
+        for (auto& x : t) if (x.isNotEmpty()) v.push_back(juce::jlimit(-1.f, 1.f, x.getFloatValue()));
+        return v;
+    }
     bool harmNeutral(int i) const { for (int k = 0; k < kHarm; ++k) if (std::abs(harm[i][k] - 1.f) > 1.0e-3f) return false; return true; }
     void resetHarm(int i) { for (int k = 0; k < kHarm; ++k) harm[i][k] = 1.f; applyHarm(i); }
     juce::String harmToString(int i) const { juce::String s; for (int k = 0; k < kHarm; ++k) s << juce::String(harm[i][k], 3) << " "; return s; }

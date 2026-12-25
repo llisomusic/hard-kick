@@ -549,6 +549,74 @@ struct HarmonicEditor : Component, Timer
     }
 };
 
+// ------------------------------------------------------------------------ lienzo para dibujar la forma de onda a mano
+struct WaveDraw : Component, Timer
+{
+    hk::Shared& shared; APVTS& apvts; int osc = 0; static constexpr int NP = 256;
+    std::vector<float> pts; bool dirty = false; int lastI = -1; float lastV = 0.f; bool loaded = false;
+    WaveDraw(hk::Shared& s, APVTS& a) : shared(s), apvts(a) { pts.assign(NP, 0.f); startTimerHz(15); setMouseCursor(MouseCursor::CrosshairCursor); }
+    void setOsc(int o) { osc = jlimit(0, 2, o); loadCurrent(); repaint(); }
+    // empieza desde el ciclo que se esta oyendo ahora (fotograma de la posicion actual)
+    void loadCurrent()
+    {
+        std::shared_ptr<const hk::CustomWT> o; { const SpinLock::ScopedLockType l(shared.lock); o = shared.wts[osc]; }
+        const float* d = o != nullptr ? o->data.data() : hk::WaveTables::get().rawData();
+        const int F = o != nullptr ? o->frames : hk::WaveTables::kFrames, N = hk::WaveTables::N;
+        const float pos = *apvts.getRawParameterValue("o" + String(osc + 1) + "_pos");
+        const int f = jlimit(0, F - 1, (int) std::lround(pos * (float) (F - 1)));
+        const float* cyc = d + ((size_t) f * hk::WaveTables::kLevels) * (size_t) N;
+        float mx = 1.0e-4f; for (int n = 0; n < N; ++n) mx = jmax(mx, std::abs(cyc[n]));
+        for (int i = 0; i < NP; ++i) pts[(size_t) i] = jlimit(-1.f, 1.f, cyc[i * (N / NP)] / mx);
+        loaded = true;
+    }
+    void visibilityChanged() override { if (isVisible()) { loadCurrent(); repaint(); } }
+    Rectangle<float> area() const { return getLocalBounds().toFloat().reduced(10.f, 14.f); }
+    void commit() { shared.setDrawn(osc, pts); }
+    void timerCallback() override { if (dirty) { dirty = false; commit(); } }
+    void put(Point<float> p, bool first)
+    {
+        const auto a = area();
+        const int i = jlimit(0, NP - 1, (int) ((p.x - a.getX()) / a.getWidth() * (float) NP));
+        float v = jlimit(-1.f, 1.f, 1.f - 2.f * (p.y - a.getY()) / a.getHeight());
+        if (std::abs(v) < 0.03f) v = 0.f;
+        if (first || lastI < 0) { pts[(size_t) i] = v; }
+        else
+        {
+            const int a0 = std::min(lastI, i), b0 = std::max(lastI, i);
+            for (int j = a0; j <= b0; ++j) { const float t = b0 == a0 ? 1.f : (float) (j - lastI) / (float) (i - lastI); pts[(size_t) j] = lastV + (v - lastV) * t; }
+        }
+        lastI = i; lastV = v; dirty = true; repaint();
+    }
+    void mouseDown(const MouseEvent& e) override { lastI = -1; put(e.position, true); }
+    void mouseDrag(const MouseEvent& e) override { put(e.position, false); }
+    void mouseUp(const MouseEvent&) override { lastI = -1; if (dirty) { dirty = false; commit(); } }
+    void mouseDoubleClick(const MouseEvent&) override { for (int i = 0; i < NP; ++i) pts[(size_t) i] = std::sin(6.2831853f * (float) i / (float) NP); dirty = true; repaint(); }
+    void smooth() { auto c = pts; for (int i = 0; i < NP; ++i) pts[(size_t) i] = 0.25f * c[(size_t) ((i + NP - 1) % NP)] + 0.5f * c[(size_t) i] + 0.25f * c[(size_t) ((i + 1) % NP)]; dirty = true; repaint(); }
+    void normalise() { float mx = 1.0e-4f; for (float v : pts) mx = jmax(mx, std::abs(v)); for (auto& v : pts) v /= mx; dirty = true; repaint(); }
+    void clearFlat() { std::fill(pts.begin(), pts.end(), 0.f); dirty = true; repaint(); }
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat(); paintScopeBg(g, r);
+        const auto a = area();
+        const Colour oc0 = osc == 0 ? col::accent2 : (osc == 1 ? Colour(0xff4fe0cc) : Colour(0xffff8ae0));
+        const Colour oc = col::bg.getBrightness() > 0.55f ? oc0.darker(0.55f) : oc0;
+        g.setColour(col::line); for (int i = 1; i < 8; ++i) g.drawVerticalLine((int) (a.getX() + a.getWidth() * (float) i / 8.f), a.getY(), a.getBottom());
+        g.setColour(col::line.brighter(0.3f)); g.drawHorizontalLine((int) a.getCentreY(), a.getX(), a.getRight());
+        Path p, fill;
+        for (int i = 0; i < NP; ++i)
+        {
+            const float x = a.getX() + a.getWidth() * (float) i / (float) (NP - 1), y = a.getCentreY() - pts[(size_t) i] * a.getHeight() * 0.5f;
+            if (i == 0) { p.startNewSubPath(x, y); fill.startNewSubPath(x, a.getCentreY()); fill.lineTo(x, y); } else { p.lineTo(x, y); fill.lineTo(x, y); }
+        }
+        fill.lineTo(a.getRight(), a.getCentreY()); fill.closeSubPath();
+        g.setColour(oc.withAlpha(0.2f)); g.fillPath(fill);
+        g.setColour(oc.withAlpha(0.25f)); g.strokePath(p, PathStrokeType(5.f));
+        g.setColour(oc); g.strokePath(p, PathStrokeType(2.f));
+        g.setColour(col::dim); g.setFont(Font(FontOptions(11.f)));
+        g.drawText("DRAW: click and drag to paint one cycle  -  double-click: sine", getLocalBounds().reduced(8, 2), Justification::topLeft);
+    }
+};
+
 // ------------------------------------------------------------------------ preview del transient
 struct TransientPreview : Component, Timer
 {
