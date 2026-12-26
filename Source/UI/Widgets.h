@@ -431,7 +431,6 @@ struct WavePreview : Component, Timer
             const float fh = r.getHeight() * 0.17f;                                         // altura de un fotograma
             const float baseY = r.getBottom() - r.getHeight() * 0.22f;                      // linea base del fotograma frontal
             const int sel = jlimit(0, N - 1, (int) std::lround(pos * (float) (N - 1)));
-            const auto bgTop = col::deep.darker(0.25f);
             for (int k = N - 1; k >= 0; --k)   // de atras (pos 1) hacia delante (pos 0): los frontales tapan a los traseros
             {
                 const float fpos = (float) k / (float) (N - 1);
@@ -445,7 +444,7 @@ struct WavePreview : Component, Timer
                     if (i == 0) wp.startNewSubPath(px, py); else wp.lineTo(px, py);
                 }
                 Path fp(wp); fp.lineTo(ox + pw, oy + fh * 0.9f); fp.lineTo(ox, oy + fh * 0.9f); fp.closeSubPath();
-                g.setColour(bgTop.withAlpha(0.92f)); g.fillPath(fp);                 // oculta lo que queda detras
+                g.setGradientFill(ColourGradient(col::deep.darker(0.25f), 0.f, r.getY(), col::deep2.darker(0.1f), 0.f, r.getBottom(), false)); g.fillPath(fp);   // oculta lo que queda detras, con el mismo degradado que el fondo (sin escalones)
                 const bool isSel = k == sel;
                 const float depth = 1.f - fpos;                                       // 1 = frontal
                 g.setColour(isSel ? oc : oc.withAlpha(0.22f + 0.38f * depth)); g.strokePath(wp, PathStrokeType(isSel ? 2.2f : 1.f));
