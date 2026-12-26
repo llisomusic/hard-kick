@@ -969,7 +969,25 @@ int main()
                 }
                 if (!fin) { ++bad; std::printf("STRESS %d: NaN/inf en muestra %d\n", k, firstBad); }
             }
-            std::printf("STRESS32: %d de %d con NaN\n", bad, n); std::exit(bad ? 1 : 0);
+            // por efecto, bloques pequenos e irregulares, parametros aleatorios dentro de su rango
+            int badFx = 0, runs = 0;
+            for (int t = 0; t < hk::FX_Count; ++t)
+                for (int blk : { 1, 7, 32, 33, 64 })
+                    for (int seed = 0; seed < std::max(1, n / 25); ++seed)
+                    {
+                        HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, blk); q.prepareToPlay(sr, blk); q.resetToDefaults(); q.fx.clear();
+                        auto u = q.fx.add(t); const auto& ps = hk::fxParams(t); juce::Random rr(1000 + seed * 31 + t);
+                        if (seed > 0) for (int pi = 0; pi < (int) ps.size(); ++pi) u->set(pi, ps[(size_t) pi].mn + rr.nextFloat() * (ps[(size_t) pi].mx - ps[(size_t) pi].mn));
+                        q.doReset(); juce::AudioBuffer<float> buf(2, blk); const int total = (int) (blk <= 7 ? 0.15 * sr : 0.6 * sr); bool fin = true; double pk = 0; ++runs;
+                        for (int pos = 0; pos < total; pos += blk)
+                        {
+                            juce::MidiBuffer midi; if (pos % 9000 < blk) midi.addEvent(juce::MidiMessage::noteOn(1, 36 + (pos / 9000) % 12, 1.0f), 0);
+                            q.processBlock(buf, midi);
+                            for (int c = 0; c < 2; ++c) for (int i = 0; i < blk; ++i) { const float v = buf.getSample(c, i); if (!std::isfinite(v)) fin = false; pk = std::max(pk, (double) std::abs(v)); }
+                        }
+                        if (!fin || pk > 200.0) { ++badFx; std::printf("   STRESS FX %s blk %d semilla %d: %s (pico %.1f)\n", hk::fxName(t).toRawUTF8(), blk, seed, fin ? "nivel excesivo" : "NaN/inf", pk); }
+                    }
+            std::printf("STRESS32: %d de %d (30 FX) con NaN; por efecto %d de %d\n", bad, n, badFx, runs); std::exit(bad + badFx ? 1 : 0);
         }
         std::printf("\n== RENDIMIENTO ==\n");
         // 1) carga maxima: 3 osc con unison 16, ruido, transient, sub, 2 filtros, todos los FX, 4 notas
