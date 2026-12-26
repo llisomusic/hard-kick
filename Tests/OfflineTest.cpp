@@ -952,6 +952,25 @@ int main()
             CHECK(fin, "NaN/inf (rate %.0f blk %d)", rate, blk);
             return std::pair<double, double>(sum / (total / rate) * 100.0, worst * 100.0);   // % CPU medio, % pico de bloque
         };
+        if (const char* it = std::getenv("HK_STRESS32"))   // diagnostico: repetir el caso de 30 FX con bloques de 32 muestras
+        {
+            int bad = 0; const int n = std::atoi(it);
+            for (int k = 0; k < n; ++k)
+            {
+                HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 32); q.prepareToPlay(sr, 32); q.resetToDefaults(); q.fx.clear();
+                for (int tt = 0; tt < hk::FX_Count; ++tt) q.fx.add(tt);
+                q.doReset();
+                juce::AudioBuffer<float> buf(2, 32); const int total = (int) (1.5 * sr); bool fin = true; int firstBad = -1;
+                for (int pos = 0; pos < total; pos += 32)
+                {
+                    juce::MidiBuffer midi; if (pos == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 36, 1.0f), 0);
+                    q.processBlock(buf, midi);
+                    for (int c = 0; c < 2; ++c) for (int i = 0; i < 32; ++i) if (!std::isfinite(buf.getSample(c, i)) && fin) { fin = false; firstBad = pos + i; }
+                }
+                if (!fin) { ++bad; std::printf("STRESS %d: NaN/inf en muestra %d\n", k, firstBad); }
+            }
+            std::printf("STRESS32: %d de %d con NaN\n", bad, n); std::exit(bad ? 1 : 0);
+        }
         std::printf("\n== RENDIMIENTO ==\n");
         // 1) carga maxima: 3 osc con unison 16, ruido, transient, sub, 2 filtros, todos los FX, 4 notas
         {
