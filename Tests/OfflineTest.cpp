@@ -665,6 +665,29 @@ int main()
         CHECK(e1 < 0.8 * l1 && std::abs(l1 - l0) < 0.1 * l0, "glide: no desliza desde la nota anterior hasta la nueva");
     }
 
+    // ------------------------------------------------------------ legato: una nota ligada no reinicia la envolvente de amplitud
+    {
+        auto run = [&](bool leg)
+        {
+            HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);
+            q.applyFactoryPreset(0); q.fx.clear(); q.doReset();
+            q.setParamReal("a_dec", 400.f); q.setParamReal("g_mono", 1.f); q.setParamReal("g_oneshot", 0.f); q.setParamReal("g_legato", leg ? 1.f : 0.f);
+            const int block = 512, total = (int) (0.6 * sr); juce::AudioBuffer<float> buf(2, block); double eA = 0, eB = 0; const int second = 20 * block;
+            for (int pos = 0; pos < total; pos += block)
+            {
+                juce::MidiBuffer midi; if (pos == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 36, 1.f), 0); if (pos == second) midi.addEvent(juce::MidiMessage::noteOn(1, 36, 1.f), 0);
+                q.processBlock(buf, midi);
+                if (pos >= second && pos < second + 2 * block) for (int i = 0; i < block; ++i) eA += std::pow(buf.getSample(0, i), 2);   // justo despues de la 2a nota
+                for (int i = 0; i < block; ++i) if (!std::isfinite(buf.getSample(0, i))) eB = 1e30;
+            }
+            return std::pair<double, double>(eA, eB);
+        };
+        const auto n = run(false), l = run(true);
+        std::printf("Legato: energia tras 2a nota sin legato %.2f, con legato %.2f\n", n.first, l.first);
+        CHECK(n.second < 1e29 && l.second < 1e29, "legato: salida no finita");
+        CHECK(l.first < 0.8 * n.first, "legato: la 2a nota reinicia la envolvente");
+    }
+
     // ------------------------------------------------------------ armonicos por oscilador + guardar wavetable
     {
         HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);

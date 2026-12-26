@@ -115,6 +115,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     B("g_oneshot", "One-shot", true);
     B("g_keytrack", "Key Track", true);
     B("g_samehit", "Same Hit", true);
+    B("g_legato", "Legato", false);   // MONO: las notas ligadas no reinician las envolventes, solo cambia el tono
     I("g_root", "Fixed Note", 0, 127, 36);
     F("g_tune", "Master Tune", -24.f, 24.f, 0.f);
     F("g_velsens", "Velocity Sens", 0.f, 1.f, 0.f);

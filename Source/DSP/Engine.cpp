@@ -8,7 +8,7 @@ void EngineParams::bind(juce::AudioProcessorValueTreeState& a)
 {
     using juce::String;
     mono = getP(a, "g_mono"); oneshot = getP(a, "g_oneshot"); keytrack = getP(a, "g_keytrack");
-    samehit = getP(a, "g_samehit"); glide = getP(a, "g_glide"); root = getP(a, "g_root"); tune = getP(a, "g_tune"); velsens = getP(a, "g_velsens");
+    samehit = getP(a, "g_samehit"); glide = getP(a, "g_glide"); legato = getP(a, "g_legato"); root = getP(a, "g_root"); tune = getP(a, "g_tune"); velsens = getP(a, "g_velsens");
     peOn = getP(a, "pe_on"); peAmt = getP(a, "pe_amt"); peTime = getP(a, "pe_time");
     aAtt = getP(a, "a_att"); aHold = getP(a, "a_hold"); aDec = getP(a, "a_dec");
     aSus = getP(a, "a_sus"); aRel = getP(a, "a_rel"); aCurve = getP(a, "a_curve"); aLen = getP(a, "a_len");
@@ -179,6 +179,8 @@ public:
 
     void killNow() { active = false; note = -1; ampEnv.st = Env::Idle; }
 
+    bool canLegato() const { return ampEnv.st != Env::Idle && ampEnv.st != Env::Rel; }
+    void legatoTo(int n, float vel) { note = n; velocity = vel; glideSemis = 0.f; noteHz = 440.f * std::exp2(((float) n - 69.f) / 12.f); }
     void trigger(int n, float vel, const VoiceCtx& cx)
     {
         note = n; velocity = vel; active = true; t = 0.f; glideSemis = 0.f;
@@ -760,7 +762,9 @@ void Engine::noteOn(int note, float vel)
         if (v == nullptr) { v = voices[0].get(); for (auto& c : voices) if (c->age < v->age) v = c.get(); }
     }
     v->age = counter;
-    v->trigger(note, vel, ctx);
+    const bool legatoHit = hadPrev && P.legato.b() && v->canLegato();
+    if (legatoHit) v->legatoTo(note, vel);   // nota ligada: solo cambia el tono; envolventes, fases y ruido siguen
+    else v->trigger(note, vel, ctx);
     const float gMs = P.glide();
     if (hadPrev && gMs > 0.5f && P.mono.b() && P.keytrack.b())
     {

@@ -383,15 +383,17 @@ struct GlobalPanel : Panel
     {
         auto& a = p.apvts;
         items = { &add<Toggle>(a, "g_mono", "MONO"), &add<Toggle>(a, "g_oneshot", "ONE-SHOT"), &add<Toggle>(a, "g_keytrack", "KEY TRACK"), &add<Toggle>(a, "g_samehit", "SAME HIT"),
-                  &add<Knob>(a, "g_root", "Fixed Note"), &add<Knob>(a, "g_tune", "Tune", " st"), &add<Knob>(a, "g_velsens", "Vel Sens"), &add<Knob>(a, "g_glide", "Glide", " ms") };
-        if (auto* tc = dynamic_cast<SettableTooltipClient*>(items.back())) tc->setTooltip("Glide (portamento): in MONO + KEY TRACK mode, the pitch slides from the previous note to the new one. 0 = off.");
+                  &add<Knob>(a, "g_root", "Fixed Note"), &add<Knob>(a, "g_tune", "Tune", " st"), &add<Knob>(a, "g_velsens", "Vel Sens"), &add<Knob>(a, "g_glide", "Glide", " ms"), &add<Toggle>(a, "g_legato", "LEGATO") };
+        if (auto* b = dynamic_cast<Button*>(items[8])) b->setTooltip("Legato: in MONO mode, a note played while another is still sounding does NOT restart the envelopes: only the pitch changes (combine with Glide for slides).");
+        if (auto* tc = dynamic_cast<SettableTooltipClient*>(items[7])) tc->setTooltip("Glide (portamento): in MONO + KEY TRACK mode, the pitch slides from the previous note to the new one. 0 = off.");
         if (auto* b = dynamic_cast<Button*>(items[3])) b->setTooltip("Same Hit: noise, clap/hat transients and random phases sound IDENTICAL on every hit, so what you hear is what you export. Turn off for natural variation.");
     }
     void resized() override
     {
         auto r = body();
         auto t = r.removeFromTop(56);   // 2x2 interruptores para dejar sitio a los knobs
-        for (int row = 0; row < 2; ++row) { auto tr = t.removeFromTop(28); const int hw = tr.getWidth() / 2; items[(size_t) row * 2]->setBounds(tr.removeFromLeft(hw).reduced(2, 2)); items[(size_t) row * 2 + 1]->setBounds(tr.reduced(2, 2)); }
+        const size_t tg[6] = { 0, 1, 2, 3, 8, 99 };   // 3 interruptores por fila
+        for (int row = 0; row < 2; ++row) { auto tr = t.removeFromTop(28); const int tw3 = tr.getWidth() / 3; for (int c = 0; c < 3; ++c) { const size_t ix = tg[(size_t) row * 3 + (size_t) c]; auto cell = c == 2 ? tr : tr.removeFromLeft(tw3); if (ix < items.size()) items[ix]->setBounds(cell.reduced(2, 2)); } }
         grid(r, 4, { items[4], items[5], items[6], items[7] }, 2);
     }
 };
