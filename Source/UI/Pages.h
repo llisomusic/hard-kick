@@ -685,15 +685,19 @@ struct MatrixRow : Component
         crv.setDoubleClickReturnValue(true, 0.0);
         attC = std::make_unique<APVTS::SliderAttachment>(a, "mm" + String(i + 1) + "_curve", crv);
         amt.setTextBoxStyle(Slider::TextBoxRight, false, 56, 18); amt.setNumDecimalPlacesToDisplay(2);
-        amt.setNumDecimalPlacesToDisplay(2);
+        amt.setTooltip("How much the SOURCE moves the DESTINATION. Negative values invert it. Double-click for 0.");
         att = std::make_unique<APVTS::SliderAttachment>(a, "mm" + String(i + 1) + "_amt", amt);
+        amt.textFromValueFunction = [](double v) { return String((int) std::lround(v * 100.0)) + " %"; };
+        amt.valueFromTextFunction = [](const String& t) { return jlimit(-1.0, 1.0, t.getDoubleValue() / 100.0); };
+        amt.setDoubleClickReturnValue(true, 0.0);
+        amt.updateText();
     }
     void resized() override
     {
         auto r = getLocalBounds().reduced(1);
-        src.setBounds(r.removeFromLeft(r.getWidth() * 3 / 10).reduced(1));
-        dst.setBounds(r.removeFromLeft(r.getWidth() * 4 / 7).reduced(1));
-        crv.setBounds(r.removeFromRight(56).reduced(1, 4)); amt.setBounds(r.reduced(1));
+        src.setBounds(r.removeFromLeft(r.getWidth() * 26 / 100).reduced(1));
+        dst.setBounds(r.removeFromLeft(r.getWidth() * 36 / 74).reduced(1));
+        crv.setBounds(r.removeFromRight(64).reduced(2, 4)); amt.setBounds(r.reduced(1));
     }
 };
 
@@ -707,6 +711,7 @@ struct MatrixPanel : Panel
     void resized() override
     {
         auto r = body();
+        r.removeFromTop(18);   // fila de cabeceras (se dibuja en paint)
         const int half = hk::kNumMod / 2;
         auto left = r.removeFromLeft(r.getWidth() / 2);
         const int rh = jmin(32, left.getHeight() / half);
@@ -714,6 +719,18 @@ struct MatrixPanel : Panel
         {
             rows[(size_t) i]->setBounds(left.getX(), left.getY() + i * rh, left.getWidth() - 4, rh);
             rows[(size_t) (i + half)]->setBounds(r.getX() + 4, r.getY() + i * rh, r.getWidth() - 4, rh);
+        }
+    }
+    void paintOverChildren(Graphics& g) override
+    {
+        auto r = body(); const int hw = r.getWidth() / 2;
+        g.setFont(Font(FontOptions(10.f, Font::bold))); g.setColour(col::dim);
+        for (int side = 0; side < 2; ++side)
+        {
+            auto c = Rectangle<int>(r.getX() + side * hw + (side ? 4 : 0), r.getY(), hw - 4, 16); const int w = c.getWidth();
+            auto s1 = c.removeFromLeft(w * 26 / 100); auto d1 = c.removeFromLeft((int) ((w - s1.getWidth()) * 36 / 74)); auto cv = c.removeFromRight(64);
+            g.drawText("SOURCE", s1.reduced(4, 0), Justification::centredLeft); g.drawText("DESTINATION", d1.reduced(4, 0), Justification::centredLeft);
+            g.drawText("AMOUNT", c.reduced(4, 0), Justification::centredLeft); g.drawText("CURVE", cv, Justification::centred);
         }
     }
 };
