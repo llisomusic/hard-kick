@@ -61,6 +61,18 @@ int main()
         const double f0 = zeroCrossFreq(x, sr, 0.003, 0.012), f1 = zeroCrossFreq(x, sr, 0.30, 0.05);
         std::printf("Preset %-24s peak=%.3f  f(3ms)=%.0f Hz  f(300ms)=%.0f Hz  E(0-0.3s)=%.2f  E(1.3-1.5s)=%.5f\n",
                     HardKickProcessor::factoryPresetNames()[i].toRawUTF8(), peak, f0, f1, e0, e1);
+        if (std::getenv("HK_AUDIT"))   // auditoria de balance espectral de los presets (primeros 0.34 s)
+        {
+            juce::dsp::FFT fft(14); std::vector<float> fd((size_t) 2 << 14, 0.f);
+            for (int k = 0; k < (1 << 14) && k < (int) x.size(); ++k) fd[(size_t) k] = x[(size_t) k] * (0.5f - 0.5f * std::cos(6.2831853f * (float) k / (float) (1 << 14)));
+            fft.performFrequencyOnlyForwardTransform(fd.data());
+            double b[4] = { 0, 0, 0, 0 }; for (int k = 1; k < (1 << 13); ++k) { const double fr = k * sr / (double) (1 << 14), e = (double) fd[(size_t) k] * fd[(size_t) k]; b[fr < 120 ? 0 : fr < 500 ? 1 : fr < 3000 ? 2 : 3] += e; }
+            const double tot = b[0] + b[1] + b[2] + b[3] + 1e-20; double rmsPk = 0; std::vector<double> env; for (size_t k = 0; k + 480 < x.size(); k += 480) { double ee = 0; for (size_t q = 0; q < 480; ++q) ee += (double) x[k + q] * x[k + q]; env.push_back(std::sqrt(ee / 480.0)); rmsPk = std::max(rmsPk, env.back()); }
+            double t40 = 0; for (size_t k = 0; k < env.size(); ++k) if (env[k] > rmsPk * 0.01) t40 = (double) k * 0.01;
+            std::printf("AUDIT %2d %-26s graves %4.1f%%  120-500 %4.1f%%  500-3k %4.1f%%  agudos %4.1f%%  cola(-40dB) %.2f s%s%s%s\n", i, HardKickProcessor::factoryPresetNames()[i].toRawUTF8(),
+                        100 * b[0] / tot, 100 * b[1] / tot, 100 * b[2] / tot, 100 * b[3] / tot, t40,
+                        b[0] / tot < 0.30 ? "  [POCO GRAVE]" : "", b[3] / tot > 0.15 ? "  [MUCHO AGUDO]" : "", t40 > 1.3 ? "  [COLA LARGA]" : "");
+        }
         // nivel real antes del limitador (para no mentir con el techo) + DC
         p.setParamReal("m_limit", 0.f); p.doReset();
         auto xr = renderKick(p, sr, note, 1.5);

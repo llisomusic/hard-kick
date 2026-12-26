@@ -503,7 +503,7 @@ struct HarmonicEditor : Component, Timer
 {
     hk::Shared& shared; int osc = 0; bool dirty = false, phaseMode = false; int lastBar = -1, hoverBar = -1;
     void setPhaseMode(bool m) { phaseMode = m; repaint(); }
-    APVTS* apvts = nullptr; std::array<float, hk::Shared::kHarm> spec {}, specO {}; const void* specTab = nullptr; float specPos = -1.f;
+    APVTS* apvts = nullptr; std::array<float, hk::Shared::kHarm> spec {}, specO {}, specPh {}; const void* specTab = nullptr; float specPos = -1.f;
     // espectro real (magnitud de cada armonico): tabla editada (spec) y original (specO), misma escala, en la posicion actual
     void updateSpec()
     {
@@ -511,7 +511,7 @@ struct HarmonicEditor : Component, Timer
         const float pos = apvts != nullptr ? apvts->getRawParameterValue("o" + String(osc + 1) + "_pos")->load() : 0.f;
         if (o.get() == specTab && std::abs(pos - specPos) < 1.0e-4f) return;
         specTab = o.get(); specPos = pos;
-        auto analyse = [&](const std::shared_ptr<const hk::CustomWT>& t, std::array<float, hk::Shared::kHarm>& out)
+        auto analyse = [&](const std::shared_ptr<const hk::CustomWT>& t, std::array<float, hk::Shared::kHarm>& out, std::array<float, hk::Shared::kHarm>* ph)
         {
             const float* d = t != nullptr ? t->data.data() : hk::WaveTables::get().rawData();
             const int F = t != nullptr ? t->frames : hk::WaveTables::kFrames, N = hk::WaveTables::N;
@@ -521,16 +521,17 @@ struct HarmonicEditor : Component, Timer
             {
                 double re = 0, im = 0; for (int n = 0; n < N; ++n) { const double w = 6.283185307179586 * k * n / N; re += cyc[n] * std::cos(w); im += cyc[n] * std::sin(w); }
                 out[(size_t) k - 1] = (float) std::sqrt(re * re + im * im);
+                if (ph != nullptr) { double a = std::atan2(-im, re) / 6.283185307179586 + 0.25; a -= std::floor(a + 0.5); (*ph)[(size_t) k - 1] = (float) a; }   // fase en vueltas; una senoide pura = 0
             }
         };
-        analyse(o, spec); analyse(orig, specO);
+        analyse(o, spec, &specPh); analyse(orig, specO, nullptr);
         float mx = 1.0e-9f; for (float v : specO) mx = jmax(mx, v);   // escala comun: el armonico mas fuerte del original = 100 %
         for (auto& v : spec) v /= mx; for (auto& v : specO) v /= mx;
     }
     explicit HarmonicEditor(hk::Shared& s) : shared(s) { startTimerHz(20); setMouseCursor(MouseCursor::CrosshairCursor); }
     void setOsc(int o) { osc = jlimit(0, 2, o); repaint(); }
     Rectangle<float> area() const { return getLocalBounds().toFloat().reduced(34.f, 12.f).withTrimmedBottom(14.f); }
-    void timerCallback() override { if (dirty) { dirty = false; shared.applyHarm(osc); } if (isShowing() && !phaseMode) { const void* t0 = specTab; const float p0 = specPos; updateSpec(); if (t0 != specTab || p0 != specPos) repaint(); } }
+    void timerCallback() override { if (dirty) { dirty = false; shared.applyHarm(osc); } if (isShowing()) { const void* t0 = specTab; const float p0 = specPos; updateSpec(); if (t0 != specTab || p0 != specPos) repaint(); } }
     void edit(Point<float> p, bool first)
     {
         const auto a = area(); const float bw = a.getWidth() / (float) hk::Shared::kHarm;
@@ -569,6 +570,16 @@ struct HarmonicEditor : Component, Timer
             const bool changed = std::abs(ph) > 1.0e-3f, hov = k == hoverBar;
             g.setColour(oc.withAlpha(hov ? 1.f : changed ? 0.9f : 0.3f)); g.fillRoundedRectangle(b.withHeight(jmax(2.f, b.getHeight())), 2.f);
             g.setColour(col::dim); g.drawText(String(k + 1), Rectangle<float>(a.getX() + (float) k * bw, a.getBottom() + 1.f, bw, 12.f), Justification::centred);
+        }
+        {   // fase real de cada armonico del sonido actual (solo si tiene energia)
+            for (int k = 0; k < hk::Shared::kHarm; ++k)
+            {
+                if (spec[(size_t) k] < 0.03f) continue;
+                const float x = a.getX() + ((float) k + 0.5f) * bw, y = cy - specPh[(size_t) k] * a.getHeight();
+                g.setColour(Colours::white.withAlpha(0.25f)); g.fillEllipse(x - 6.f, y - 6.f, 12.f, 12.f);
+                g.setColour(Colours::white); g.fillEllipse(x - 3.f, y - 3.f, 6.f, 6.f);
+            }
+            g.setColour(col::dim); g.setFont(Font(FontOptions(10.f))); g.drawText("white dots = real phase of the sound now", getLocalBounds().reduced(8, 3), Justification::topRight);
         }
         if (hoverBar >= 0) { g.setColour(col::text); g.setFont(Font(FontOptions(12.f, Font::bold))); g.drawText("Harmonic " + String(hoverBar + 1) + " phase:  " + String((int) std::lround(shared.harmPh[osc][hoverBar] * 360.f)) + " deg", Rectangle<float>(a.getX() + 6.f, r.getY() + 2.f, 260.f, 14.f), Justification::centredLeft); }
     }
