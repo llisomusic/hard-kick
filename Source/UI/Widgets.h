@@ -160,12 +160,14 @@ struct SpectrumView : Component, Timer
             out[i] = db > out[i] ? db : out[i] - 1.2f;
         }
     }
+    bool gotSignal = false;
     void timerCallback() override
     {
         if (!isShowing()) return;
         const int pos = proc.scopePos.load(std::memory_order_acquire);
         if (mode != 1) analyse(proc.scope, pos, sm);
         if (mode != 0) analyse(proc.scopeSide, pos, sm2);
+        if (!gotSignal) for (float v : sm) if (v > -80.f) { gotSignal = true; break; }
         repaint();
     }
     Path makePath(const std::array<float, 2048>& a, Rectangle<float> r) const
@@ -191,6 +193,7 @@ struct SpectrumView : Component, Timer
             g.setColour(col::line);
             for (float f : { 50.f, 100.f, 200.f, 500.f, 1000.f, 2000.f, 5000.f, 10000.f }) g.drawVerticalLine((int) freqToX(f, r.getWidth()), 0.f, r.getHeight());
         }
+        if (!gotSignal && drawBackground) { g.setColour(col::dim); g.setFont(Font(FontOptions(13.f))); g.drawText("Press KICK (top bar) or play a note to see the spectrum here", getLocalBounds(), Justification::centred); }
         if (mode != 1) { auto p = makePath(sm, r); g.setColour(col::accent2.withAlpha(0.22f)); g.fillPath(p); g.setColour(col::accent2.withAlpha(0.85f)); g.strokePath(p, PathStrokeType(1.2f)); }
         if (mode != 0) { auto p = makePath(sm2, r); g.setColour(col::accent.withAlpha(0.22f)); g.fillPath(p); g.setColour(col::accent.withAlpha(0.9f)); g.strokePath(p, PathStrokeType(1.2f)); }
         if (mode == 2 && drawBackground)
@@ -220,14 +223,16 @@ struct ScopeView : Component, Timer
             tmp[(size_t) i] = proc.scope[(size_t) ((pos + i) % HardKickProcessor::kScopeSize)].load(std::memory_order_relaxed);
             pk = jmax(pk, std::abs(tmp[(size_t) i]));
         }
-        if (pk > 1.0e-4f) { snap.swap(tmp); repaint(); }
+        if (pk > 1.0e-4f) { snap.swap(tmp); gotSignal = true; repaint(); }
     }
+    bool gotSignal = false;
 
     void paint(Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
         g.setColour(col::panel2); g.fillRoundedRectangle(r, 5.f);
         g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth());
+        if (!gotSignal) { g.setColour(col::dim); g.setFont(Font(FontOptions(13.f))); g.drawText("Press KICK (top bar) or play a note to see the waveform here", getLocalBounds().withTrimmedBottom(getHeight() / 2 + 8), Justification::centredBottom); }
         // buscar el inicio del kick (primer valor significativo) para alinear la vista
         size_t start = 0;
         for (size_t i = 0; i < snap.size(); ++i) if (std::abs(snap[i]) > 0.01f) { start = i > 8 ? i - 8 : 0; break; }
