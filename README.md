@@ -53,6 +53,7 @@ Linux necesita: libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcurs
 - **Pestaña WAVE** (como en Serum): cascada 3D de la wavetable, editor de **24 armónicos** (nivel y **fase**), perfiles rápidos (Odd/Even/Saw/Square/Soften/Brighten/Random), **dibujo a mano alzada** de la forma de onda con deshacer/rehacer (Ctrl+Z), importar y **guardar wavetables** (WAV 32-bit float) y **analizador de espectro** real (actual frente a original).
 - **Unison**: 7 tipos de detune (Classic, Exponential, Fifths, Inverse, Octaves, Random, Supersaw) en ADVANCED de cada oscilador.
 - **Filtros**: visor interactivo (arrastra el punto: X = cutoff, Y = resonancia; doble clic = valores por defecto), rejilla con dB y Hz, sin línea plana en la zona eliminada; botones de fuente con el color de cada oscilador.
+- **Exportación**: calidad Standard o **High quality** (render a 2x y diezmado con FIR de fase lineal). El botón DRAG usa las mismas opciones que Export WAV.
 - **Voz**: SAME HIT (el ruido suena idéntico en cada golpe), **Glide** (portamento) y **LEGATO** en modo MONO.
 - **Calidad de sonido**: oversampling en Saturator (4x), MbDist (2x), Layer (4x) y Distortion (2x por defecto); PolyBLEP en las ráfagas Saw/Square del Transient; Noise HP/LP de 12 dB/oct; todos los parámetros de FX se limitan a su rango.
 - **Interfaz 3D**: knobs con relieve, doble clic = valor por defecto, Shift/Ctrl + arrastre = ajuste fino.
