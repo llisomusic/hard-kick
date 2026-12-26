@@ -232,7 +232,8 @@ struct IntroOverlay : Component
             { "6. LFOs", "Press + to add an LFO (up to eight, scroll down to see them all). Pick a shape, set the rate (or BPM sync) and drag its coloured circle (top right of the LFO) onto any knob. Macros are on the right.", 3, { 0.f, 0.07f, 1.f, 0.9f } },
             { "7. Matrix", "Everything you drag onto a knob also shows up here, where you can fine-tune sources, destinations and amounts. Done! Replay this tour with the ? button.", 4, { 0.f, 0.07f, 1.f, 0.9f } },
             { "8. Effects", "Unlimited FX chain, listed alphabetically in the Add menu: drag to reorder, B = bypass. Distortion (with Zero Square), OTT, compressors, reverbs, convolver with kick tails, delays, Hyper / Dimension, 8-band EQ and more. Turn on ENV in any FX to draw when it is active after the note starts.", 5, { 0.f, 0.07f, 0.26f, 0.9f } },
-            { "9. Master", "Utility, Inflator (soft clipper to get louder), limiter (off by default), oscilloscope, Mid/Side spectrum and kick analysis: note, LUFS, peak and length.", 6, { 0.f, 0.07f, 1.f, 0.9f } } };
+            { "9. Master", "Utility, Inflator (soft clipper to get louder), limiter (off by default), oscilloscope, Mid/Side spectrum and kick analysis: note, LUFS, peak and length.", 6, { 0.f, 0.07f, 1.f, 0.9f } } ,
+            { "10. Wave tab", "Like Serum: a 3D view of the wavetable and 24 harmonics you can raise, lower or remove. PHASE rotates each harmonic, DRAW WAVE lets you paint your own cycle (Ctrl+Z undoes), and you can import or save wavetables. The white line is the real spectrum of the sound.", 8, { 0.f, 0.07f, 1.f, 0.9f } } };
         for (auto* b : { &prev, &next, &skip }) addAndMakeVisible(*b);
         prev.onClick = [this] { go(cur - 1); };
         next.onClick = [this] { if (cur + 1 >= (int) steps.size()) setVisible(false); else go(cur + 1); };
