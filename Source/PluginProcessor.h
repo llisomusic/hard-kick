@@ -64,6 +64,7 @@ public:
         float fadeMs = 8.f;         // fundido final
         bool removeDc = true;
         int note = -1;              // -1 = nota fija (Fixed Note)
+        bool hq = false;            // alta calidad: renderiza al doble de frecuencia de muestreo y baja con un FIR de fase lineal
     };
     struct KickAnalysis
     {
@@ -152,6 +153,7 @@ private:
     hk::KMeter kmeter;
     juce::MemoryBlock abSlot[2]; int abCur = 0;
     bool renderKickBuffer(const ExportOptions& o, juce::AudioBuffer<float>& out, int& total);
+    bool renderKickCore(const ExportOptions& o, juce::AudioBuffer<float>& out, int& total, bool keepSuspended);
     juce::int64 noteSamples = (juce::int64) 1 << 40;   // muestras desde el ultimo note-on (hilo de audio)
     double sr = 44100.0;
     int maxBlock = 512, currentProgram = 0;

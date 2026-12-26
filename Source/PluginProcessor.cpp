@@ -886,6 +886,46 @@ void HardKickProcessor::removeMod(int slot)
 
 bool HardKickProcessor::renderKickBuffer(const ExportOptions& o, juce::AudioBuffer<float>& out, int& total)
 {
+    if (!o.hq) return renderKickCore(o, out, total, false);
+    if (!prepared) prepareToPlay(sr, 512);
+    const double sr0 = sr; const int mb = maxBlock;
+    suspendProcessing(true);
+    prepareToPlay(sr0 * 2.0, mb);   // todo el motor y los FX se reconfiguran a 2x
+    juce::AudioBuffer<float> big; int tot2 = 0;
+    const bool ok = renderKickCore(o, big, tot2, true);
+    prepareToPlay(sr0, mb); doReset(); noteSamples = (juce::int64) 1 << 40;
+    suspendProcessing(false);
+    if (!ok) return false;
+    // diezmado 2:1 con FIR de fase lineal (sinc con ventana Blackman, 255 puntos, corte 0.45 * sr0)
+    constexpr int taps = 255, half = taps / 2; static std::vector<float> h;
+    if (h.empty())
+    {
+        h.resize(taps); double sum = 0; const double fc = 0.45 / 2.0;   // ciclos/muestra a 2x
+        for (int i = 0; i < taps; ++i)
+        {
+            const double n = i - half, w = 0.42 - 0.5 * std::cos(2.0 * juce::MathConstants<double>::pi * i / (taps - 1)) + 0.08 * std::cos(4.0 * juce::MathConstants<double>::pi * i / (taps - 1));
+            const double s = n == 0 ? 2.0 * fc : std::sin(2.0 * juce::MathConstants<double>::pi * fc * n) / (juce::MathConstants<double>::pi * n);
+            h[(size_t) i] = (float) (s * w); sum += h[(size_t) i];
+        }
+        for (auto& v : h) v = (float) (v / sum);
+    }
+    total = std::max(1, tot2 / 2);
+    out.setSize(2, total); out.clear();
+    for (int c = 0; c < 2; ++c)
+    {
+        const float* in = big.getReadPointer(c); float* d = out.getWritePointer(c);
+        for (int i = 0; i < total; ++i)
+        {
+            const int centre = i * 2; float acc = 0.f;
+            for (int k = 0; k < taps; ++k) { const int idx = centre + k - half; if (idx >= 0 && idx < tot2) acc += h[(size_t) k] * in[idx]; }
+            d[i] = acc;
+        }
+    }
+    return true;
+}
+
+bool HardKickProcessor::renderKickCore(const ExportOptions& o, juce::AudioBuffer<float>& out, int& total, bool keepSuspended)
+{
     const int note = o.note >= 0 ? o.note : (int) *apvts.getRawParameterValue("g_root");
     const bool autoLen = o.lengthSec <= 0.f;
     const int maxTotal = (int) ((autoLen ? o.maxSec : o.lengthSec) * (float) sr);
@@ -917,7 +957,7 @@ bool HardKickProcessor::renderKickBuffer(const ExportOptions& o, juce::AudioBuff
     }
     doReset();
     noteSamples = (juce::int64) 1 << 40;
-    suspendProcessing(false);
+    if (!keepSuspended) suspendProcessing(false);
 
     total = autoLen ? std::min(pos, lastLoud + (int) (0.03 * sr)) : maxTotal;
     total = std::max(total, (int) (0.05 * sr));

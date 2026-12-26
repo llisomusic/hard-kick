@@ -700,6 +700,28 @@ int main()
         CHECK(l.first < 0.8 * n.first, "legato: la 2a nota reinicia la envolvente");
     }
 
+    // ------------------------------------------------------------ exportacion en alta calidad (render a 2x + diezmado)
+    {
+        HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512); q.applyFactoryPreset(4);   // Rawstyle Screech: mucho contenido armonico
+        auto ex = [&](bool hq)
+        {
+            HardKickProcessor::ExportOptions o; o.lengthSec = 0.8f; o.holdMs = 400.f; o.normalize = false; o.hq = hq; o.bits = 32;
+            const auto f = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(hq ? "hk_hq.wav" : "hk_std.wav");
+            const auto r = q.exportKick(f, o); double rms = 0; int n = 0, nan = 0;
+            if (r.ok) { juce::AudioFormatManager fm; fm.registerBasicFormats(); std::unique_ptr<juce::AudioFormatReader> rd(fm.createReaderFor(f)); if (rd) { juce::AudioBuffer<float> b(1, (int) rd->lengthInSamples); rd->read(&b, 0, (int) rd->lengthInSamples, 0, true, false); n = b.getNumSamples(); for (int i = 0; i < n; ++i) { const float v = b.getSample(0, i); if (!std::isfinite(v)) ++nan; rms += v * v; } rms = std::sqrt(rms / std::max(1, n)); if (std::abs((double) rd->sampleRate - sr) > 1.0) ++nan; } }
+            return std::make_tuple(r.ok, rms, nan, n);
+        };
+        const auto a = ex(false), b = ex(true);
+        const double dDb = 20.0 * std::log10((std::get<1>(b) + 1e-12) / (std::get<1>(a) + 1e-12));
+        std::printf("Export HQ: estandar rms %.4f (%d muestras), HQ rms %.4f (%d muestras), diferencia %.2f dB\n", std::get<1>(a), std::get<3>(a), std::get<1>(b), std::get<3>(b), dDb);
+        CHECK(std::get<0>(a) && std::get<0>(b), "export HQ: fallo al exportar");
+        CHECK(std::get<2>(a) == 0 && std::get<2>(b) == 0, "export HQ: NaN o frecuencia de muestreo incorrecta");
+        CHECK(std::abs(dDb) < 1.0, "export HQ: el nivel difiere demasiado del estandar (%.2f dB)", dDb);
+        CHECK(std::abs(std::get<3>(a) - std::get<3>(b)) <= 2, "export HQ: longitud distinta");
+        auto y = renderKick(q, sr, 36, 0.3); bool fin = true; for (float v : y) fin &= std::isfinite(v);
+        CHECK(fin, "export HQ: el motor queda mal tras exportar");
+    }
+
     // ------------------------------------------------------------ armonicos por oscilador + guardar wavetable
     {
         HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512);

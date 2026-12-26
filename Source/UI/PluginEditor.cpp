@@ -440,6 +440,8 @@ public:
         w->addComboBox("ch", { "Stereo", "Mono" }, "Channels");
         w->addTextEditor("fade", String(expOpts.fadeMs, 0), "Final fade-out in ms");
         w->addComboBox("dc", { "Remove DC offset", "Keep as is" }, "DC");
+        w->addComboBox("hq", { "Standard", "High quality (2x oversampled render)" }, "Render quality  (high = less aliasing, takes a bit longer)");
+        w->getComboBoxComponent("hq")->setSelectedItemIndex(expOpts.hq ? 1 : 0);
         w->getComboBoxComponent("bits")->setSelectedItemIndex(expOpts.bits == 16 ? 0 : (expOpts.bits == 24 ? 1 : 2));
         const float nd[] = { 0.f, -0.1f, -0.3f, -1.f, -3.f };
         int ni = 0; if (expOpts.normalize) for (int i = 1; i < 5; ++i) if (std::abs(nd[i] - expOpts.normDb) < 0.01f) ni = i;
@@ -461,6 +463,7 @@ public:
             o.normalize = ni2 > 0; o.normDb = nd2[jlimit(0, 4, ni2)];
             o.mono = w->getComboBoxComponent("ch")->getSelectedItemIndex() == 1;
             o.removeDc = w->getComboBoxComponent("dc")->getSelectedItemIndex() == 0;
+            o.hq = w->getComboBoxComponent("hq")->getSelectedItemIndex() == 1;
             sp->pickExportFile();
         }), true);
     }
