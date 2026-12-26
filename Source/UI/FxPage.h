@@ -786,6 +786,7 @@ struct FxPage : Component, Timer
     HardKickProcessor& proc;
     FxList list;
     Viewport vp;
+    std::vector<std::unique_ptr<TextButton>> quick;   // accesos rapidos cuando la cadena esta vacia
     TextButton addBtn { "+ ADD FX" }, saveChainBtn { "SAVE CHAIN..." }, chainsBtn { "CHAINS  v" };
     std::unique_ptr<FileChooser> chainChooser;
     static File chainDir() { return File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("FX Chains"); }
@@ -890,6 +891,13 @@ struct FxPage : Component, Timer
                 sp->list.refresh(); sp->list.selected = u; sp->rebuild();
             });
         };
+        for (int t : { (int) hk::FX_Dist, (int) hk::FX_Sat, (int) hk::FX_Clip, (int) hk::FX_Comp, (int) hk::FX_EQ, (int) hk::FX_Reverb, (int) hk::FX_Delay, (int) hk::FX_Layer })
+        {
+            auto b = std::make_unique<TextButton>(hk::fxName(t)); b->setTooltip("Add " + hk::fxName(t) + " to the chain");
+            Component::SafePointer<FxPage> sp(this);
+            b->onClick = [sp, t] { if (sp == nullptr) return; auto u = sp->proc.fx.add(t); sp->list.refresh(); sp->list.selected = u; sp->rebuild(); };
+            addChildComponent(*b); quick.push_back(std::move(b));
+        }
         startTimerHz(6);
         timerCallback();
     }
@@ -970,11 +978,24 @@ struct FxPage : Component, Timer
         auto r = getLocalBounds().reduced(4).withTrimmedLeft(290).toFloat();
         g.setColour(col::panel); g.fillRoundedRectangle(r, 6.f);
         g.setColour(col::line); g.drawRoundedRectangle(r.reduced(0.5f), 6.f, 1.f);
+        if (shown == nullptr)
+        {
+            auto c = r.reduced(20.f);
+            g.setColour(col::text); g.setFont(Font(FontOptions(20.f, Font::bold)));
+            g.drawText("Build your effects chain", c.withY(c.getCentreY() - 90.f).withHeight(28.f).toNearestInt(), Justification::centred);
+            g.setColour(col::dim); g.setFont(Font(FontOptions(13.f)));
+            g.drawFittedText("Start with one of these, or use  + ADD FX  for all of them. Effects run from top to bottom: drag them in the list to reorder.\nTip for hardstyle kicks: Distortion, then Clipper, then EQ.", c.withY(c.getCentreY() - 60.f).withHeight(48.f).reduced(40, 0).toNearestInt(), Justification::centred, 3);
+        }
     }
 
     void resized() override
     {
         auto r = getLocalBounds().reduced(4);
+        {   // accesos rapidos: 4 x 2, centrados en el panel derecho
+            const bool emptyNow = shown == nullptr; auto area = r.withTrimmedLeft(290).reduced(40, 0);
+            const int bw = jmin(150, area.getWidth() / 4 - 8), bh = 34; const int x0 = area.getCentreX() - (bw + 8) * 2 + 4, y0 = area.getCentreY() - 10;
+            for (size_t i = 0; i < quick.size(); ++i) { quick[i]->setVisible(emptyNow); quick[i]->setBounds(x0 + (int) (i % 4) * (bw + 8), y0 + (int) (i / 4) * (bh + 8), bw, bh); }
+        }
         auto left = r.removeFromLeft(280);
         addBtn.setBounds(left.removeFromTop(30).reduced(2, 0));
         { auto row = left.removeFromTop(26).reduced(2, 1); saveChainBtn.setBounds(row.removeFromLeft(row.getWidth() / 2).reduced(0, 0).withTrimmedRight(2)); chainsBtn.setBounds(row.withTrimmedLeft(2)); }
