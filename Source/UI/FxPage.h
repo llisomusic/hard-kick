@@ -296,7 +296,7 @@ struct FxParamsView : Component
         addAndMakeVisible(envBtn); addAndMakeVisible(envTime); addAndMakeVisible(envLbl);
         {
             static const char* nm[6] = { "OSC 1", "OSC 2", "OSC 3", "NOISE", "TRANSIENT", "SUB" };
-            addAndMakeVisible(srcLbl); srcLbl.setText("SOURCES that enter this effect:", dontSendNotification); srcLbl.setColour(Label::textColourId, col::text);
+            addAndMakeVisible(srcLbl); srcLbl.setText("SOURCES that enter this effect (switch on the ones you want):", dontSendNotification); srcLbl.setColour(Label::textColourId, col::text);
             for (int i = 0; i < 6; ++i)
             {
                 auto& b = srcBtn[i]; addAndMakeVisible(b); b.setButtonText(nm[i]); b.setClickingTogglesState(true);
@@ -887,7 +887,7 @@ struct FxPage : Component, Timer
             m.showMenuAsync(PopupMenu::Options().withTargetComponent(&addBtn), [sp](int r)
             {
                 if (sp == nullptr || r == 0) return;
-                auto u = sp->proc.fx.add(r - 1);
+                auto u = sp->proc.fx.add(r - 1); u->srcMask.store(0);   // un efecto nuevo empieza sin ninguna fuente enlazada
                 sp->list.refresh(); sp->list.selected = u; sp->rebuild();
             });
         };
@@ -895,7 +895,7 @@ struct FxPage : Component, Timer
         {
             auto b = std::make_unique<TextButton>(hk::fxName(t)); b->setTooltip("Add " + hk::fxName(t) + " to the chain");
             Component::SafePointer<FxPage> sp(this);
-            b->onClick = [sp, t] { if (sp == nullptr) return; auto u = sp->proc.fx.add(t); sp->list.refresh(); sp->list.selected = u; sp->rebuild(); };
+            b->onClick = [sp, t] { if (sp == nullptr) return; auto u = sp->proc.fx.add(t); u->srcMask.store(0); sp->list.refresh(); sp->list.selected = u; sp->rebuild(); };
             addChildComponent(*b); quick.push_back(std::move(b));
         }
         startTimerHz(6);

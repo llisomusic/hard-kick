@@ -1645,7 +1645,7 @@ public:
         sr = s; for (auto& d : dl) d.assign((size_t) (s * 0.06) + 8, 0.f);
         reset();
     }
-    void reset() override { for (auto& d : dl) std::fill(d.begin(), d.end(), 0.f); wp = 0; for (auto& a : rc) for (auto& b : a) b.reset(); for (auto& a : flt) for (auto& b : a) b.reset(); cnt = 0; hpS[0] = hpS[1] = lpS[0] = lpS[1] = 0.f; }
+    void reset() override { for (auto& d : dl) std::fill(d.begin(), d.end(), 0.f); wp = 0; for (auto& a : rc) for (auto& b : a) b.reset(); for (auto& a : flt) for (auto& b : a) b.reset(); cnt = 0; hpS[0] = hpS[1] = lpS[0] = lpS[1] = 0.f; for (auto& a : exS) a[0] = a[1] = 0.f; }
     struct Prof { float low, high, mid, sat, even, tail; };
     static Prof profile(int k)
     {
@@ -1685,6 +1685,11 @@ public:
                     rc[c2][q].c = BiquadCoef::make(6, sr, juce::jlimit(30.f, 16000.f, root * std::exp2((float) iv[ch][q] / 12.f)), 0, 10.0 + res * 40.0);
                 nChord = nn;
             }
+            {   // el color de la paleta tambien limita DONDE caen los armonicos nuevos: oscuros = calidos (paso bajo bajo), claros = aire (solo agudos), vivos = presencia
+                const int g = k / 8; const float u = (float) (k % 8) / 7.f;
+                const float fc = g == 0 ? 1200.f + 900.f * u : g == 1 ? 3500.f + 1500.f * u : g == 2 ? 3000.f + 1500.f * u : juce::jlimit(2500.f, 9000.f, focus * 2.f);
+                exA = 1.f - std::exp(-6.2831853f * fc / (float) sr); exHp = (g == 1);
+            }
             hpA = 1.f - std::exp(-6.2831853f * std::max(400.f, focus * 0.6f) / (float) sr);
             lpA = 1.f - std::exp(-6.2831853f * juce::jlimit(2000.f, 12000.f, focus * 2.5f) / (float) sr);
             cnt = 1;   // coeficientes al dia en cada bloque
@@ -1703,7 +1708,9 @@ public:
                 const float d = y * (1.f + sat * depth * 5.f);
                 const float shaped = pf.even * (d * std::abs(d) / (1.f + std::abs(d)) ) * 1.5f + (1.f - pf.even) * (fastTanh(d) - d * 0.f);
                 hpS[c] += hpA * (shaped - hpS[c]);
-                const float exc = shaped - hpS[c];
+                float exc = shaped - hpS[c];
+                exS[c][0] += exA * (exc - exS[c][0]); exS[c][1] += exA * (exS[c][0] - exS[c][1]);
+                exc = exHp ? exc - exS[c][1] : exS[c][1];
                 y += exc * sat * depth * 0.8f;
                 if (chordOn) { float rs = 0.f; for (int q = 0; q < nChord; ++q) rs += rc[c][q].process(y); y += rs * res * (nChord > 1 ? 0.9f : 1.6f); }
                 else y += (flt[c][3].process(y) + 0.6f * flt[c][4].process(y)) * res * 1.6f;
@@ -1719,7 +1726,7 @@ public:
         wp = (wp + n) % len;
     }
 private:
-    double sr = 44100.0; std::vector<float> dl[2]; int wp = 0, cnt = 0; Biquad flt[2][5]; Biquad rc[2][4]; float hpS[2] {}, lpS[2] {}, hpA = 0.1f, lpA = 0.3f; bool chordOn = false; int nChord = 4;
+    double sr = 44100.0; std::vector<float> dl[2]; int wp = 0, cnt = 0; Biquad flt[2][5]; Biquad rc[2][4]; float hpS[2] {}, lpS[2] {}, exS[2][2] {}, hpA = 0.1f, lpA = 0.3f, exA = 0.2f; bool exHp = false, chordOn = false; int nChord = 4;
 };
 
 std::shared_ptr<FxUnit> makeOttUnit() { return std::make_shared<OttUnit>(FX_OTT); }
@@ -1800,6 +1807,9 @@ std::shared_ptr<FxUnit> FxUnit::create(int type)
         for (int i = 0; i < 13; ++i) if (i != 7) u->set(i, d[i]);
         u->envOn.store(true); u->envTime.store(350.f);
     }   // el Reverb Punch solo suena al inicio (curva editable)
+    // las distorsiones nunca procesan el Transient por defecto (bit 4): el click debe pasar limpio
+    if (type == FX_Dist || type == FX_Clip || type == FX_Sat || type == FX_MbDist || type == FX_Crush || type == FX_Decim || type == FX_Layer || type == FX_Shaper)
+        u->srcMask.store(63 & ~16);
     return u;
 }
 
@@ -2110,7 +2120,7 @@ juce::ValueTree FxChain::toValueTree() const
         n.setProperty("params", s, nullptr);
         { juce::String as; bool any = false; for (int i = 0; i < cnt; ++i) { const int a = u->assign[i].load(); as << a << " "; any |= a != 0; } if (any) n.setProperty("assign", as, nullptr); }
         if (u->extra.isNotEmpty()) n.setProperty("extra", u->extra, nullptr);
-        if (u->srcMask.load() != 63) n.setProperty("srcMask", u->srcMask.load(), nullptr);
+        n.setProperty("srcMask", u->srcMask.load(), nullptr);
         if (u->envOn.load()) { n.setProperty("envOn", true, nullptr); n.setProperty("envTime", u->envTime.load(), nullptr); n.setProperty("envCurve", u->envCurve.toString(), nullptr); }
         t.appendChild(n, nullptr);
     }
@@ -2134,7 +2144,7 @@ void FxChain::fromValueTree(const juce::ValueTree& t)
         if (oldOtt) u->set(10, 1.f);
         { const auto at = juce::StringArray::fromTokens(n.getProperty("assign").toString(), " ", ""); for (int i = 0; i < at.size() && i < kFxParams; ++i) u->assign[oldPunch ? fxPunchToReverbIndex(i) : oldOtt ? fxOttToCompIndex(i) : i].store(at[i].getIntValue()); }
         u->extra = n.getProperty("extra").toString(); u->restoreExtra();
-        if (n.hasProperty("srcMask")) u->srcMask.store((int) n.getProperty("srcMask") & 63);
+        u->srcMask.store(n.hasProperty("srcMask") ? ((int) n.getProperty("srcMask") & 63) : 63);   // proyectos antiguos sin la propiedad: todo enlazado, como antes
         if ((bool) n.getProperty("envOn")) { u->envOn.store(true); u->envTime.store((float) n.getProperty("envTime")); u->envCurve.fromString(n.getProperty("envCurve").toString()); }
         v->push_back(u);
     }

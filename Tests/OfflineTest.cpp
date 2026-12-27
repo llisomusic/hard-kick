@@ -286,6 +286,15 @@ int main()
         CHECK(df < ea * 1e-3, "Con mascara 0 el audio deberia pasar intacto");
         CHECK(et < ea * 0.1, "Excluir una fuente: el resto deberia seguir silenciado por el efecto");
         p.fx.clear(); p.setParamReal("fxa1", 0.f);
+        {   // valores por defecto: las distorsiones no procesan el Transient; un efecto sin fuentes no cambia el sonido
+            p.fx.clear(); p.doReset(); auto ref = renderKick(p, sr, 36, 0.3);
+            auto dd = p.fx.add(hk::FX_Dist); CHECK(!((dd->srcMask.load() >> 4) & 1), "Dist nuevo procesa el Transient por defecto");
+            auto rv = p.fx.add(hk::FX_Reverb); CHECK(rv->srcMask.load() == 63, "Reverb nuevo deberia tener todas las fuentes");
+            dd->srcMask.store(0); rv->srcMask.store(0); p.doReset(); auto none2 = renderKick(p, sr, 36, 0.3);
+            double dmax = 0; for (size_t q = 0; q < ref.size(); ++q) dmax = std::max(dmax, (double) std::abs(ref[q] - none2[q]));
+            CHECK(dmax < 1e-4, "un efecto sin fuentes enlazadas cambia el sonido (dif %.5f)", dmax);
+            p.fx.clear();
+        }
         auto v = p.fx.add(hk::FX_Dist); v->srcMask.store(0x1B);
         juce::MemoryBlock mb; p.getStateInformation(mb); p.fx.clear(); p.setStateInformation(mb.getData(), (int) mb.getSize());
         auto sn = p.fx.snapshot(); CHECK(sn.size() == 1 && sn[0]->srcMask.load() == 0x1B, "srcMask no se restaura");
@@ -1009,6 +1018,28 @@ int main()
             CHECK(fin, "NaN/inf (rate %.0f blk %d)", rate, blk);
             return std::pair<double, double>(sum / (total / rate) * 100.0, worst * 100.0);   // % CPU medio, % pico de bloque
         };
+        if (std::getenv("HK_CHROMA"))   // diagnostico: que cambia Chroma en el espectro de un kick (dB por banda, con/sin Chroma)
+        {
+            auto bands = [&](const std::vector<float>& x, double* e)
+            {
+                juce::dsp::FFT fft(15); std::vector<float> fd((size_t) 2 << 15, 0.f);
+                for (int k = 0; k < (1 << 15) && k < (int) x.size(); ++k) fd[(size_t) k] = x[(size_t) k] * (0.5f - 0.5f * std::cos(6.2831853f * (float) k / (float) (1 << 15)));
+                fft.performFrequencyOnlyForwardTransform(fd.data());
+                for (int b = 0; b < 5; ++b) e[b] = 1e-12;
+                for (int k = 1; k < (1 << 14); ++k) { const double fr = k * sr / (double) (1 << 15), v = (double) fd[(size_t) k] * fd[(size_t) k]; e[fr < 120 ? 0 : fr < 500 ? 1 : fr < 2000 ? 2 : fr < 8000 ? 3 : 4] += v; }
+            };
+            HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 512); q.prepareToPlay(sr, 512); q.setParamReal("m_limit", 0.f);
+            q.fx.clear(); { auto d0 = q.fx.add(hk::FX_Dist); hk::fxApplyPreset(*d0, 8); d0->srcMask.store(63); } q.doReset(); auto base = renderKick(q, sr, 36, 0.8); double e0[5]; bands(base, e0);
+            std::printf("CHROMA (dB vs sin FX)   <120   120-500  500-2k  2k-8k   >8k\n");
+            const int ks[] = { 0, 3, 5, 8, 11, 15, 16, 20, 24, 27, 29, 31 };
+            for (int k : ks)
+            {
+                q.fx.clear(); { auto d0 = q.fx.add(hk::FX_Dist); hk::fxApplyPreset(*d0, 8); d0->srcMask.store(63); } auto u = q.fx.add(hk::FX_Chroma); u->srcMask.store(63); u->set(0, (float) k); q.doReset();
+                auto y = renderKick(q, sr, 36, 0.8); double e1[5]; bands(y, e1);
+                std::printf("  %-22s", hk::fxParams(hk::FX_Chroma)[0].choices[(size_t) k].toRawUTF8()); for (int b = 0; b < 5; ++b) std::printf(" %6.1f", 10 * std::log10(e1[b] / e0[b])); std::printf("\n");
+            }
+            return 0;
+        }
         if (const char* it = std::getenv("HK_DESTR"))   // diagnostico: repetir el destructor de Delay (patron 3) N veces
         {
             const int n = std::atoi(it); int bad = 0; const int t = hk::FX_Delay; const auto& ps = hk::fxParams(t);
