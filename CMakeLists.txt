@@ -28,7 +28,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/PluginEditor.cpp")
     Source/UI/PluginEditor.cpp)
 
   juce_add_plugin(HardKick
-    COMPANY_NAME "GetAKick"
+    COMPANY_NAME "llisomusic"
+    ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/installer/assets/logo.png"
     PLUGIN_MANUFACTURER_CODE Hkdv
     PLUGIN_CODE Hk01
     IS_SYNTH TRUE
