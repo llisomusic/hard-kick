@@ -1132,7 +1132,7 @@ struct GlobalPage : Component
     Panel panel { "GLOBAL" };
     TextButton panic { "PANIC  -  stop all sound" }, tour { "Replay introduction tour" }, folder { "Open presets folder" }, wizard { "Kick wizard..." }, sz[6];
     std::function<void()> onWizard;
-    Label szLbl, note, srcLbl; std::unique_ptr<DragHandle> hVel, hKey, hRnd;
+    Label szLbl, note, srcLbl, srcHelp; std::unique_ptr<DragHandle> hVel, hKey, hRnd;
     std::function<void()> onPanic, onTour; std::function<void(int)> onSize, onSkin;
     ComboBox skinBox; Label skinLbl;
     explicit GlobalPage(HardKickProcessor& p)
@@ -1140,6 +1140,7 @@ struct GlobalPage : Component
         hVel = std::make_unique<DragHandle>(p, hk::S_Vel, "VELOCITY"); hKey = std::make_unique<DragHandle>(p, hk::S_Key, "KEY"); hRnd = std::make_unique<DragHandle>(p, hk::S_Rand, "RANDOM");
         for (auto* h : { hVel.get(), hKey.get(), hRnd.get() }) panel.addAndMakeVisible(*h);
         srcLbl.setText("EXTRA MODULATION SOURCES  (drag onto any knob)", dontSendNotification); srcLbl.setColour(Label::textColourId, col::dim); panel.addAndMakeVisible(srcLbl);
+        srcHelp.setText("VELOCITY = how hard the note is played  |  KEY = pitch of the note  |  RANDOM = a new random value on every note", dontSendNotification); srcHelp.setColour(Label::textColourId, col::dim.darker(0.1f)); srcHelp.setFont(Font(FontOptions(12.f))); panel.addAndMakeVisible(srcHelp);
         addAndMakeVisible(panel);
         const char* n[] = { "50%", "75%", "100%", "125%", "150%", "200%" };
         for (int i = 0; i < 6; ++i) { sz[i].setButtonText(n[i]); panel.addAndMakeVisible(sz[i]); sz[i].onClick = [this, i] { if (onSize) onSize(i); }; }
@@ -1169,7 +1170,7 @@ struct GlobalPage : Component
         auto row2 = r.removeFromTop(36); tour.setBounds(row2.removeFromLeft(220).reduced(2)); folder.setBounds(row2.removeFromLeft(220).reduced(2)); wizard.setBounds(row2.removeFromLeft(220).reduced(2));
         r.removeFromTop(24); srcLbl.setBounds(r.removeFromTop(20));
         auto row3 = r.removeFromTop(36); hVel->setBounds(row3.removeFromLeft(140).reduced(2)); hKey->setBounds(row3.removeFromLeft(140).reduced(2)); hRnd->setBounds(row3.removeFromLeft(140).reduced(2));
-        r.removeFromTop(24); note.setBounds(r.removeFromTop(24));
+        r.removeFromTop(4); srcHelp.setBounds(r.removeFromTop(20)); r.removeFromTop(24); note.setBounds(r.removeFromTop(24));
     }
 };
 

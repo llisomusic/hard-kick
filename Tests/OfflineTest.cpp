@@ -1009,6 +1009,26 @@ int main()
             CHECK(fin, "NaN/inf (rate %.0f blk %d)", rate, blk);
             return std::pair<double, double>(sum / (total / rate) * 100.0, worst * 100.0);   // % CPU medio, % pico de bloque
         };
+        if (const char* it = std::getenv("HK_DESTR"))   // diagnostico: repetir el destructor de Delay (patron 3) N veces
+        {
+            const int n = std::atoi(it); int bad = 0; const int t = hk::FX_Delay; const auto& ps = hk::fxParams(t);
+            for (int k = 0; k < n; ++k)
+            {
+                HardKickProcessor q; q.setPlayConfigDetails(0, 2, sr, 256); q.prepareToPlay(sr, 256); q.fx.clear();
+                auto u = q.fx.add(t);
+                auto apply = [&](int mode) { for (int pi = 0; pi < (int) ps.size(); ++pi) { const auto& inf = ps[(size_t) pi]; const bool hi = mode == 1 || (mode == 2 && (pi & 1)) || (mode == 3 && !(pi & 1)); u->set(pi, hi ? inf.mx : inf.mn); } };
+                q.doReset(); juce::AudioBuffer<float> buf(2, 256); double pk = 0; int firstBlk = -1;
+                for (int b = 0; b < 120; ++b)
+                {
+                    juce::MidiBuffer midi; if (b % 40 == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 36, 1.f), 0); if (b == 70) midi.addEvent(juce::MidiMessage::allNotesOff(1), 0);
+                    if (b % 7 == 0) apply((b / 7) % 4);
+                    q.processBlock(buf, midi);
+                    for (int c = 0; c < 2; ++c) for (int i = 0; i < 256; ++i) { const double v = std::abs(buf.getSample(c, i)); if (v > pk) pk = v; if (v > 2000 && firstBlk < 0) firstBlk = b; }
+                }
+                if (pk > 2000.0) { ++bad; std::printf("  rep %d: pico %.3g en bloque %d\n", k, pk, firstBlk); }
+            }
+            std::printf("HK_DESTR: %d/%d malos\n", bad, n); return bad ? 1 : 0;
+        }
         if (const char* it = std::getenv("HK_STRESS32"))   // diagnostico: repetir el caso de 30 FX con bloques de 32 muestras
         {
             int bad = 0; const int n = std::atoi(it);

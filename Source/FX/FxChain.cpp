@@ -1031,8 +1031,8 @@ public:
         float* io[2] = { L, R };
         auto rd = [&](int c, float dly)
         {
-            float rp = (float) w - dly; while (rp < 0.f) rp += (float) len;
-            const int i0 = (int) rp; const int i1 = (i0 + 1) % len; const float fr = rp - (float) i0;
+            float rp = (float) w - dly; while (rp < 0.f) rp += (float) len; if (rp >= (float) len) rp -= (float) len; if (rp < 0.f) rp = 0.f;
+            const int i0 = std::min((int) rp, len - 1); const int i1 = (i0 + 1) % len; const float fr = rp - (float) i0;
             return buf[c][(size_t) i0] + (buf[c][(size_t) i1] - buf[c][(size_t) i0]) * fr;
         };
         for (int i = 0; i < n; ++i)
@@ -1099,8 +1099,8 @@ public:
             {
                 const float lfo = std::sin(6.2831853f * (ph + (c == 1 ? st : 0.f)));
                 const float dly = std::max(1.f, base * (1.f + depth * 0.8f * lfo));
-                float rp = (float) w - dly; if (rp < 0.f) rp += (float) len;
-                const int i0 = (int) rp; const int i1 = (i0 + 1) % len; const float fr = rp - (float) i0;
+                float rp = (float) w - dly; if (rp < 0.f) rp += (float) len; if (rp >= (float) len) rp -= (float) len; if (rp < 0.f) rp = 0.f;
+                const int i0 = std::min((int) rp, len - 1); const int i1 = (i0 + 1) % len; const float fr = rp - (float) i0;
                 out[c] = buf[c][(size_t) i0] + (buf[c][(size_t) i1] - buf[c][(size_t) i0]) * fr;
             }
             for (int c = 0; c < 2; ++c)
@@ -1255,8 +1255,8 @@ public:
                 ph[v] += rate * (1.f + 0.07f * (float) v) / sr; if (ph[v] >= 1.f) ph[v] -= 1.f;
                 const float lfo = std::sin(6.2831853f * (ph[v] + (float) v / (float) nv));
                 const float dly = std::max(1.f, base * (0.6f + 0.1f * (float) v) + depth * lfo);
-                float rp = (float) w - dly; if (rp < 0.f) rp += (float) len;
-                const int i0 = (int) rp; const int i1 = (i0 + 1) % len; const float fr = rp - (float) i0;
+                float rp = (float) w - dly; if (rp < 0.f) rp += (float) len; if (rp >= (float) len) rp -= (float) len; if (rp < 0.f) rp = 0.f;
+                const int i0 = std::min((int) rp, len - 1); const int i1 = (i0 + 1) % len; const float fr = rp - (float) i0;
                 const float y = buf[0][(size_t) i0] + (buf[0][(size_t) i1] - buf[0][(size_t) i0]) * fr;
                 hl += y * gl[v]; hr += y * gr[v];
             }
@@ -1269,8 +1269,8 @@ public:
             for (int c = 0; c < 2; ++c)
             {
                 const float dd = std::max(1.f, (7.f + 2.5f * (c == 0 ? dl : dr)) * 0.001f * sr);
-                float rp = (float) w - dd; if (rp < 0.f) rp += (float) len;
-                const int i0 = (int) rp; const int i1 = (i0 + 1) % len; const float fr = rp - (float) i0;
+                float rp = (float) w - dd; if (rp < 0.f) rp += (float) len; if (rp >= (float) len) rp -= (float) len; if (rp < 0.f) rp = 0.f;
+                const int i0 = std::min((int) rp, len - 1); const int i1 = (i0 + 1) % len; const float fr = rp - (float) i0;
                 tap[c] = buf[1][(size_t) i0] + (buf[1][(size_t) i1] - buf[1][(size_t) i0]) * fr;
             }
             const float outL = sl + dim * (tap[0] * 0.7f - tap[1] * 0.3f), outR = sr_ + dim * (tap[1] * 0.7f - tap[0] * 0.3f);
@@ -1361,8 +1361,8 @@ public:
             {
                 float p = phase + 0.5f * (float) tap; if (p >= 1.f) p -= 1.f;
                 const float wn = std::sin(3.14159265f * p); const float g = wn * wn;
-                float rp = (float) w - p * W; while (rp < 0.f) rp += (float) len;
-                const int i0 = (int) rp; const float fr = rp - (float) i0; const int i1 = (i0 + 1) % len;
+                float rp = (float) w - p * W; while (rp < 0.f) rp += (float) len; if (rp >= (float) len) rp -= (float) len; if (rp < 0.f) rp = 0.f;
+                const int i0 = std::min((int) rp, len - 1); const float fr = rp - (float) i0; const int i1 = (i0 + 1) % len;
                 for (int c = 0; c < 2; ++c) y[c] += g * (buf[c][(size_t) i0] + (buf[c][(size_t) i1] - buf[c][(size_t) i0]) * fr);
             }
             phase += (1.f - ratio) / std::max(16.f, W); phase -= std::floor(phase);
