@@ -81,12 +81,14 @@ public:
         float fadeMs = 8.f;         // fundido final
         bool removeDc = true;
         int note = -1;              // -1 = nota fija (Fixed Note)
+        bool useLast = true;        // true: tono y velocidad de la ULTIMA nota tocada (lo que oyes); false: Fixed Note y velocidad maxima
         bool hq = false;            // alta calidad: renderiza al doble de frecuencia de muestreo y baja con un FIR de fase lineal
     };
     struct KickAnalysis
     {
         bool valid = false; float seconds = 0.f, peakDb = -100.f, lufsI = -100.f, lufsM = -100.f, f0 = 0.f, cents = 0.f; juce::String note;
     };
+    std::atomic<int> lastNote { -1 }; std::atomic<float> lastVel { 1.f };   // ultima nota tocada (hilo de audio) para exportar lo que se oyo
     KickAnalysis analyseKick();
     // Regenerar: guarda una copia del estado actual y crea una variacion parecida; undoRegenerate() vuelve atras
     void regenerate(float amount = 0.18f);

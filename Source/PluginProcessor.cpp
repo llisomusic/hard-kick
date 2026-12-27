@@ -158,7 +158,7 @@ void HardKickProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         const int evPos = std::min(n, std::max(pos, meta.samplePosition));
         if (evPos > pos) { stemPtrs(pos, useStems, sL, sR); engine.render(L + pos, R + pos, evPos - pos, useStems ? sL : nullptr, useStems ? sR : nullptr); pos = evPos; }
         const auto msg = meta.getMessage();
-        if (msg.isNoteOn()) { engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity()); fxCtx.note = msg.getNoteNumber(); noteSamples = -(juce::int64) evPos; }
+        if (msg.isNoteOn()) { lastNote.store(msg.getNoteNumber()); lastVel.store(msg.getFloatVelocity()); engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity()); fxCtx.note = msg.getNoteNumber(); noteSamples = -(juce::int64) evPos; }
         else if (msg.isNoteOff()) engine.noteOff(msg.getNoteNumber());
         else if (msg.isAllNotesOff() || msg.isAllSoundOff()) engine.allNotesOff();
     }
@@ -573,7 +573,7 @@ void HardKickProcessor::levelMatchPreset()
     setParamReal("m_gain", 0.f);   // medir siempre desde 0 dB (las variantes parten de un preset ya nivelado)
     // Igualar volumen entre presets: cambiar de preset no debe dar saltos de nivel (hasta 15 dB antes).
     {
-        ExportOptions o; o.lengthSec = 0.8f; o.holdMs = 400.f; o.removeDc = true; juce::AudioBuffer<float> b; int total = 0;
+        ExportOptions o; o.useLast = false; o.lengthSec = 0.8f; o.holdMs = 400.f; o.removeDc = true; juce::AudioBuffer<float> b; int total = 0;
         if (renderKickBuffer(o, b, total))
         {
             const int n = std::min(total, (int) (0.35 * sr)); double e = 0.0; float pk = 0.f;
@@ -926,7 +926,9 @@ bool HardKickProcessor::renderKickBuffer(const ExportOptions& o, juce::AudioBuff
 
 bool HardKickProcessor::renderKickCore(const ExportOptions& o, juce::AudioBuffer<float>& out, int& total, bool keepSuspended)
 {
-    const int note = o.note >= 0 ? o.note : (int) *apvts.getRawParameterValue("g_root");
+    const bool useLast = o.useLast && o.note < 0 && lastNote.load() >= 0;
+    const int note = o.note >= 0 ? o.note : useLast ? lastNote.load() : (int) *apvts.getRawParameterValue("g_root");
+    const float noteVel = useLast ? juce::jlimit(0.05f, 1.f, lastVel.load()) : 1.f;
     const bool autoLen = o.lengthSec <= 0.f;
     const int maxTotal = (int) ((autoLen ? o.maxSec : o.lengthSec) * (float) sr);
     if (maxTotal <= 0) return false;
@@ -940,7 +942,7 @@ bool HardKickProcessor::renderKickCore(const ExportOptions& o, juce::AudioBuffer
     while (pos < maxTotal)
     {
         const int c = std::min(256, maxTotal - pos);
-        if (!noteOn) { engine.noteOn(note, 1.f); fxCtx.note = note; noteSamples = 0; noteOn = true; }
+        if (!noteOn) { engine.noteOn(note, noteVel); fxCtx.note = note; noteSamples = 0; noteOn = true; }
         if (!noteOffDone && pos >= holdAt) { engine.noteOff(note); noteOffDone = true; }
         float* L = out.getWritePointer(0) + pos;
         float* R = out.getWritePointer(1) + pos;
@@ -981,7 +983,7 @@ float HardKickProcessor::setFxCompare(bool on)
     if (on == fxCompare.load()) return juce::Decibels::gainToDecibels(compareGain.load());
     auto rms = [this]
     {
-        ExportOptions o; o.lengthSec = 0.8f; o.holdMs = 400.f; o.removeDc = false; juce::AudioBuffer<float> b; int total = 0;
+        ExportOptions o; o.useLast = false; o.lengthSec = 0.8f; o.holdMs = 400.f; o.removeDc = false; juce::AudioBuffer<float> b; int total = 0;
         if (!renderKickBuffer(o, b, total)) return 0.0;
         double e = 0; for (int c = 0; c < 2; ++c) { const float* d = b.getReadPointer(c); for (int i = 0; i < total; ++i) e += (double) d[i] * d[i]; }
         return std::sqrt(e / (2.0 * std::max(1, total)));
@@ -1090,7 +1092,7 @@ bool HardKickProcessor::undoRegenerate()
 HardKickProcessor::KickAnalysis HardKickProcessor::analyseKick()
 {
     KickAnalysis a;
-    ExportOptions o; o.lengthSec = 0.f; o.maxSec = 40.f; o.normalize = false; o.removeDc = false; o.fadeMs = 0.f;
+    ExportOptions o; o.useLast = false; o.lengthSec = 0.f; o.maxSec = 40.f; o.normalize = false; o.removeDc = false; o.fadeMs = 0.f;
     juce::AudioBuffer<float> buf; int total = 0;
     if (!renderKickBuffer(o, buf, total)) return a;
     const float pk = buf.getMagnitude(0, total);

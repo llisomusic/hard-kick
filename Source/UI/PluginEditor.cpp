@@ -440,6 +440,12 @@ public:
         w->addComboBox("ch", { "Stereo", "Mono" }, "Channels");
         w->addTextEditor("fade", String(expOpts.fadeMs, 0), "Final fade-out in ms");
         w->addComboBox("dc", { "Remove DC offset", "Keep as is" }, "DC");
+        {
+            const int ln = proc.lastNote.load();
+            w->addComboBox("pn", { "Last note I played" + (ln >= 0 ? String(" (") + MidiMessage::getMidiNoteName(ln, true, true, 3) + ", vel " + String((int) std::lround(proc.lastVel.load() * 127.f)) + ")" : String(" (none yet - uses Fixed Note)")), "Fixed Note (" + MidiMessage::getMidiNoteName((int) *proc.apvts.getRawParameterValue("g_root"), true, true, 3) + ", max velocity)" },
+                           "Pitch and velocity  (what you hear when you play it vs a fixed reference)");
+            w->getComboBoxComponent("pn")->setSelectedItemIndex(expOpts.useLast ? 0 : 1);
+        }
         w->addComboBox("hq", { "Standard", "High quality (2x oversampled render)" }, "Render quality  (high = less aliasing, takes a bit longer)");
         w->getComboBoxComponent("hq")->setSelectedItemIndex(expOpts.hq ? 1 : 0);
         w->getComboBoxComponent("bits")->setSelectedItemIndex(expOpts.bits == 16 ? 0 : (expOpts.bits == 24 ? 1 : 2));
@@ -464,6 +470,7 @@ public:
             o.mono = w->getComboBoxComponent("ch")->getSelectedItemIndex() == 1;
             o.removeDc = w->getComboBoxComponent("dc")->getSelectedItemIndex() == 0;
             o.hq = w->getComboBoxComponent("hq")->getSelectedItemIndex() == 1;
+            o.useLast = w->getComboBoxComponent("pn")->getSelectedItemIndex() == 0;
             sp->pickExportFile();
         }), true);
     }

@@ -1018,6 +1018,55 @@ int main()
             CHECK(fin, "NaN/inf (rate %.0f blk %d)", rate, blk);
             return std::pair<double, double>(sum / (total / rate) * 100.0, worst * 100.0);   // % CPU medio, % pico de bloque
         };
+        if (std::getenv("HK_EXPCMP"))   // diagnostico: exportar vs tocar en vivo (Init preset): correlacion y diferencias
+        {
+            HardKickProcessor q; q.setPlayConfigDetails(0, 2, 44100.0, 512); q.prepareToPlay(44100.0, 512); q.setParamReal("m_limit", 1.f);
+            const int fixedNote = 36; q.doReset(); auto live = renderKick(q, 44100.0, fixedNote, 0.5);
+            HardKickProcessor::ExportOptions o; o.normalize = false; o.fadeMs = 0.f; o.removeDc = false; o.note = fixedNote; o.lengthSec = 0.5f;
+            auto ef = outDir.getChildFile("expcmp.wav"); q.exportKick(ef, o); juce::AudioBuffer<float> eb; int tot = 0; { juce::WavAudioFormat wf; std::unique_ptr<juce::AudioFormatReader> rd(wf.createReaderFor(ef.createInputStream().release(), true)); if (rd) { tot = (int) rd->lengthInSamples; eb.setSize(2, tot); rd->read(&eb, 0, tot, 0, true, true); if (rd->numChannels < 2) eb.copyFrom(1, 0, eb, 0, 0, tot); } }
+            double num = 0, da = 0, db = 0, mx = 0, pl = 0, pe = 0; const int n = std::min((int) live.size(), tot);
+            for (int i = 0; i < n; ++i) { const double a = live[(size_t) i], b = 0.5 * (eb.getSample(0, i) + eb.getSample(1, i)); num += a * b; da += a * a; db += b * b; mx = std::max(mx, std::abs(a - b)); pl = std::max(pl, std::abs(a)); pe = std::max(pe, std::abs(b)); }
+            std::printf("EXPCMP n=%d corr=%.5f rmsLive=%.4f rmsExp=%.4f maxDiff=%.4f peakLive=%.3f peakExp=%.3f\n", n, num / std::sqrt(da * db + 1e-20), std::sqrt(da / n), std::sqrt(db / n), mx, pl, pe);
+            for (int i = 0; i < 6; ++i) std::printf("  i=%d live=%.4f exp=%.4f\n", i * 400, live[(size_t) (i * 400)], 0.5 * (eb.getSample(0, i * 400) + eb.getSample(1, i * 400)));
+            return 0;
+        }
+        {   // exportar = lo que oyes: tras tocar una nota distinta de Fixed Note, el export por defecto usa esa nota y velocidad
+            HardKickProcessor q; q.setPlayConfigDetails(0, 2, 44100.0, 512); q.prepareToPlay(44100.0, 512); q.setParamReal("m_limit", 1.f);
+            q.doReset(); juce::AudioBuffer<float> b2(2, 512); juce::MidiBuffer m; m.addEvent(juce::MidiMessage::noteOn(1, 41, (juce::uint8) 80), 0); q.processBlock(b2, m);
+            CHECK(q.lastNote.load() == 41, "lastNote no se registra");
+            HardKickProcessor::ExportOptions o; o.normalize = false; o.fadeMs = 0.f; o.removeDc = false; o.lengthSec = 0.4f;
+            auto fa = outDir.getChildFile("exp_last.wav"), fb = outDir.getChildFile("exp_fixed.wav");
+            q.exportKick(fa, o); o.useLast = false; q.exportKick(fb, o);
+            auto rdw = [&](const juce::File& f) { juce::WavAudioFormat wf; std::unique_ptr<juce::AudioFormatReader> r(wf.createReaderFor(f.createInputStream().release(), true)); juce::AudioBuffer<float> bb(2, (int) r->lengthInSamples); r->read(&bb, 0, (int) r->lengthInSamples, 0, true, true); return bb; };
+            auto A = rdw(fa), Bf = rdw(fb);
+            q.doReset(); q.setParamReal("m_limit", 1.f); std::vector<float> liveRef;
+            juce::AudioBuffer<float> bl(2, 512); for (int pos = 0; pos < (int) (0.4 * 44100.0); pos += 512) { juce::MidiBuffer mm; if (pos == 0) mm.addEvent(juce::MidiMessage::noteOn(1, 41, (juce::uint8) 80), 0); q.processBlock(bl, mm); for (int i = 0; i < 512; ++i) liveRef.push_back(0.5f * (bl.getSample(0, i) + bl.getSample(1, i))); }
+            double nAB = 0, aa = 0, bb2 = 0, nFB = 0, ff = 0; const int n = std::min((int) liveRef.size(), A.getNumSamples());
+            for (int i = 0; i < n; ++i) { const double x = liveRef[(size_t) i], y = 0.5 * (A.getSample(0, i) + A.getSample(1, i)), z = 0.5 * (Bf.getSample(0, i) + Bf.getSample(1, i)); nAB += x * y; aa += x * x; bb2 += y * y; nFB += x * z; ff += z * z; }
+            const double cL = nAB / std::sqrt(aa * bb2 + 1e-20), cF = nFB / std::sqrt(aa * ff + 1e-20);
+            std::printf("   export ultima nota: corr con lo tocado %.4f (Fixed Note: %.4f)\n", cL, cF);
+            CHECK(cL > 0.98, "el export 'ultima nota' no coincide con lo tocado (corr %.4f)", cL);
+        }
+        if (std::getenv("HK_BLKCMP"))   // diagnostico: el sonido en vivo no debe depender del tamano de bloque del DAW (presets 0..N)
+        {
+            const int np = std::min((int) HardKickProcessor::factoryPresetNames().size(), std::atoi(std::getenv("HK_BLKCMP")));
+            auto rend = [&](HardKickProcessor& q, int blk, double vel)
+            {
+                q.doReset(); const int total = (int) (0.5 * 44100.0); std::vector<float> o((size_t) total); juce::AudioBuffer<float> buf(2, blk);
+                for (int pos = 0; pos < total; pos += blk) { const int n = std::min(blk, total - pos); buf.setSize(2, n, false, false, true); juce::MidiBuffer m; if (pos == 0) m.addEvent(juce::MidiMessage::noteOn(1, 36, (juce::uint8) vel), 0); q.processBlock(buf, m); for (int i = 0; i < n; ++i) o[(size_t) (pos + i)] = 0.5f * (buf.getSample(0, i) + buf.getSample(1, i)); }
+                return o;
+            };
+            for (int i = 0; i < np; ++i)
+            {
+                HardKickProcessor q; q.setPlayConfigDetails(0, 2, 44100.0, 2048); q.prepareToPlay(44100.0, 2048); q.setCurrentProgram(i);
+                auto ref = rend(q, 512, 127);
+                std::printf("BLK %2d %-24s", i, HardKickProcessor::factoryPresetNames()[i].toRawUTF8());
+                for (int blk : { 32, 64, 128, 1024, 2048 }) { auto y = rend(q, blk, 127); double nm = 0, a = 0, b = 0; for (size_t k2 = 0; k2 < y.size(); ++k2) { nm += (double) ref[k2] * y[k2]; a += (double) ref[k2] * ref[k2]; b += (double) y[k2] * y[k2]; } std::printf("  %d:%.4f", blk, nm / std::sqrt(a * b + 1e-20)); }
+                auto v2 = rend(q, 512, 100); double a2 = 0, b2 = 0; for (size_t k2 = 0; k2 < v2.size(); ++k2) { a2 += (double) ref[k2] * ref[k2]; b2 += (double) v2[k2] * v2[k2]; }
+                std::printf("  vel100/127 rms=%.2f\n", std::sqrt(b2 / a2)); std::fflush(stdout);
+            }
+            return 0;
+        }
         if (std::getenv("HK_CHROMA"))   // diagnostico: que cambia Chroma en el espectro de un kick (dB por banda, con/sin Chroma)
         {
             auto bands = [&](const std::vector<float>& x, double* e)
