@@ -6,6 +6,23 @@
 #include "FX/FxChain.h"
 #include "DSP/Meters.h"
 
+namespace hk
+{
+    // Nombre del producto y carpeta de datos del usuario (Documents/GetAKick). Si existe la carpeta antigua "HardKick" se migra una sola vez.
+    inline const char* productName() { return "GetAKick"; }
+    inline juce::File dataDir()
+    {
+        static const juce::File d = []
+        {
+            auto docs = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory);
+            auto nu = docs.getChildFile("GetAKick"), old = docs.getChildFile("HardKick");
+            if (!nu.exists() && old.isDirectory()) { if (!old.moveFileTo(nu)) { nu.createDirectory(); old.copyDirectoryTo(nu); } }
+            return nu;
+        }();
+        return d;
+    }
+}
+
 class HardKickProcessor : public juce::AudioProcessor
 {
 public:
@@ -19,7 +36,7 @@ public:
 
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
-    const juce::String getName() const override { return "HardKick"; }
+    const juce::String getName() const override { return hk::productName(); }
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }

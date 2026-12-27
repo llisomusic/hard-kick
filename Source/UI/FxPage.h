@@ -789,7 +789,7 @@ struct FxPage : Component, Timer
     std::vector<std::unique_ptr<TextButton>> quick;   // accesos rapidos cuando la cadena esta vacia
     TextButton addBtn { "+ ADD FX" }, saveChainBtn { "SAVE CHAIN..." }, chainsBtn { "CHAINS  v" };
     std::unique_ptr<FileChooser> chainChooser;
-    static File chainDir() { return File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("FX Chains"); }
+    static File chainDir() { return hk::dataDir().getChildFile("FX Chains"); }
     SpectrumView spectrum;
     std::unique_ptr<FxParamsView> params;
     std::unique_ptr<FxViz> viz;
@@ -804,7 +804,7 @@ struct FxPage : Component, Timer
         addAndMakeVisible(addBtn); addAndMakeVisible(saveChainBtn); addAndMakeVisible(chainsBtn); addAndMakeVisible(spectrum); addAndMakeVisible(title);
         saveChainBtn.onClick = [this]
         {
-            auto* w = new AlertWindow("Save FX chain", "Name for this effect chain (it is saved in Documents/HardKick/FX Chains):", MessageBoxIconType::NoIcon);
+            auto* w = new AlertWindow("Save FX chain", "Name for this effect chain (it is saved in Documents/GetAKick/FX Chains):", MessageBoxIconType::NoIcon);
             w->addTextEditor("n", "My Chain");
             w->addButton("Save", 1, KeyPress(KeyPress::returnKey)); w->addButton("Cancel", 0, KeyPress(KeyPress::escapeKey));
             Component::SafePointer<FxPage> sp(this);

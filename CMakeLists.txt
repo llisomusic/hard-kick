@@ -28,7 +28,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/PluginEditor.cpp")
     Source/UI/PluginEditor.cpp)
 
   juce_add_plugin(HardKick
-    COMPANY_NAME "HardKick"
+    COMPANY_NAME "GetAKick"
     PLUGIN_MANUFACTURER_CODE Hkdv
     PLUGIN_CODE Hk01
     IS_SYNTH TRUE
@@ -36,7 +36,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/PluginEditor.cpp")
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE
     FORMATS VST3 Standalone
-    PRODUCT_NAME "HardKick")
+    PRODUCT_NAME "GetAKick")
 
   target_sources(HardKick PRIVATE ${HK_CORE_SOURCES} ${HK_UI_SOURCES})
   target_include_directories(HardKick PRIVATE Source)

@@ -103,7 +103,7 @@ private:
     }
     void loadFavs() { favs.clear(); auto f = favFile(); if (f.existsAsFile()) favs.addLines(f.loadFileAsString()); favs.removeEmptyStrings(); }
     void saveFavs() { auto f = favFile(); f.getParentDirectory().createDirectory(); f.replaceWithText(favs.joinIntoString("\n")); }
-    static juce::File favFile() { return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("favorites.txt"); }
+    static juce::File favFile() { return hk::dataDir().getChildFile("favorites.txt"); }
     void toggleFav()
     {
         auto* e = selEntry(); if (e == nullptr) { say("Select a preset first."); return; }

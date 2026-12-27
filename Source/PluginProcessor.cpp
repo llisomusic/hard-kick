@@ -219,7 +219,7 @@ bool HardKickProcessor::loadWavetable(int slot, const juce::File& f)
 
 juce::File HardKickProcessor::wavetablesFolder()
 {
-    auto d = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("Wavetables");
+    auto d = hk::dataDir().getChildFile("Wavetables");
     d.createDirectory(); return d;
 }
 
@@ -552,7 +552,7 @@ void HardKickProcessor::applyFactoryPreset(int idx)
 
 juce::File HardKickProcessor::presetsRoot()
 {
-    auto d = juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("Presets");
+    auto d = hk::dataDir().getChildFile("Presets");
     d.createDirectory();
     return d;
 }

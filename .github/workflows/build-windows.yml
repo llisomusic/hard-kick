@@ -1,4 +1,4 @@
-name: Build HardKick (Windows VST3)
+name: Build GetAKick (Windows VST3)
 on:
   workflow_dispatch:
   push:
@@ -18,15 +18,15 @@ jobs:
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup -y --no-progress }
           $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
           if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
-          & $iscc installer\HardKick.iss
+          & $iscc installer\GetAKick.iss
       - name: Collect
         shell: bash
         run: |
           mkdir out
-          cp -r build/HardKick_artefacts/Release/VST3/HardKick.vst3 out/
-          cp build/HardKick_artefacts/Release/Standalone/HardKick.exe out/
-          cp dist/HardKick-Setup.exe out/
+          cp -r build/HardKick_artefacts/Release/VST3/GetAKick.vst3 out/
+          cp build/HardKick_artefacts/Release/Standalone/GetAKick.exe out/
+          cp dist/GetAKick-Setup.exe out/
       - uses: actions/upload-artifact@v4
         with:
-          name: HardKick-Windows
+          name: GetAKick-Windows
           path: out

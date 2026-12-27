@@ -222,7 +222,7 @@ struct IntroOverlay : Component
     IntroOverlay()
     {
         steps = {
-            { "Welcome to HardKick", "A synthesizer built for crafting hardstyle kicks.\nTabs: MAIN (sound design), ENV (pitch and volume curves), LFO and MATRIX (modulation, they go together), FX and MASTER (final level, analysis).\nThis tour takes less than a minute.", 0, {} },
+            { "Welcome to GetAKick", "A synthesizer built for crafting hardstyle kicks.\nTabs: MAIN (sound design), ENV (pitch and volume curves), LFO and MATRIX (modulation, they go together), FX and MASTER (final level, analysis).\nThis tour takes less than a minute.", 0, {} },
             { "1. Top bar", "Pick a preset (listed alphabetically), save or load your own, and press KICK to hear the sound without MIDI.\nVOL is the master volume. Export WAV opens the export options.", 0, { 0.f, 0.f, 1.f, 0.06f } },
             { "2. Modulation strip", "At the bottom: pitch curve, amp envelope, ENV 1-3, your LFOs, 4 macro knobs (double-click a name to rename it) and VEL / KEY / RND. Drag the coloured circle of any source onto any knob to modulate it, like in Serum. A coloured ring appears on the knob: drag the ring up/down to change the amount, double-click it to remove. Right-click a knob to type a value.", 0, { 0.f, 0.86f, 1.f, 0.13f } },
             { "3. Oscillators", "Position, Unison, Detune and Pan on top; Octave, Semi, Fine and Level below. Drag on the waveform to change Position. Warp slots only show an amount knob when they are active. Press + on any visual to enlarge it.", 0, { 0.f, 0.1f, 0.75f, 0.45f } },
@@ -295,7 +295,7 @@ public:
         : proc(p), sound(p), env(p), lfoPg(p), mod(p), fxPage(p), masterPg(p), mixPg(p), globalPg(p), strip(p), wavePg(p), keys(p.keyState, MidiKeyboardComponent::horizontalKeyboard)
     {
         setLookAndFeel(&lnf);
-        titleLbl.setText("HARDKICK", dontSendNotification);
+        titleLbl.setText("GETAKICK", dontSendNotification);
         titleLbl.setFont(Font(FontOptions(22.f, Font::bold))); titleLbl.setColour(Label::textColourId, col::accent);
         addAndMakeVisible(titleLbl);
 
@@ -355,7 +355,7 @@ public:
         helpBtn.onClick = [this] { intro.start(); };
         intro.onTab = [this](int t) { tabs[t].setToggleState(true, dontSendNotification); showTab(t); };
         {
-            auto flag = File::getSpecialLocation(File::userApplicationDataDirectory).getChildFile("HardKick").getChildFile("intro_seen");
+            auto flag = File::getSpecialLocation(File::userApplicationDataDirectory).getChildFile("GetAKick").getChildFile("intro_seen");
             if (!flag.existsAsFile()) { flag.getParentDirectory().createDirectory(); flag.replaceWithText("1"); MessageManager::callAsync([sp = SafePointer<MainView>(this)] { if (sp != nullptr) sp->intro.start(); }); }
         }
         keys.setAvailableRange(24, 96); keys.setKeyWidth(18.f); keys.setScrollButtonsVisible(false);
@@ -384,7 +384,7 @@ public:
         Component::SafePointer<MainView> sp(this);
         b->onPresetLoaded = [sp] { if (sp != nullptr) { sp->presetBox.setSelectedId(sp->proc.getCurrentProgram() + 1, dontSendNotification); sp->repaint(); } };
         DialogWindow::LaunchOptions o;
-        o.content.setOwned(b); o.dialogTitle = "HardKick Presets"; o.dialogBackgroundColour = col::bg;
+        o.content.setOwned(b); o.dialogTitle = "GetAKick Presets"; o.dialogBackgroundColour = col::bg;
         o.escapeKeyTriggersCloseButton = true; o.useNativeTitleBar = true; o.resizable = false;
         o.launchAsync();
     }
@@ -421,10 +421,10 @@ public:
     // Arrastra el kick renderizado directamente a la pista del DAW (o al Explorador)
     void dragKickToDaw()
     {
-        auto dir = File::getSpecialLocation(File::tempDirectory).getChildFile("HardKick_drag");
+        auto dir = File::getSpecialLocation(File::tempDirectory).getChildFile("GetAKick_drag");
         dir.createDirectory();
         auto name = proc.presetName.retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 -_").trim();
-        if (name.isEmpty()) name = "HardKick";
+        if (name.isEmpty()) name = "GetAKick";
         auto f = dir.getChildFile(name + ".wav");
         const auto res = proc.exportKick(f, expOpts);
         if (res.ok) performExternalDragDropOfFiles({ f.getFullPathName() }, false, this);
@@ -589,7 +589,7 @@ HardKickEditor::HardKickEditor(HardKickProcessor& p) : AudioProcessorEditor(&p),
     setSize(juce::jlimit((int) (1100 * zoom), (int) (4800 * zoom), w), juce::jlimit((int) (760 * zoom), (int) (3000 * zoom), h));
 }
 
-juce::File HardKickEditor::sizeFile() { return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("size.txt"); }
+juce::File HardKickEditor::sizeFile() { return hk::dataDir().getChildFile("size.txt"); }
 void HardKickEditor::applyLimits() { setResizeLimits((int) std::lround(1100 * zoom), (int) std::lround(760 * zoom), (int) std::lround(2400 * zoom), (int) std::lround(1500 * zoom)); }
 void HardKickEditor::setZoomPercent(int pct)
 {

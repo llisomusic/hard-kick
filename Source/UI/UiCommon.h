@@ -26,7 +26,7 @@ inline const std::vector<Skin>& skins()
         { "Toxic (black + green)",  0xff0b0d0b, 0xff151915, 0xff202620, 0xff050605, 0xffe0eadf, 0xff84938a, 0xff5dff6e, 0xffb6ffbd, 0xff2a332a, 0xffff4d5e, 0xff0f120f, 0xff131713, 0xff252d25, 0xffffffff } };
     return s;
 }
-inline File skinFile() { return File::getSpecialLocation(File::userDocumentsDirectory).getChildFile("HardKick").getChildFile("skin.txt"); }
+inline File skinFile() { return hk::dataDir().getChildFile("skin.txt"); }
 inline void applySkin(int i)
 {
     const auto& s = skins()[(size_t) jlimit(0, (int) skins().size() - 1, i)];
@@ -487,7 +487,7 @@ struct Panel : Component
 // asistente de kick: 5 preguntas y deja un punto de partida afinado a la nota elegida
 inline void runKickWizard(HardKickProcessor& proc, std::function<void()> done = {})
 {
-    auto* w = new AlertWindow("Kick wizard", "Answer 5 quick questions and HardKick builds a starting point, tuned to your key.", MessageBoxIconType::NoIcon);
+    auto* w = new AlertWindow("Kick wizard", "Answer 5 quick questions and GetAKick builds a starting point, tuned to your key.", MessageBoxIconType::NoIcon);
     w->addComboBox("style", HardKickProcessor::wizardStyles(), "1. Style");
     w->addComboBox("punch", { "Soft click", "Medium click", "Hard click" }, "2. Punch (transient click)");
     w->addComboBox("dirt", { "Clean", "Warm", "Dirty", "Destroyed" }, "3. Distortion");
