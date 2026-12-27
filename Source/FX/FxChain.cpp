@@ -1710,7 +1710,7 @@ public:
                 // espacio: primeras reflexiones
                 const int wpi = (wp + i) % len; dl[c][(size_t) wpi] = y;
                 float sp = 0.f;
-                for (int t = 0; t < 4; ++t) { int rp = wpi - (int) (tapMs[c][t] * 0.001f * (float) sr); if (rp < 0) rp += len; sp += dl[c][(size_t) rp] * tapG[t]; }
+                for (int t = 0; t < 4; ++t) { int rp = wpi - (int) (tapMs[c][t] * 0.001f * (float) sr); if (rp < 0) rp += len; rp = juce::jlimit(0, len - 1, rp); sp += dl[c][(size_t) rp] * tapG[t]; }
                 lpS[c] += lpA * (sp - lpS[c]);
                 y += lpS[c] * space * (0.5f + pf.tail);
                 io[c][i] = lerpf(x, y * out, mix);
