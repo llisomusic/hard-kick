@@ -732,6 +732,11 @@ struct MatrixPanel : Panel
             g.drawText("SOURCE", s1.reduced(4, 0), Justification::centredLeft); g.drawText("DESTINATION", d1.reduced(4, 0), Justification::centredLeft);
             g.drawText("AMOUNT", c.reduced(4, 0), Justification::centredLeft); g.drawText("CURVE", cv, Justification::centred);
         }
+        const int half = hk::kNumMod / 2, rh = jmin(32, (r.getHeight() - 18) / half);
+        auto tip = r.withTrimmedTop(18 + rh * half + 24).reduced(20, 0);
+        g.setColour(col::dim.brighter(0.2f)); g.setFont(Font(FontOptions(13.f)));
+        g.drawFittedText("HOW IT WORKS\n\n1.  Pick a SOURCE (an LFO, envelope, macro, velocity...).\n2.  Pick a DESTINATION (any knob you want it to move).\n3.  Set the AMOUNT: positive pushes up, negative inverts. 0 % = no effect.\n4.  CURVE bends the response: right = slow start, left = fast start.\n\nTip: for quick one-knob modulation, right-click any knob and choose \"Modulate with...\".",
+                         tip, Justification::topLeft, 12);
     }
 };
 
