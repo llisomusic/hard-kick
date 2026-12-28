@@ -88,6 +88,11 @@ public:
     {
         bool valid = false; float seconds = 0.f, peakDb = -100.f, lufsI = -100.f, lufsM = -100.f, f0 = 0.f, cents = 0.f; juce::String note;
     };
+    // nombres personalizados de los osciladores (vacio = "OSC n"); se guardan con el preset
+    juce::String oscName[3];
+    juce::ChangeBroadcaster namesChanged;
+    juce::String oscLabel(int i) const { return oscName[i].isEmpty() ? "OSC " + juce::String(i + 1) : oscName[i]; }
+    void setOscName(int i, juce::String n) { n = n.trim().substring(0, 14).toUpperCase(); oscName[i] = (n == "OSC " + juce::String(i + 1)) ? juce::String() : n; namesChanged.sendChangeMessage(); }
     std::atomic<int> lastNote { -1 }; std::atomic<float> lastVel { 1.f };   // ultima nota tocada (hilo de audio) para exportar lo que se oyo
     KickAnalysis analyseKick();
     // Regenerar: guarda una copia del estado actual y crea una variacion parecida; undoRegenerate() vuelve atras

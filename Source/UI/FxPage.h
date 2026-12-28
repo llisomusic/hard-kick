@@ -299,7 +299,7 @@ struct FxParamsView : Component
             addAndMakeVisible(srcLbl); srcLbl.setText("SOURCES that enter this effect (switch on the ones you want):", dontSendNotification); srcLbl.setColour(Label::textColourId, col::text);
             for (int i = 0; i < 6; ++i)
             {
-                auto& b = srcBtn[i]; addAndMakeVisible(b); b.setButtonText(nm[i]); b.setClickingTogglesState(true);
+                auto& b = srcBtn[i]; addAndMakeVisible(b); b.setButtonText(i < 3 ? proc.oscLabel(i) : String(nm[i])); b.setClickingTogglesState(true);
                 b.setToggleState(((unit->srcMask.load() >> i) & 1) != 0, dontSendNotification);
                 b.setColour(TextButton::buttonOnColourId, col::accent); b.setColour(TextButton::textColourOnId, Colours::white);
                 b.setTooltip("Off = this source skips the effect and goes straight to the output (e.g. keep the Transient out of a distortion)");

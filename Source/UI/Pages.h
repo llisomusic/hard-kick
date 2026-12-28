@@ -23,6 +23,24 @@ struct Expandable : Component
 };
 
 // ====================================================================== OSC
+// escucha cambios de nombre de los osciladores y llama a una funcion de refresco
+struct NameSub : ChangeListener
+{
+    HardKickProcessor& p; std::function<void()> f;
+    NameSub(HardKickProcessor& pr, std::function<void()> fn) : p(pr), f(std::move(fn)) { p.namesChanged.addChangeListener(this); }
+    ~NameSub() override { p.namesChanged.removeChangeListener(this); }
+    void changeListenerCallback(ChangeBroadcaster*) override { if (f) f(); }
+};
+// dialogo para renombrar un oscilador
+inline void renameOscDialog(HardKickProcessor& proc, int i)
+{
+    auto* w = new AlertWindow("Rename oscillator", "Give it a name that tells what it does (Punch, Body, Click, Screech...). Max 14 characters. Empty = default.", MessageBoxIconType::NoIcon);
+    w->addTextEditor("n", proc.oscName[i], "Name");
+    w->addButton("OK", 1, KeyPress(KeyPress::returnKey)); w->addButton("Cancel", 0, KeyPress(KeyPress::escapeKey));
+    HardKickProcessor* pp = &proc;
+    w->enterModalState(true, ModalCallbackFunction::create([pp, i, w](int r) { if (r == 1) pp->setOscName(i, w->getTextEditorContents("n")); }), true);
+}
+
 struct OscPanel : Panel, Timer
 {
     HardKickProcessor& proc; int o;
@@ -36,8 +54,11 @@ struct OscPanel : Panel, Timer
     std::unique_ptr<FileChooser> chooser;
     int lastMode = -1, lastFm = -1, lastW1 = -1, lastW2 = -1; bool adv = false;
 
-    OscPanel(HardKickProcessor& p, int idx) : Panel("OSC " + String(idx + 1)), proc(p), o(idx)
+    std::unique_ptr<NameSub> nameSub;
+    void mouseDoubleClick(const MouseEvent& e) override { if (e.y < 22 && e.x < getWidth() - 30) renameOscDialog(proc, o); }
+    OscPanel(HardKickProcessor& p, int idx) : Panel(p.oscLabel(idx)), proc(p), o(idx)
     {
+        nameSub = std::make_unique<NameSub>(p, [this] { title = proc.oscLabel(o); repaint(); });
         auto& a = p.apvts; const String s = "o" + String(idx + 1) + "_";
         on = &add<Toggle>(a, s + "on", "ON");
         mode = &add<Combo>(a, s + "mode");
@@ -475,7 +496,7 @@ struct EnvPage : Component
 // ====================================================================== FILTER
 struct FilterPanel : Panel
 {
-    Toggle* on; Combo* type; FilterResponse* resp; std::vector<Component*> knobs, srcs; bool compact;
+    Toggle* on; Combo* type; FilterResponse* resp; std::vector<Component*> knobs, srcs; bool compact; std::unique_ptr<NameSub> nameSub;
     FilterPanel(HardKickProcessor& p, int f, bool compactMode = false) : Panel("FILTER " + String(f)), compact(compactMode)
     {
         auto& a = p.apvts; const String s = "f" + String(f) + "_";
@@ -486,7 +507,8 @@ struct FilterPanel : Panel
         if (!compact) knobs.push_back(&add<Knob>(a, s + "ktrack", "Key Track"));
         const char* ids[] = { "o1", "o2", "o3", "n", "t", "s" }; const char* nm[] = { "OSC 1", "OSC 2", "OSC 3", "NOISE", "TRANS", "SUB" };
         static const uint32 srcCol[6] = { 0xff9b7bff, 0xff4fe0cc, 0xffff8ae0, 0xffc8d0e0, 0xffffc857, 0xff6fb4ff };   // mismo color que cada oscilador en las pantallas
-        for (int i = 0; i < 6; ++i) { auto* t = &add<Toggle>(a, s + "src_" + ids[i], nm[i]); t->getProperties().set("onCol", (int64) srcCol[i]); srcs.push_back(t); }
+        for (int i = 0; i < 6; ++i) { auto* t = &add<Toggle>(a, s + "src_" + ids[i], i < 3 ? p.oscLabel(i) : String(nm[i])); t->getProperties().set("onCol", (int64) srcCol[i]); srcs.push_back(t); }
+        nameSub = std::make_unique<NameSub>(p, [this, &p] { for (int i = 0; i < 3; ++i) if (auto* b = dynamic_cast<Button*>(srcs[(size_t) i])) b->setButtonText(p.oscLabel(i)); });
     }
     void resized() override
     {
@@ -822,10 +844,11 @@ struct TimingPanel : Panel
     struct Row { const char* name; const char* id; const char* on; Colour c; };
     std::vector<Row> rows;
     std::vector<std::unique_ptr<ParameterAttachment>> atts;
-    APVTS& a; int drag = -1;
+    APVTS& a; HardKickProcessor& pr; int drag = -1; std::unique_ptr<NameSub> nameSub;
     static constexpr float kMaxMs = 100.f;
-    explicit TimingPanel(HardKickProcessor& p) : Panel("START TIME  (drag a bar: when each sound begins)"), a(p.apvts)
+    explicit TimingPanel(HardKickProcessor& p) : Panel("START TIME  (drag a bar: when each sound begins)"), a(p.apvts), pr(p)
     {
+        nameSub = std::make_unique<NameSub>(p, [this] { repaint(); });
         rows = { { "OSC 1", "o1_delay", "o1_on", Colour(0xff9b6bff) }, { "OSC 2", "o2_delay", "o2_on", Colour(0xff4de3d0) }, { "OSC 3", "o3_delay", "o3_on", Colour(0xffff7be0) },
                  { "NOISE", "n_delay", "n_on", Colour(0xff7fb2ff) }, { "SUB", "s_delay", "s_on", Colour(0xffffb84d) }, { "TRANS", "t_delay", "t_on", Colour(0xffa8e05f) } };
         for (auto& r : rows) { auto* pr = a.getParameter(r.id); atts.push_back(std::make_unique<ParameterAttachment>(*pr, [this](float) { repaint(); })); }
@@ -849,7 +872,7 @@ struct TimingPanel : Panel
             const auto& r = rows[(size_t) i]; const bool on = rawParam(a, r.on) > 0.5f;
             auto line = Rectangle<float>(ar.getX() - 48.f, ar.getY() + rh * (float) i, ar.getWidth() + 88.f, rh);
             g.setColour(on ? col::text : col::dim); g.setFont(Font(FontOptions(10.f, Font::bold)));
-            g.drawText(r.name, line.withWidth(46.f).toNearestInt(), Justification::centredLeft);
+            g.setFont(Font(FontOptions(i < 3 && pr.oscLabel(i).length() > 6 ? 8.f : 9.f))); g.drawText(i < 3 ? pr.oscLabel(i) : String(r.name), line.withWidth(46.f).toNearestInt(), Justification::centredLeft);
             g.setColour(col::ink.withAlpha(0.08f)); g.fillRect(ar.getX(), line.getY() + rh * 0.5f - 0.5f, ar.getWidth(), 1.f);
             const float x = ar.getX() + val(i) / kMaxMs * ar.getWidth();
             const float bw = ar.getWidth() * 0.22f;
@@ -1082,7 +1105,7 @@ struct MixPage : Component
 {
     Panel panel { "MIX   what plays, how loud, and where it goes" };
     struct Row { String name; Colour c; Toggle* on = nullptr; Slider lv { Slider::LinearHorizontal, Slider::NoTextBox }; std::unique_ptr<APVTS::SliderAttachment> att; Toggle *f1 = nullptr, *f2 = nullptr; Label lbl; };
-    std::vector<std::unique_ptr<Row>> rows; Toggle *fon1, *fon2; Combo* route; Label info, h1, h2, h3;
+    std::vector<std::unique_ptr<Row>> rows; Toggle *fon1, *fon2; Combo* route; Label info, h1, h2, h3; std::unique_ptr<NameSub> nameSub;
     explicit MixPage(HardKickProcessor& p)
     {
         addAndMakeVisible(panel); auto& a = p.apvts;
@@ -1103,6 +1126,8 @@ struct MixPage : Component
         for (auto& r : rows) { r->lbl.setText(r->name, dontSendNotification); r->lbl.setFont(Font(FontOptions(14.f, Font::bold))); r->lbl.setColour(Label::textColourId, col::text); panel.addAndMakeVisible(r->lbl); }
         for (auto* l : { &h1, &h2, &h3 }) { l->setFont(Font(FontOptions(11.f, Font::bold))); l->setColour(Label::textColourId, col::dim); panel.addAndMakeVisible(*l); }
         h1.setText("SOURCE", dontSendNotification); h2.setText("LEVEL", dontSendNotification); h3.setText("GOES THROUGH", dontSendNotification); h3.setJustificationType(Justification::centred);
+        nameSub = std::make_unique<NameSub>(p, [this, &p] { for (int i = 0; i < 3; ++i) rows[(size_t) i]->lbl.setText(p.oscLabel(i), dontSendNotification); });
+        for (int i = 0; i < 3; ++i) rows[(size_t) i]->lbl.setText(p.oscLabel(i), dontSendNotification);
         info.setText("Pick which filter each sound goes through (none selected = straight to the output). Filter routing: Serie or Parallel.", dontSendNotification);
         info.setColour(Label::textColourId, col::dim); info.setFont(Font(FontOptions(12.f)));
     }
@@ -1217,7 +1242,7 @@ struct WavePage : Component, Timer
     TextButton reset { "Reset all" }, odd { "Odd only" }, even { "Even only" }, saw { "Saw  1/n" }, square { "Square  1/n odd" }, tilt { "Soften highs" }, bright { "Brighten" }, rnd { "Random" }, save { "Save WT..." }, load { "Import WT..." };
     Label hint, wtName;
     std::unique_ptr<FileChooser> chooser;
-    std::unique_ptr<Knob> posKnob;
+    std::unique_ptr<Knob> posKnob; std::unique_ptr<NameSub> nameSub;
     explicit WavePage(HardKickProcessor& p) : proc(p), view(p.apvts, 0, &p.shared), harm(p.shared), draw(p.shared, p.apvts)
     {
         view.allowToggle = false; view.forcedMode = 0; harm.apvts = &p.apvts;
@@ -1232,6 +1257,8 @@ struct WavePage : Component, Timer
         dSmooth.onClick = [this] { draw.smooth(); }; dNorm.onClick = [this] { draw.normalise(); }; dFlat.onClick = [this] { draw.clearFlat(); }; dUndo.onClick = [this] { draw.undo(); }; dRedo.onClick = [this] { draw.redo(); };
         for (int i = 0; i < 3; ++i) { oscBtn[i].setClickingTogglesState(true); oscBtn[i].setRadioGroupId(7001); oscBtn[i].onClick = [this, i] { select(i); }; addAndMakeVisible(oscBtn[i]); }
         oscBtn[0].setToggleState(true, dontSendNotification);
+        nameSub = std::make_unique<NameSub>(p, [this] { for (int i = 0; i < 3; ++i) oscBtn[i].setButtonText(proc.oscLabel(i)); });
+        for (int i = 0; i < 3; ++i) oscBtn[i].setButtonText(p.oscLabel(i));
         for (auto* b : { &reset, &odd, &even, &saw, &square, &tilt, &bright, &rnd, &save, &load }) addAndMakeVisible(*b);
         hint.setText("Drag across the bars to raise or lower each harmonic (100% = original, 0% = removed, 200% = +6 dB). Double-click the bars to reset. Works on any wavetable.", dontSendNotification);
         hint.setColour(Label::textColourId, col::dim); hint.setFont(Font(FontOptions(12.f))); addAndMakeVisible(hint);
@@ -1282,7 +1309,7 @@ struct WavePage : Component, Timer
     void timerCallback() override
     {
         String n = "Built-in morph table"; { const SpinLock::ScopedLockType l(proc.shared.lock); if (proc.shared.wtOrig[osc] != nullptr) n = proc.shared.wtOrig[osc]->name; }
-        wtName.setText("OSC " + String(osc + 1) + ":  " + n + (proc.shared.harmNeutral(osc) ? "" : "   (harmonics edited)"), dontSendNotification);
+        wtName.setText(proc.oscLabel(osc) + ":  " + n + (proc.shared.harmNeutral(osc) ? "" : "   (harmonics edited)"), dontSendNotification);
     }
     void resized() override
     {

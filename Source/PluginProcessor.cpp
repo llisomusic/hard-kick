@@ -266,7 +266,7 @@ void HardKickProcessor::setParamReal(const juce::String& id, float v)
 void HardKickProcessor::resetToDefaults()
 {
     if (fxCompare.load()) { fxCompare.store(false); savedBypass.clear(); compareGain.store(1.f); }
-    presetInfo = {};
+    presetInfo = {}; for (auto& n : oscName) n = {}; namesChanged.sendChangeMessage();
     for (auto* p : getParameters())
         if (auto* r = dynamic_cast<juce::RangedAudioParameter*>(p)) r->setValueNotifyingHost(r->getDefaultValue());
     shared.pitchCurve.setDefault(true);
@@ -796,6 +796,7 @@ void HardKickProcessor::getStateInformation(juce::MemoryBlock& dest)
     for (int i = 0; i < 3; ++i) { extra.setProperty("wt" + juce::String(i), shared.wtPath[i], nullptr); extra.setProperty("harm" + juce::String(i), shared.harmToString(i), nullptr); }
     extra.setProperty("preset", presetName, nullptr);
     for (int i = 0; i < 4; ++i) extra.setProperty("mn" + juce::String(i), macroNames[i], nullptr);
+    for (int i = 0; i < 3; ++i) extra.setProperty("osn" + juce::String(i), oscName[i], nullptr);
     extra.setProperty("desc", presetInfo.desc, nullptr); extra.setProperty("pnote", presetInfo.note, nullptr);
     extra.setProperty("bpm", presetInfo.bpm, nullptr); extra.setProperty("folder", presetInfo.folder, nullptr);
     root.appendChild(extra, nullptr);
@@ -831,6 +832,8 @@ void HardKickProcessor::setStateInformation(const void* data, int size)
             if (path.startsWith("draw:")) shared.setDrawn(i, hk::Shared::parseDrawn(path)); else if (path.startsWith("builtin:")) loadBuiltinWave(i, path.fromFirstOccurrenceOf(":", false, false).getIntValue()); else if (path.isNotEmpty()) loadWavetable(i, juce::File(path)); else clearWavetable(i);
         }
         presetName = extra.getProperty("preset", "909 Kick (Init)").toString();
+        for (int i = 0; i < 3; ++i) oscName[i] = extra.getProperty("osn" + juce::String(i)).toString().substring(0, 14);
+        namesChanged.sendChangeMessage();
         for (int i = 0; i < 4; ++i) { auto n = extra.getProperty("mn" + juce::String(i)).toString(); macroNames[i] = n.isEmpty() ? "Macro " + juce::String(i + 1) : n; }
         presetInfo = { extra.getProperty("desc").toString(), extra.getProperty("pnote").toString(), extra.getProperty("bpm").toString(), extra.getProperty("folder").toString() };
     }
