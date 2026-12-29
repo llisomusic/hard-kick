@@ -100,13 +100,13 @@ Opción más fácil: doble clic en `build_windows.bat` (necesita VS 2022 + CMake
 ## Cambio de nombre
 El plugin se llama ahora **GetAKick**. Archivos: `GetAKick.vst3` / `GetAKick.exe`. La carpeta de datos `Documents/HardKick` (presets, wavetables, cadenas de FX, favoritos) se migra sola a `Documents/GetAKick`. El instalador borra el `HardKick.vst3` antiguo. El identificador interno del plugin no cambia, asi que tus proyectos antiguos siguen cargando.
 
-## Pestaña TAIL (v0.5)
-Una etapa nueva que va **después de los FX y antes del master** y hace evolucionar la cola del kick con el tiempo, como en un kick de referencia. Empieza apagada, así que ningún preset cambia hasta que la enciendes.
-- **Gráfica** con las curvas en el tiempo (0-1,6 s). Arrastra **START** (cuándo empieza el cambio) y **LENGTH END** (cuándo termina); doble clic = valores por defecto. Cada curva muestra su cantidad en la leyenda.
+## Efecto Tail Shaper (v0.5.7)
+Un efecto más de la lista de FX (**+ ADD FX -> Tail Shaper (evolving tail)**, en orden alfabético) que hace evolucionar la cola del kick con el tiempo, como en un kick de referencia. No hay pestaña aparte: lo añades donde lo quieras en la cadena (lo normal es **después de la distorsión / el clipper**), lo guardas dentro de los presets y de las cadenas de FX, y se puede automatizar como cualquier otro efecto. Trae presets propios (Edge Grain Only, Gentle Round, Mid Tone Swell 450, Reference Style Tail, Round + Duck Fundamental, Slow Bloom).
+- **Gráfica** con las curvas en el tiempo (0-1,6 s). Arrastra **START** (cuándo empieza el cambio) y **LENGTH END** (cuándo termina); doble clic = valores por defecto (0,30 s / 0,40 s). Cada curva muestra su cantidad en la leyenda.
 - **Round** (0-100 %): la onda se va mezclando con su fundamental suavizada, así la cuadrada pasa a redonda sin perder el nivel.
-- **Fundamental dip** (0-30 dB): baja la fundamental de la nota tocada un rato (el hueco que deja respirar al tono de medios).
-- **Mid tone** (0-18 dB) y **Mid tone freq** (150-1500 Hz, 450 por defecto): sube un tono de medios que aparece y se mantiene.
+- **Fundamental Dip** (0-30 dB): baja la fundamental de la nota tocada un rato (el hueco que deja respirar al tono de medios).
+- **Mid Tone** (0-18 dB) y **Mid Tone Freq** (150-1500 Hz, 450 por defecto): sube un tono de medios que aparece y se mantiene.
 - **Brightness** (0-12 dB): abre los agudos.
 - **Grain** (0-100 %): ruido solo en los flancos de la onda (flancos sucios).
-- Debajo, el osciloscopio del kick (con la forma de onda de la referencia cargada en MASTER) para ver el efecto.
-- Los controles son parámetros normales (se guardan en los presets, se automatizan y entran en A/B y deshacer). Hay un test automático: apagado = idéntico, el hueco baja la fundamental, el redondeo redondea y todo al máximo no da NaN.
+- **Mix**, selector de fuentes (OSC 1-3, Noise, Transient, Sub) y envelope de actividad como el resto de efectos.
+- Test automático: con Mix 0 el sonido es idéntico al de sin el efecto, el hueco baja la fundamental, el redondeo redondea y todo al máximo no da NaN (además de los tests genéricos de todos los efectos: ayuda, presets, estado y fuzz).

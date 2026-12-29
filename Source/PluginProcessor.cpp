@@ -41,8 +41,6 @@ HardKickProcessor::HardKickProcessor()
     mLimit = hk::getP(apvts, "m_limit"); mCeil = hk::getP(apvts, "m_ceil");
     iOn = hk::getP(apvts, "m_infl_on"); iIn = hk::getP(apvts, "m_infl_in"); iEff = hk::getP(apvts, "m_infl_eff"); iCurve = hk::getP(apvts, "m_infl_curve");
     iClip = hk::getP(apvts, "m_infl_clip"); iOut = hk::getP(apvts, "m_infl_out");
-    tsOn = hk::getP(apvts, "ts_on"); tsStart = hk::getP(apvts, "ts_start"); tsLen = hk::getP(apvts, "ts_len"); tsRound = hk::getP(apvts, "ts_round"); tsDip = hk::getP(apvts, "ts_dip");
-    tsSwell = hk::getP(apvts, "ts_swell"); tsSwHz = hk::getP(apvts, "ts_swhz"); tsBright = hk::getP(apvts, "ts_bright"); tsGrain = hk::getP(apvts, "ts_grain");
     for (auto& s : scope) s.store(0.f);
     for (auto& s : scopeSide) s.store(0.f);
     formats.registerBasicFormats();
@@ -61,13 +59,12 @@ void HardKickProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     for (int i = 0; i < 8; ++i) fx.autoSrc[i] = &fxEff[i];
     master.prepare(sampleRate);
     limiter.prepare(sampleRate);
-    tailShaper.prepare(sampleRate);
     kmeter.prepare(sampleRate);
 }
 
 void HardKickProcessor::doReset()
 {
-    engine.reset(); fx.reset(); limiter.reset(); tailShaper.reset();
+    engine.reset(); fx.reset(); limiter.reset();
     master.gainDb = mGain(); master.pan = mPan(); master.width = mWidth(); master.midDb = mMid(); master.sideDb = mSide(); master.monoBelow = mMono();   // los suavizados arrancan YA en el valor nuevo (sin rampa de ganancia al cambiar de preset)
     master.reset();
     dcX[0] = dcX[1] = dcY[0] = dcY[1] = 0.f;
@@ -81,13 +78,6 @@ void HardKickProcessor::renderBlock(float* L, float* R, int n, bool writeScope, 
     fx.process(L, R, n, fxCtx, stL, stR);
     if (fxCompare.load(std::memory_order_relaxed)) { const float g = compareGain.load(std::memory_order_relaxed); for (int i = 0; i < n; ++i) { L[i] *= g; R[i] *= g; } }
 
-    if (tsOn.b())   // TAIL SHAPER: redondeo / hueco / campana / brillo / grano que evolucionan con el tiempo desde el note-on
-    {
-        hk::TailShaper::Settings ts;
-        ts.start = tsStart(); ts.len = tsLen(); ts.round = tsRound() * 0.01f; ts.dipDb = tsDip(); ts.swellDb = tsSwell(); ts.swellHz = tsSwHz(); ts.brightDb = tsBright(); ts.grain = tsGrain() * 0.01f;
-        const int note = fxCtx.note >= 0 ? fxCtx.note : (int) *apvts.getRawParameterValue("g_root");
-        tailShaper.process(L, R, n, fxCtx.noteTime, 440.f * std::pow(2.f, (float) (note - 69) / 12.f), ts);
-    }
     master.gainDb = mGain(); master.pan = mPan(); master.width = mWidth();
     master.midDb = mMid(); master.sideDb = mSide(); master.monoBelow = mMono();
     master.process(L, R, n);

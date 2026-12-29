@@ -1,6 +1,7 @@
 #include <deque>
 #include <string>
 #include "FxChain.h"
+#include "../DSP/TailShaper.h"
 #include <juce_dsp/juce_dsp.h>
 
 namespace hk
@@ -172,6 +173,10 @@ std::vector<FxParamInfo> buildInfo(int type)
         }
         case FX_Disperser:
             v = { F("Frequency", 20, 12000, 800, 800, "Hz"), F("Pinch", -1, 1, 0.3f), F("Stages", 1, 64, 16), F("Feedback", 0, 0.85f, 0), F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1) }; break;
+        case FX_Tail:
+            // la cola del kick evoluciona con el tiempo desde la nota (curvas en TailShaper.h): redondeo, hueco de la fundamental, tono de medios, brillo y grano
+            v = { F("Start", 0.05f, 1.5f, 0.3f, 0.4f, "s"), F("Length", 0.05f, 1.5f, 0.4f, 0.4f, "s"), F("Round", 0, 1, 0.5f), F("Fundamental Dip", 0, 30, 8, 12, "dB"),
+                  F("Mid Tone", 0, 18, 6, -1e9f, "dB"), F("Mid Tone Freq", 150, 1500, 450, 450, "Hz"), F("Brightness", 0, 12, 3, -1e9f, "dB"), F("Grain", 0, 1, 0.25f), F("Mix", 0, 1, 1) }; break;
         case FX_Widen:
             v = { F("Split", 80, 2000, 250, 300, "Hz"), F("Low Width", 0, 1.5f, 0), F("High Width", 0, 2, 1.3f), F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1) }; break;
         default: break;
@@ -182,7 +187,7 @@ std::vector<FxParamInfo> buildInfo(int type)
 
 const juce::String& fxName(int type)
 {
-    static const juce::String n[] = { "Distortion", "Clipper", "Compressor", "OTT Multiband", "Reverb", "Reverb Punch", "Delay", "Chorus", "Flanger", "Phaser", "Filter", "EQ", "Utility", "Convolver", "Transient Shaper", "Decimator", "Gate", "Limiter", "Tremolo / Auto-Pan", "Ring Mod", "Mid/Side", "Hyper / Dimension", "Multiband Distortion", "Pitch Shifter", "Formant Filter", "Saturator", "Bitcrusher", "Ducker (Sidechain)", "Stereo Widener", "Chroma (Colour)", "Layered Distortion (Logic Dist)", "Disperser (Phase Smear)" };
+    static const juce::String n[] = { "Distortion", "Clipper", "Compressor", "OTT Multiband", "Reverb", "Reverb Punch", "Delay", "Chorus", "Flanger", "Phaser", "Filter", "EQ", "Utility", "Convolver", "Transient Shaper", "Decimator", "Gate", "Limiter", "Tremolo / Auto-Pan", "Ring Mod", "Mid/Side", "Hyper / Dimension", "Multiband Distortion", "Pitch Shifter", "Formant Filter", "Saturator", "Bitcrusher", "Ducker (Sidechain)", "Stereo Widener", "Chroma (Colour)", "Layered Distortion (Logic Dist)", "Disperser (Phase Smear)", "Tail Shaper (evolving tail)" };
     return n[juce::jlimit(0, (int) FX_Count - 1, type)];
 }
 
@@ -194,7 +199,7 @@ const char* fxCategory(int type)
     switch (type)
     {
         // "" = entrada directa del menu (sin submenu)
-        case FX_Dist: case FX_Sat: case FX_Chroma: case FX_Layer: case FX_EQ: case FX_Conv: case FX_Delay: case FX_Reverb: case FX_Punch: return "";
+        case FX_Dist: case FX_Sat: case FX_Chroma: case FX_Layer: case FX_Tail: case FX_EQ: case FX_Conv: case FX_Delay: case FX_Reverb: case FX_Punch: return "";
         case FX_Clip: case FX_Decim: case FX_Crush: case FX_MbDist: return "Lo-Fi / Waveshaping";
                 case FX_Comp: case FX_Gate: case FX_Limiter: case FX_OTT: case FX_Shaper: case FX_Duck: return "Dynamics";
         case FX_Filter: case FX_Formant: return "Filters";
@@ -890,6 +895,33 @@ public:
     }
 private:
     float sr = 44100.f, ph = 0.f;
+};
+
+// ---------------------------------------------------------------- Tail Shaper: la cola evoluciona con el tiempo desde la nota
+class TailUnit : public FxUnit
+{
+public:
+    explicit TailUnit(int t) : FxUnit(t) {}
+    void prepare(double s, int mb) override { ts.prepare(s); sizeFor(std::max(mb, 16384)); }
+    void reset() override { ts.reset(); }
+    void process(float* L, float* R, int n, const FxContext& cx) override
+    {
+        TailShaper::Settings st;
+        st.start = get(0); st.len = get(1); st.round = get(2); st.dipDb = get(3); st.swellDb = get(4); st.swellHz = get(5); st.brightDb = get(6); st.grain = get(7);
+        const float mix = get(8);
+        if (!TailShaper::anyActive(st) || mix <= 0.0005f) return;
+        const float root = 440.f * std::pow(2.f, (float) (cx.note - 69) / 12.f);
+        if (mix < 0.9995f && (int) dryL.size() >= n)
+        {
+            std::copy(L, L + n, dryL.begin()); std::copy(R, R + n, dryR.begin());
+            ts.process(L, R, n, cx.noteTime, root, st);
+            for (int i = 0; i < n; ++i) { L[i] = dryL[(size_t) i] + (L[i] - dryL[(size_t) i]) * mix; R[i] = dryR[(size_t) i] + (R[i] - dryR[(size_t) i]) * mix; }
+        }
+        else ts.process(L, R, n, cx.noteTime, root, st);
+    }
+    void sizeFor(int maxBlock) { dryL.assign((size_t) std::max(64, maxBlock), 0.f); dryR.assign((size_t) std::max(64, maxBlock), 0.f); }
+private:
+    TailShaper ts; std::vector<float> dryL, dryR;
 };
 
 // ---------------------------------------------------------------- ring modulator
@@ -1803,6 +1835,7 @@ std::shared_ptr<FxUnit> FxUnit::create(int type)
         case FX_Disperser: u = std::make_shared<DisperserUnit>(type); break;
         case FX_Chroma: u = std::make_shared<ChromaUnit>(type); break;
         case FX_Layer: u = std::make_shared<OsWrapUnit>(type, std::make_shared<LayerUnit>(type), 2); break;
+        case FX_Tail: u = std::make_shared<TailUnit>(type); break;
         default: u = std::make_shared<UtilUnit>(FX_Util); break;
     }
     u->setDefaults();
@@ -1883,6 +1916,9 @@ const std::vector<PresetDef>& presetDefs(int type)
     static const std::vector<PresetDef> sat { { "Diode Fuzz", "0:3 1:18" }, { "Subtle Glue", "1:3" }, { "Tape Soft", "0:1 1:8" }, { "Transistor Edge", "0:2 1:14" }, { "Warm Tube", "0:0 1:9" } };
     static const std::vector<PresetDef> cru { { "8-bit Console", "0:8 1:4" }, { "Destroyed", "0:4 1:16 4:6000" }, { "Digital Dirt", "0:10 1:1 3:6 5:0.5" }, { "Light Crush", "0:12 1:2" } };
     static const std::vector<PresetDef> duc { { "Classic Sidechain", "0:0.8 2:5 3:20 4:250 5:0.3" }, { "Fast Tight", "0:0.9 2:2 3:5 4:100" }, { "Gentle Duck", "0:0.4 4:200" }, { "Long Swell", "0:1 4:800 5:-0.4" }, { "Pumping", "0:1 4:400 5:0.6" } };
+    static const std::vector<PresetDef> tai {   // 0 Start 1 Length 2 Round 3 Fundamental Dip 4 Mid Tone 5 Mid Tone Freq 6 Brightness 7 Grain 8 Mix
+        { "Edge Grain Only", "2:0 3:0 4:0 6:0 7:0.7" }, { "Gentle Round", "2:0.35 3:0 4:0 6:0 7:0" }, { "Mid Tone Swell 450", "2:0 3:0 4:9 5:450 6:0 7:0.1" },
+        { "Reference Style Tail", "0:0.3 1:0.35 2:0.6 3:12 4:9 5:450 6:5 7:0.35" }, { "Round + Duck Fundamental", "2:0.7 3:16 4:4 6:2 7:0.15" }, { "Slow Bloom", "0:0.45 1:0.7 2:0.5 3:8 4:8 5:380 6:4 7:0.2" } };
     static const std::vector<PresetDef> lay {
         { "Logic Kick Classic", "0:0 3:1 4:0 5:0.45 6:0.2 7:20000 8:0 9:1 10:1 11:2 12:0.7 13:0.25 14:20000 15:-3 16:1 17:1 18:1 19:0.55 20:0.3 21:9000 22:-2 23:1 24:0" },
         { "Layered Crunch (parallel)", "0:1 3:1 4:0 5:0.5 6:0.3 7:20000 10:1 11:3 12:0.4 13:0.4 14:12000 15:-4 17:1 18:5 19:0.4 20:0.5 21:20000 22:-6 24:0" },
@@ -1901,7 +1937,7 @@ const std::vector<PresetDef>& presetDefs(int type)
         case FX_Delay: return del; case FX_Chorus: return cho; case FX_Flanger: return fla; case FX_Phaser: return pha; case FX_Filter: return fil; case FX_EQ: return eq;
         case FX_Util: return util; case FX_Conv: return conv; case FX_Shaper: return shp; case FX_Decim: return dec; case FX_Gate: return gat; case FX_Limiter: return lim;
         case FX_Trem: return trm; case FX_MS: return ms; case FX_Ring: return rng; case FX_Hyper: return hyp; case FX_MbDist: return mb; case FX_Pitch: return pit;
-        case FX_Formant: return frm; case FX_Sat: return sat; case FX_Crush: return cru; case FX_Duck: return duc; case FX_Widen: return wid; case FX_Layer: return lay; case FX_Disperser: return disp;
+        case FX_Formant: return frm; case FX_Sat: return sat; case FX_Crush: return cru; case FX_Duck: return duc; case FX_Widen: return wid; case FX_Layer: return lay; case FX_Disperser: return disp; case FX_Tail: return tai;
         default: return none;
     }
 }

@@ -183,6 +183,17 @@ PUNCH (gated): the same reverb, but its tail is closed by a gate that opens on e
 Gate Len: how long the tail stays open. Gate Rel: how fast it closes (short = tight 80s gate, long = euphoric tail). Duck: lowers the reverb while the kick hits so the transient stays clean. Trigger: level that opens the gate.
 
 Tip: filter the reverb below ~150 Hz (Low Cut) to keep the low end tight.)HKINFO"));
+        case FX_Tail: return juce::String(juce::CharPointer_UTF8(R"HKINFO(TAIL SHAPER - makes the tail of the kick evolve over time.
+A real kick that was clipped and processed does not keep the same shape: the tail starts square and punchy, then rounds off, the low note ducks for a moment while a mid note swells in, and the edges of the wave get dirty. This effect does that for you. Everything is measured from the moment the note starts.
+
+Start: when the change begins (seconds after the note). Length: how long the change takes. You can drag both markers in the graph.
+Round: the wave is blended with its smoothed fundamental, so a square tail turns into a rounder one without losing level.
+Fundamental Dip: the low note (the key you play) ducks for a moment, which lets the mid tone speak. Start with 6-12 dB: high values leave the tail without low end.
+Mid Tone / Mid Tone Freq: a mid note (about 450 Hz) swells in and stays.
+Brightness: opens the highs. Grain: noise only on the edges of the wave (dirty flanks).
+Mix: dry / wet.
+
+Tip: put it AFTER the distortion / clipper. It also works with FX Auto (assign any knob to an LFO), and with the Sources routing you can apply it only to the body.)HKINFO"));
         default: return "No description available.";
     }
 }

@@ -2,6 +2,7 @@
 #include <map>
 #include "Widgets.h"
 #include "../FX/FxInfo.h"
+#include "TailView.h"
 
 namespace hkui
 {
@@ -793,7 +794,7 @@ struct FxPage : Component, Timer
     static File chainDir() { return hk::dataDir().getChildFile("FX Chains"); }
     SpectrumView spectrum;
     std::unique_ptr<FxParamsView> params;
-    std::unique_ptr<FxViz> viz;
+    std::unique_ptr<FxViz> viz; std::unique_ptr<TailView> tailView;
     TextButton learnBtn { "LEARN" }, diceBtn { "DICE" }, cmpBtn { "FX OFF" }; TextEditor info;
     Label title;
     int lastRev = -1;
@@ -864,6 +865,7 @@ struct FxPage : Component, Timer
                 proc.historyTick();
                 if (params) params->refreshAll();
                 if (viz) viz->repaint();
+                if (tailView) tailView->repaint();
             });
         };
         addAndMakeVisible(learnBtn); learnBtn.setClickingTogglesState(true); learnBtn.setColour(TextButton::buttonOnColourId, col::accent);
@@ -962,12 +964,13 @@ struct FxPage : Component, Timer
         list.refresh();
         if (list.selected == shown && params != nullptr) { list.repaint(); return; }
         shown = list.selected;
-        params.reset(); viz.reset();
+        params.reset(); viz.reset(); tailView.reset();
         if (shown != nullptr)
         {
             params = std::make_unique<FxParamsView>(proc, shown);
             addAndMakeVisible(*params);
-            if (shown->type != hk::FX_EQ) { viz = std::make_unique<FxViz>(shown); addAndMakeVisible(*viz); viz->onEdit = [this] { if (params) params->refreshAll(); }; }
+            if (shown->type == hk::FX_Tail) { tailView = std::make_unique<TailView>(shown); addAndMakeVisible(*tailView); tailView->onEdit = [this] { if (params) params->refreshAll(); }; }
+            else if (shown->type != hk::FX_EQ) { viz = std::make_unique<FxViz>(shown); addAndMakeVisible(*viz); viz->onEdit = [this] { if (params) params->refreshAll(); }; }
             title.setText(hk::fxName(shown->type), dontSendNotification);
         }
         else title.setText("", dontSendNotification);
@@ -1009,6 +1012,7 @@ struct FxPage : Component, Timer
         const bool isEq = shown != nullptr && shown->type == hk::FX_EQ;
         spectrum.setVisible(false);
         if (viz != nullptr) viz->setBounds(inner.removeFromTop(jmax(160, inner.getHeight() * 45 / 100)).reduced(0, 2));
+        if (tailView != nullptr) tailView->setBounds(inner.removeFromTop(jmax(160, inner.getHeight() * 45 / 100)).reduced(0, 2));
         if (params != nullptr) params->setBounds(inner);
         info.setBounds(inner);
     }
