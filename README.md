@@ -19,7 +19,7 @@ Linux necesita: libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcurs
 - Cadena de FX sin límite (arrastrar para reordenar, bypass, borrar): Distortion, Clipper (oversampling 2-8x, Hard Ceiling), Compressor, OTT multibanda, Reverb, **Reverb Punch** (gate + ducking), Delay, Chorus, Flanger, Phaser, Filter, **EQ visual de 8 bandas** con analizador FFT y M/S por banda, Utility.
 - Master: volumen, pan, width, mid/side, mono-below, limitador con techo, DC blocker.
 - **Kick de referencia** (pestaña MASTER, botón *LOAD REFERENCE KICK*): carga un WAV tuyo y se dibuja sobre el espectro (línea discontinua, mid y side) y el osciloscopio (contorno blanco), alineado en el inicio y con el mismo volumen que tu kick. Se recuerda entre sesiones; la X lo quita.
-- 17 presets de fábrica (el 909 Kick de inicio + 16 "crudos" construidos sobre la estructura del kick de referencia: ver *Presets* abajo), guardar/cargar `.hkp`, exportar kick a WAV 24-bit.
+- 13 presets de fábrica (el 909 Kick de inicio + 12 modelados sobre kicks de referencia reales: ver *Presets v5.9* abajo), guardar/cargar `.hkp`, exportar kick a WAV 24-bit.
 
 ## Novedades v0.3
 - **Convolver** (FX): IR sintéticos largos (Hall, Dark Hall, Bright Plate, Cathedral, hasta 10 s) o tu propio WAV ("Load IR..." + IR = Custom file). Úsalo junto al Reverb para colas ricas.
@@ -48,7 +48,18 @@ Linux necesita: libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcurs
 
 - **Más visual**: osciladores con color propio (lila / turquesa / rosa) con brillo y relleno degradado, knobs con cuerpo 3D y resplandor del arco, botones con degradado y fondo con gradiente.
 
-## Presets (v0.4)
+## Presets v5.9 (nuevos, medidos contra 14 kicks de referencia)
+Se han **borrado los 16 presets anteriores** y se han rehecho desde cero a partir de un estudio de 14 kicks reales (cabeza, click, punch, cola, low end, distorsión, armónicos, crunch, reverb y mid/side). Resultados del estudio que guían los presets:
+- **Cabeza** de 55-180 ms (mediana 133 ms); **click** de ~6-10 ms con ~-5 dB de energía por encima de 2 kHz; los medios de la cabeza quedan ~9 dB por debajo del grave del cuerpo.
+- **Cuerpo** casi cuadrado y simétrico (más armónicos impares que pares en 10 de 14 kicks), caída de tono ~1,5x a los 50 ms, techo plano ~54 % del ciclo.
+- **Cola**: 9 de 14 cortados con puerta a 0,37-0,5 s; los otros 5 con reverb de 2-3,5 s (y hasta 8 s de cola audible); 8 de 14 llevan **tonos de acorde** persistentes.
+- **Mid/side**: graves en mono, medios anchos (S/M -10 dB en la cabeza), agudos de la cola casi tan anchos como el centro.
+Los 12 presets: *Color Kick (Chroma)*, *Epic Long Tail*, *Euphoric Long*, *Generic Hard Gated*, *Kortex Chop*, *Noise Head*, *Raw Classic*, *Raw Reverb Tail*, *Rumble Sub*, *Short Punch*, *Wide Even Punch*, *Zaag*. Cada uno se ajustó con un optimizador automático (espectrograma por bandas y tiempo + ~18 medidas) contra su kick de referencia; todo se midió **offline** (no se ha podido escuchar en FL Studio).
+- **Hueco al principio de la cabeza** (1-2 ms) para que respire el transient y **EQ solo sobre la cabeza** (High Shelf que se va activando hacia el final del punch) para dejar sitio a la cola: así se trabaja a mano y ahora es parte de las recetas.
+- **Colas largas**: un Reverb de Size 1.0 llega a 7-8 s; para colas aún más largas junta Reverb + Convolver y automatiza sus volúmenes.
+- Los graves se pasan a mono con *Util → Mono Below*, y la anchura de medios/agudos sale de unison desafinado en los Osc 1/2, el ruido ancho y un Hyper suave.
+
+## Presets (v0.4, historico: estos 16 presets ya no están en la lista)
 Los 16 presets de fábrica siguen la receta del kick de referencia (medida con análisis offline de su WAV):
 - **Cabeza / punch** (~100 ms): tono de ~600 Hz con FM sobre un seno grave suave y click + ruido; termina de golpe y el **Sub se apaga justo antes** de que entre el cuerpo (si no, se suma y hace un "golpe" al empezar la cola).
 - **Cuerpo / cola**: Osc 1 a tono fijo (F1), recortado en duro (2 clippers en serie solo sobre el Osc 1 y el osc de +3 semitonos, sin oversampling: el "hash" de aliasing es parte del carácter), EQ con una bajada de ~3 dB a 300 Hz.

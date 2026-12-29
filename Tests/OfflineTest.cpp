@@ -5,6 +5,7 @@
 #include "../Source/UI/Widgets.h"
 #include <chrono>
 #include <thread>
+#include <set>
 #include <atomic>
 #include <cstdio>
 
@@ -456,7 +457,7 @@ int main()
             }
             if (std::getenv("HK_CHAIN")) { std::printf("CADENA %d %s:", i, HardKickProcessor::factoryPresetNames()[i].toRawUTF8()); for (auto& u : p.fx.snapshot()) std::printf("  %s%s[%s]", hk::fxName(u->type).toRawUTF8(), u->bypass.load() ? "(byp)" : "", [&]{ static char b[16]; int m = u->srcMask.load(); std::snprintf(b, sizeof b, "%d%d%d%d%d%d", m & 1, (m >> 1) & 1, (m >> 2) & 1, (m >> 3) & 1, (m >> 4) & 1, (m >> 5) & 1); return b; }()); std::printf("\n"); }
             p.doReset(); int note = (int) p.apvts.getRawParameterValue("g_root")->load(); if (const char* hn = std::getenv("HK_NOTE")) note = std::atoi(hn);   // HK_NOTE=41 toca otra nota (p. ej. la numeracion de octavas de otro DAW)
-            std::vector<float> yR; auto y = renderKick(p, sr, note, 1.2, &yR);   // yR = canal derecho (para analizar el mid/side)
+            std::vector<float> yR; auto y = renderKick(p, sr, note, std::getenv("HK_DUMP_LEN") ? std::atof(std::getenv("HK_DUMP_LEN")) : 1.2, &yR);   // HK_DUMP_LEN = segundos del volcado; yR = canal derecho (para analizar el mid/side)
             juce::String nm = HardKickProcessor::factoryPresetNames()[i].retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
             juce::File f = dir.getChildFile(juce::String(i).paddedLeft('0', 2) + "_" + nm + ".wav"); f.deleteFile();
             juce::AudioBuffer<float> ab(1, (int) y.size()); std::copy(y.begin(), y.end(), ab.getWritePointer(0));
@@ -529,7 +530,12 @@ int main()
                 CHECK(c0 > c1 * 1.5, "preset %d: el pitch envelope no baja (%.0f -> %.0f Hz)", i, c0, c1);
             p.setStateInformation(keep.getData(), (int) keep.getSize());
         }
-        CHECK(e1 < e0 * 0.05, "preset %d: la cola no decae", i);
+        {   // los presets de cola larga (reverb de varios segundos, como los kicks de referencia) siguen sonando a 1,3 s: solo se exige que la cola no se dispare; el resto debe haberse apagado
+            const juce::String pn = HardKickProcessor::factoryPresetNames()[i];
+            const bool longTail = pn.containsIgnoreCase("Long") || pn.containsIgnoreCase("Reverb Tail");
+            if (longTail) CHECK(e1 < e0 * 2.0, "preset %d: la cola larga crece en vez de decaer (E1 %.2f, E0 %.2f)", i, e1, e0);
+            else CHECK(e1 < e0 * 0.05, "preset %d: la cola no decae", i);
+        }
 
         juce::AudioBuffer<float> ab(1, (int) x.size());
         std::copy(x.begin(), x.end(), ab.getWritePointer(0));
@@ -2126,6 +2132,35 @@ int main()
         CHECK(ok3 && withW > 0.01, "arrastrar un audio como Wavetable del Osc 3 no suena (energia %.5f)", withW);
         wf.deleteFile();
     }
+    {   // presets v5.9 (modelados sobre kicks de referencia): finitos, sin pasar de 0 dBFS, graves en mono, medios/agudos anchos, colas largas o cortadas con puerta segun el preset
+        HardKickProcessor q; q.prepareToPlay(sr, 256);
+        const auto names = HardKickProcessor::factoryPresetNames();
+        CHECK(names.size() == 13, "debe haber 13 presets publicos (Init + 12), hay %d", names.size());
+        for (int a = 0; a < names.size(); ++a) for (int b = a + 1; b < names.size(); ++b) CHECK(names[a] != names[b], "nombre de preset repetido: %s", names[a].toRawUTF8());
+        const std::set<int> gated { 3, 4, 6, 8, 9, 11, 12 }, reverbTail { 1, 2, 5, 10 };
+        for (int i = 1; i < names.size(); ++i)
+        {
+            q.applyFactoryPreset(i); q.doReset(); std::vector<float> R;
+            auto M = renderKick(q, sr, (int) q.apvts.getRawParameterValue("g_root")->load(), 1.6, &R);
+            const double kLo = 1.0 - std::exp(-2.0 * 3.14159265358979 * 100.0 / sr), kMid = 1.0 - std::exp(-2.0 * 3.14159265358979 * 300.0 / sr);
+            double eM = 0, eLoM = 0, eLoS = 0, eHiM = 0, eHiS = 0, eEarly = 0, eLate = 0, pk = 0, lm = 0, ls = 0, mm = 0, ms = 0; bool fin = true;
+            for (size_t n = 0; n < M.size(); ++n)
+            {
+                const double m = M[n], r = R[n], l = 2.0 * m - r, sd = m - r; fin &= std::isfinite(m) && std::isfinite(r);
+                pk = std::max(pk, std::max(std::abs(l), std::abs(r)));
+                if (n < (size_t) (0.3 * sr)) { lm += kLo * (m - lm); ls += kLo * (sd - ls); mm += kMid * (m - mm); ms += kMid * (sd - ms); eM += m * m; eLoM += lm * lm; eLoS += ls * ls; eHiM += (m - mm) * (m - mm); eHiS += (sd - ms) * (sd - ms); eEarly += m * m + sd * sd; }
+                else if (n >= (size_t) (0.9 * sr)) eLate += m * m + sd * sd;
+            }
+            const double wide = 10.0 * std::log10((eHiS + 1e-20) / (eHiM + 1e-20)), lowMono = 10.0 * std::log10((eLoS + 1e-20) / (eLoM + 1e-20)), late = 10.0 * std::log10((eLate + 1e-20) / (eEarly + 1e-20));
+            std::printf("Preset v5.9 %-22s pico %.2f  agudos S/M %5.1f dB  graves S/M %5.1f dB  cola(0.9-1.6s) %6.1f dB\n", names[i].toRawUTF8(), pk, wide, lowMono, late);
+            CHECK(fin, "preset %s: salida no finita", names[i].toRawUTF8());
+            CHECK(pk < 1.02, "preset %s: pico %.2f > 0 dBFS", names[i].toRawUTF8(), pk);
+            CHECK(wide > -28.0, "preset %s: medios/agudos casi mono (S/M %.1f dB)", names[i].toRawUTF8(), wide);
+            CHECK(lowMono < -18.0, "preset %s: graves no estan en mono (S/M %.1f dB)", names[i].toRawUTF8(), lowMono);
+            if (gated.count(i)) CHECK(late < -30.0, "preset %s: la cola deberia estar cortada (%.1f dB)", names[i].toRawUTF8(), late);
+            if (reverbTail.count(i)) CHECK(late > -22.0, "preset %s: la cola de reverb deberia seguir sonando (%.1f dB)", names[i].toRawUTF8(), late);
+        }
+    }
     {   // one-shot: una nota CORTA (en FL lo normal) debe sonar igual que una nota mantenida: ni la envolvente de amplitud ni las envolventes de modulacion entran en Release
         auto render = [&](int preset, bool oneShot, double offAt)
         {
@@ -2141,7 +2176,7 @@ int main()
             }
             return y;
         };
-        for (int preset : { 36, 38 })
+        for (int preset : { 50, 53, 60 })
         {
             const auto held = render(preset, true, -1.0), shortNote = render(preset, true, 0.03), shortNoOne = render(preset, false, 0.03);
             double e = 0, d = 0, dn = 0; for (size_t i = 0; i < held.size(); ++i) { e += (double) held[i] * held[i]; d += std::pow((double) held[i] - shortNote[i], 2.0); dn += std::pow((double) held[i] - shortNoOne[i], 2.0); }
@@ -2150,7 +2185,7 @@ int main()
         }
     }
     {   // estres de hilos: el audio sigue procesando mientras "la interfaz" cambia fuentes, anade/quita efectos y carga presets (como hace un DAW)
-        HardKickProcessor q; q.prepareToPlay(sr, 256); q.applyInternalPreset(36);
+        HardKickProcessor q; q.prepareToPlay(sr, 256); q.applyInternalPreset(50);
         std::atomic<bool> stop { false };
         std::thread ui([&]
         {
@@ -2163,7 +2198,7 @@ int main()
                 else if (k == 4 && v.size() > 2) { q.fx.remove(r.nextInt((int) v.size())); q.fx.ensureShadows(); }
                 else if (k == 5 && v.size() > 2) { q.fx.move(r.nextInt((int) v.size()), r.nextInt((int) v.size())); q.fx.ensureShadows(); }
                 else if (k == 6 && !v.empty()) { v[(size_t) r.nextInt((int) v.size())]->bypass.store(r.nextBool()); q.fx.ensureShadows(); }
-                else if (k == 7 && (it++ % 6) == 0) { q.applyInternalPreset(34 + r.nextInt(16)); }
+                else if (k == 7 && (it++ % 6) == 0) { q.applyInternalPreset(50 + r.nextInt(12)); }
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         });

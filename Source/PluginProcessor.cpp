@@ -304,7 +304,7 @@ namespace
     constexpr int kNumBasePresets = 34;
     // Presets que se ofrecen al usuario (ids internos). El resto de la tabla queda sin ofrecer: eran duplicados (variantes de afinacion/duracion casi identicas),
     // sonidos demasiado cuadrados/planos o efectos que no son un kick. La seleccion se hizo midiendo cada preset (diagnostico HK_PRESETQ).
-    constexpr int kPublicPresets[] = { 0, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49 };   // 0 = Init; 34-49 = presets con estructura "cabeza + cuerpo" (ver applyHeadBody)
+    constexpr int kPublicPresets[] = { 0, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61 };   // 0 = Init; 34-49 = presets con estructura "cabeza + cuerpo" (ver applyHeadBody)
 }
 
 static juce::StringArray allPresetNames()
@@ -312,7 +312,8 @@ static juce::StringArray allPresetNames()
     juce::StringArray a { "909 Kick (Init)", "Raw Hardstyle Kick", "Euphoric Kick", "Gated Punch Kick", "Rawstyle Screech Kick", "Long Tail Harmonic Kick", "Asym Crunch Kick", "Hybrid Reverb Kick", "Punch Shaper Kick", "Lo-Fi Crunch Kick", "Melodic Drop Kick", "Old School 2010 Kick", "Reverse Bass Kick",
              "Frenchcore Distorted", "Hardcore Gabber", "Uptempo Industrial", "Euphoric Wide Lead Tail", "Rawstyle Growl", "Sub Boom Intro", "Clean Tight Kick", "Hybrid Click Layer", "Bouncy Pumping Kick", "Wide Euphoric", "Distorted Chorus Kick", "Pitch Dive Screech", "Bright Tilt Raw", "Old School Gabber 90s", "Dark Rumble Kick", "Ring Metal Kick", "Short Gated Raw", "Modern Raw Mid Scoop", "Phased Atmosphere Kick", "Tape Warm Kick", "Clipped Raw Kick",
              "Rawstyle Reference Tail", "Rawstyle Screech Sweep", "Rawstyle Growl Head", "Euphoric Punch Drop", "Euphoric Lead Tail", "Hardcore Gabber Slam", "Frenchcore Crusher", "Uptempo Industrial Clang",
-             "Gated Rawstyle Chop", "Hybrid Reverb Raw", "Old School Hardstyle", "Modern Raw Mid Scoop", "Asym Crunch Raw", "Clean Tight Punch", "Long Tail Harmonic", "Punch Shaper Raw" };
+             "Gated Rawstyle Chop", "Hybrid Reverb Raw", "Old School Hardstyle", "Modern Raw Mid Scoop", "Asym Crunch Raw", "Clean Tight Punch", "Long Tail Harmonic", "Punch Shaper Raw",
+             "Raw Reverb Tail", "Raw Classic", "Generic Hard Gated", "Short Punch", "Epic Long Tail", "Kortex Chop", "Rumble Sub", "Wide Even Punch", "Noise Head", "Euphoric Long", "Color Kick (Chroma)", "Zaag" };
     return a;
 }
 
@@ -372,6 +373,7 @@ namespace
     // Estructura de los kicks nuevos (medida sobre el kick de referencia del usuario): NO hay barrido de pitch por 125-300 Hz. El cuerpo es un seno fijo en la nota raiz (casi sin caida),
     // aplastado hasta ser casi cuadrado; encima va una "cabeza" de ~100 ms (un tono medio con su propia envolvente, modulado en FM por el cuerpo) mas un click y un ruido con puerta,
     // y el cuerpo entra a pleno nivel justo cuando termina la cabeza. La distorsion multibanda satura los graves y deja la cabeza relativamente limpia.
+    float gAsymDef = 0.f;   // asimetria del clip del cuerpo (presets v5.9 con armonicos pares)
     struct HB
     {
         float root = 29, bLevel = 0.95f, bPe = 6, bPeTime = 70, aDec = 1100, aCurve = 0.1f, aHold = 0;
@@ -684,9 +686,74 @@ namespace
         if (drive >= 30.f && gRoundDrv > 0.f) { drive = gRoundDrv; soft = std::max(soft, gRoundSoft); }
         else if (drive >= 30.f) drive *= 0.78f;   // un poco menos de clip en el cuerpo (36 -> 28 dB por pasada): bordes algo menos afilados, el crunch alto baja 1-2 dB
         mix = hbEnv("clipMix", mix); if (mix < 0.999f) passes = 1;   // con mezcla seco/clip solo un clipper (otro lo volveria a aplastar a cuadrada)
-        const float bias = hbEnv("asym", 0.f);   // (opcional) asimetria antes del clip: los armonicos pares ya salen de la intermodulacion del oscilador +3 st; el DC del Dist dejaria una cola tras las puertas
+        const float bias = hbEnv("asym", gAsymDef);   // (opcional) asimetria antes del clip: los armonicos pares ya salen de la intermodulacion del oscilador +3 st; el DC del Dist dejaria una cola tras las puertas
         if (bias > 0.f && passes > 0) { auto d = pr.fx.add(hk::FX_Dist); d->set(0, 0.f); d->set(1, 0.f); d->set(2, bias); d->set(4, 0.f); d->set(5, 1.f); d->set(6, 0.f); d->srcMask.store(gEnrich ? 1 | 4 : 1); }
         for (int i = 0; i < passes; ++i) hbClip(pr, drive, soft, -1.f, os, mix, passes >= 2 ? (i == 0 ? 1 : i == 1 ? 2 : 0) : (gUcSingle ? 1 : 0));
+    }
+
+    // ======================================================================================================================
+    // Presets v5.9: recetas medidas sobre 14 kicks de referencia (cabeza + cuerpo simetrico, graves en mono, medios/agudos anchos,
+    // colas secas con puerta o largas con reverb, tonos de acorde con Chroma). Todos los campos se pueden ajustar con HK_HB.
+    struct NK
+    {
+        HB h;
+        int uni1 = 2; float det1 = 0.04f, spread1 = 1.f;     // unison del cuerpo: las copias desafinadas decorrelan los medios (anchos) y dejan el grave en mono
+        int uni2 = 2; float det2 = 0.1f;                       // y de la cabeza
+        float drv = 28.f, soft = 0.f; int passes = 1;         // clip del cuerpo (28 dB x 1 = casi cuadrada; soft alto = redondeada)
+        float gateS = 0.f, gateDec = 20.f;                     // cola cortada: segundos hasta la puerta (0 = sin puerta) y duracion del corte (ms)
+        float rvMix = 0.f, rvSize = 0.6f, rvDamp = 0.5f, rvType = 0.f, rvPre = 0.f, rvLow = 150.f, rvHigh = 9000.f;   // reverb
+        int chord = 0; float key = 0.f, oct = 1.f, ring = 0.8f, res = 0.2f;                                           // Chroma como resonador (chord 0 = sin Chroma; 1 = Root, 4 = Major, 7 = Sus4...)
+        float hyMix = 0.f, hyDim = 0.5f;                       // Hyper/Dimension extra (0 = nada)
+        float monoBelow = 120.f;                               // graves en mono por debajo de esta frecuencia
+        float eqF = 300.f, eqG = -3.f, eqQ = 0.7f; float eq2F = 0.f, eq2G = 0.f, eq2Q = 1.f;
+        float nWidth = 0.9f; float asym = 0.f;
+        float hGap = 0.f, hCut = 0.f, hCutF = 3000.f;           // hueco al inicio de la cabeza para que respire el transient (ms) y recorte de agudos de la cabeza hacia su final (dB desde hCutF) para dejar sitio a la cola
+    };
+    void buildNewKick(HardKickProcessor& pr, NK k)
+    {
+        auto S = [&pr](const char* id, float v) { pr.setParamReal(id, v); };
+        k.h.pwmDepth = hbEnv("pwmDepth", k.h.pwmDepth);
+        gAsymDef = k.asym;
+        applyHeadBody(pr, k.h);
+        const HB& h = k.h;
+        // cuerpo: unison desafinado (decorrela los medios) y, si hay, cola cortada con puerta de amplitud
+        S("o1_uni", hbEnv("uni1", (float) k.uni1)); S("o1_det", hbEnv("det1", k.det1)); S("o1_blend", 1.f); S("o1_spread", hbEnv("spread1", k.spread1));
+        if (h.hAmt > 0.01f) { S("o2_uni", hbEnv("uni2", (float) k.uni2)); S("o2_det", hbEnv("det2", k.det2)); S("o2_blend", 1.f); S("o2_spread", 1.f); }
+        S("n_width", hbEnv("nWidth", k.nWidth));
+        if (h.hAmt > 0.01f)
+        {
+            const float gap = hbEnv("hGap", k.hGap); if (gap > 0.05f) S("o2_delay", gap);
+            const float cut = hbEnv("hCut", k.hCut);
+            if (cut > 0.1f)
+            {   // EQ solo sobre la cabeza (Osc 2): un High Shelf que se va activando a medida que la cabeza termina (curva de actividad del efecto)
+                auto e = pr.fx.add(hk::FX_EQ); e->set(43, 2.f); e->set(44, hbEnv("hCutF", k.hCutF)); e->set(45, -cut); e->set(46, 0.71f);
+                e->srcMask.store(2); e->envOn.store(true); e->envTime.store(1000.f);
+                const float t1 = (h.hHold + h.hDec * 3.f) * 0.001f + gap * 0.001f, t0 = std::max(0.002f, t1 * 0.3f);
+                e->envCurve.fromString("0 0 0;" + juce::String(t0, 5) + " 0 0;" + juce::String(t1, 5) + " 1 0;1 1 0");
+            }
+        }
+        const float gate = hbEnv("gateS", k.gateS);
+        if (gate > 0.f) { S("a_hold", gate * 1000.f); S("a_dec", hbEnv("gateDec", k.gateDec)); S("a_curve", 0.f); }
+        hbBody(pr, hbEnv("drv", k.drv), hbEnv("soft", k.soft), (int) hbEnv("passes", (float) k.passes));
+        // resonador Chroma (notas de acorde en la cola)
+        const int chord = (int) hbEnv("chord", (float) k.chord);
+        if (chord > 0)
+        {
+            auto c = pr.fx.add(hk::FX_Chroma); c->set(0, 8.f); c->set(2, 0.f); c->set(4, 0.8f); c->set(5, 0.f); c->set(8, 1.f);
+            c->set(9, (float) chord); c->set(10, hbEnv("key", k.key)); c->set(11, hbEnv("oct", k.oct)); c->set(12, 0.f); c->set(13, hbEnv("ring", k.ring)); c->set(6, hbEnv("res", k.res));
+            c->srcMask.store(63 & ~16);
+        }
+        const float hy = hbEnv("hyMix", k.hyMix);
+        if (hy > 0.005f) { auto u = pr.fx.add(hk::FX_Hyper); u->set(3, hy); u->set(4, hbEnv("hyDim", k.hyDim)); u->set(5, 0.8f); u->srcMask.store(63 & ~1); }   // todo menos el cuerpo (Osc 1): el grave no se toca
+        const float rv = hbEnv("rvMix", k.rvMix);
+        if (rv > 0.005f)
+        {
+            auto u = pr.fx.add(hk::FX_Reverb); u->set(0, hbEnv("rvSize", k.rvSize)); u->set(1, hbEnv("rvDamp", k.rvDamp)); u->set(2, 1.f); u->set(3, rv); u->set(4, hbEnv("rvPre", k.rvPre)); u->set(5, hbEnv("rvLow", k.rvLow)); u->set(6, hbEnv("rvHigh", k.rvHigh)); u->set(7, hbEnv("rvType", k.rvType));
+            u->srcMask.store(63 & ~(2 | 16));   // la cabeza (Osc 2) y el click pasan secos
+        }
+        hbEq(pr, hbEnv("eqF", k.eqF), hbEnv("eqG", k.eqG), hbEnv("eqQ", k.eqQ), hbEnv("eq2F", k.eq2F), hbEnv("eq2G", k.eq2G), hbEnv("eq2Q", k.eq2Q));
+        const float mb = hbEnv("monoBelow", k.monoBelow);
+        if (mb > 1.f) { auto u = pr.fx.add(hk::FX_Util); u->set(5, mb); u->srcMask.store(63); }
     }
 }
 
@@ -1024,6 +1091,92 @@ void HardKickProcessor::applyInternalPreset(int idx)
             applyHeadBody(*this, h); hbToneCurve(*this, 1.45f); hbRound(*this, 7.5f, 0.3f, 0.15f, 0.25f, 0.f, 1.f); hbTailNoise(*this, 0.9f); hbBody(*this); hbFundCut(*this, h.root, 20.f); hbEq(*this, 300.f, -3.f, 0.7f); hbMove(*this, h.bDelay * 0.001f, 1300.f, 0.27f, 10.f); { auto sh = P(hk::FX_Shaper, 2); sh->set(0, 3.f); sh->set(1, 0.f); }
             break;
         }
+
+        // ---------------- presets v5.9 (50-61): recetas ajustadas automaticamente contra 14 kicks de referencia (espectrograma por bandas + ~18 medidas: click, cabeza, armonicos, M/S, cola) ----------------
+        case 50: // Raw Reverb Tail: raw clasico con cola larga de reverb (kick de tutorial, E)
+        {
+            NK k; k.h = rawHB(); k.h.root = 28.f;
+            k.h.aCurve = 0.5f; k.h.aDec = 1181.2f; k.h.bDelay = 95.f; k.h.bPe = 15.75f; k.h.bPeTime = 92.5f; k.h.click = 0.7125f; k.h.clickDec = 3.5f; k.h.clickF = 5150.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.7125f; k.h.hCurve = -0.675f; k.h.hDec = 28.25f; k.h.hFm = 0.05f; k.h.hHold = 43.75f; k.h.hSemi = 47.f; k.h.nDec = 4.625f; k.h.nHold = 8.75f; k.h.nHp = 1900.f; k.h.noise = 0.6375f; k.h.pwmDepth = 0.05f; k.h.subLv = 0.3625f; k.h.tnLevel = 0.f;
+            k.asym = 0.2f; k.det1 = 0.f; k.det2 = 0.04f; k.drv = 35.f; k.eqG = 3.f; k.hCut = 3.f; k.hCutF = 6000.f; k.hGap = 1.f; k.hyDim = 0.1f; k.hyMix = 0.0375f; k.nWidth = 0.95f; k.rvDamp = 0.f; k.rvMix = 0.62f; k.rvSize = 0.7375f; k.soft = 0.f; k.uni1 = 1; k.rvType = 3.f;
+            buildNewKick(*this, k); break;
+        }
+        case 51: // Raw Classic: raw F# con cola de reverb media (RJCT)
+        {
+            NK k; k.h = rawHB(); k.h.root = 30.f;
+            k.h.aCurve = 0.2875f; k.h.aDec = 887.5f; k.h.bDelay = 47.5f; k.h.bPe = 10.75f; k.h.bPeTime = 94.375f; k.h.click = 1.f; k.h.clickDec = 4.5f; k.h.clickF = 5850.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.8625f; k.h.hCurve = -0.575f; k.h.hDec = 6.25f; k.h.hFm = 0.f; k.h.hHold = 48.75f; k.h.hSemi = 53.75f; k.h.nDec = 20.625f; k.h.nHold = 43.25f; k.h.nHp = 800.f; k.h.noise = 0.825f; k.h.pwmDepth = 0.025f; k.h.subLv = 0.7125f; k.h.tnLevel = 0.f;
+            k.asym = 0.2125f; k.det1 = 0.07f; k.det2 = 0.1825f; k.drv = 18.f; k.eqG = -3.75f; k.hCut = 3.75f; k.hCutF = 3812.5f; k.hGap = 2.5f; k.hyDim = 0.625f; k.hyMix = 0.05f; k.nWidth = 0.2f; k.rvDamp = 0.18125f; k.rvMix = 0.34f; k.rvSize = 0.55f; k.soft = 0.925f; k.uni1 = 4;
+            buildNewKick(*this, k); break;
+        }
+        case 52: // Generic Hard Gated: cola corta cortada con puerta (Wiqtory, G)
+        {
+            NK k; k.h = rawHB(); k.h.root = 31.f;
+            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 75.f; k.h.bPe = 4.75f; k.h.bPeTime = 70.f; k.h.click = 0.7125f; k.h.clickDec = 3.5f; k.h.clickF = 5150.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.675f; k.h.hCurve = -0.675f; k.h.hDec = 4.f; k.h.hFm = 0.025f; k.h.hHold = 50.f; k.h.hSemi = 47.f; k.h.nDec = 24.375f; k.h.nHold = 43.25f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.025f; k.h.subLv = 0.3125f; k.h.tnLevel = 0.f;
+            k.asym = 0.f; k.det1 = 0.1525f; k.det2 = 0.385f; k.drv = 36.f; k.eqG = -7.125f; k.gateS = 0.3f; k.hCut = 4.5f; k.hCutF = 2500.f; k.hGap = 2.5f; k.hyDim = 0.125f; k.hyMix = 0.05f; k.nWidth = 0.55f; k.soft = 0.f; k.uni1 = 3;
+            buildNewKick(*this, k); break;
+        }
+        case 53: // Short Punch: cabeza corta y armonicos pares (PVC, G#)
+        {
+            NK k; k.h = rawHB(); k.h.root = 32.f;
+            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 30.f; k.h.bPe = 10.125f; k.h.bPeTime = 30.f; k.h.click = 1.f; k.h.clickDec = 4.f; k.h.clickF = 4100.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.875f; k.h.hCurve = 0.5f; k.h.hDec = 46.25f; k.h.hFm = 0.0375f; k.h.hHold = 98.75f; k.h.hSemi = 53.f; k.h.nDec = 2.f; k.h.nHold = 23.75f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.2125f; k.h.subLv = 0.125f; k.h.tnLevel = 0.f;
+            k.asym = 0.f; k.det1 = 0.16f; k.det2 = 0.385f; k.drv = 36.f; k.eqG = 1.5f; k.gateS = 0.35625f; k.hCut = 3.f; k.hCutF = 4937.5f; k.hGap = 1.5f; k.hyDim = 1.f; k.hyMix = 0.025f; k.nWidth = 0.475f; k.soft = 0.f; k.uni1 = 2;
+            buildNewKick(*this, k); break;
+        }
+        case 54: // Epic Long Tail: cola de reverb muy larga (RAPTVRE, F#)
+        {
+            NK k; k.h = rawHB(); k.h.root = 30.f;
+            k.h.aCurve = 0.25f; k.h.aDec = 2837.5f; k.h.bDelay = 100.f; k.h.bPe = 18.75f; k.h.bPeTime = 118.75f; k.h.click = 0.6875f; k.h.clickDec = 3.5f; k.h.clickF = 5150.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.6f; k.h.hCurve = -0.825f; k.h.hDec = 4.f; k.h.hFm = 0.05f; k.h.hHold = 42.5f; k.h.hSemi = 44.75f; k.h.nDec = 6.375f; k.h.nHold = 14.f; k.h.nHp = 2425.f; k.h.noise = 0.6625f; k.h.pwmDepth = 0.f; k.h.subLv = 0.275f; k.h.tnLevel = 0.f;
+            k.asym = 0.05f; k.det1 = 0.f; k.det2 = 0.04f; k.drv = 31.f; k.eqG = -3.5625f; k.hCut = 6.f; k.hCutF = 5312.5f; k.hGap = 1.5f; k.hyDim = 0.5f; k.hyMix = 0.f; k.nWidth = 0.975f; k.rvDamp = 0.48125f; k.rvMix = 0.32f; k.rvSize = 0.7625f; k.soft = 0.5f; k.uni1 = 1; k.rvType = 3.f;
+            buildNewKick(*this, k); break;
+        }
+        case 55: // Kortex Chop: click largo y cola corta, armonicos pares (RY KORTEX, B)
+        {
+            NK k; k.h = rawHB(); k.h.root = 35.f;
+            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 72.5f; k.h.bPe = 8.25f; k.h.bPeTime = 70.f; k.h.click = 0.9375f; k.h.clickDec = 7.f; k.h.clickF = 5850.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.525f; k.h.hCurve = 0.5f; k.h.hDec = 22.75f; k.h.hFm = 0.2f; k.h.hHold = 78.75f; k.h.hSemi = 49.25f; k.h.nDec = 19.125f; k.h.nHold = 50.75f; k.h.nHp = 1025.f; k.h.noise = 0.9625f; k.h.pwmDepth = 0.4125f; k.h.subLv = 0.4375f; k.h.tnLevel = 0.f;
+            k.asym = 0.f; k.det1 = 0.175f; k.det2 = 0.115f; k.drv = 36.f; k.eqG = -5.8125f; k.gateS = 0.475f; k.hCut = 5.25f; k.hCutF = 1500.f; k.hGap = 1.5f; k.hyDim = 1.f; k.hyMix = 0.125f; k.nWidth = 0.325f; k.soft = 0.f; k.uni1 = 3;
+            buildNewKick(*this, k); break;
+        }
+        case 56: // Rumble Sub: grave limpio, sin crunch (LLISO Rumble, F)
+        {
+            NK k; k.h = rawHB(); k.h.root = 29.f;
+            k.h.aCurve = -0.05f; k.h.aDec = 1050.f; k.h.bDelay = 52.5f; k.h.bPe = 16.75f; k.h.bPeTime = 130.f; k.h.click = 1.f; k.h.clickDec = 4.f; k.h.clickF = 5150.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.575f; k.h.hCurve = -0.8f; k.h.hDec = 8.5f; k.h.hFm = 0.025f; k.h.hHold = 17.5f; k.h.hSemi = 46.25f; k.h.nDec = 2.f; k.h.nHold = 18.5f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.f; k.h.subLv = 0.7f; k.h.tnLevel = 0.f;
+            k.asym = 0.55f; k.det1 = 0.25f; k.det2 = 0.19f; k.drv = 8.f; k.eqG = -3.375f; k.hCut = 3.f; k.hCutF = 1500.f; k.hGap = 1.5f; k.hyDim = 0.25f; k.hyMix = 0.f; k.nWidth = 0.2f; k.soft = 0.85f; k.uni1 = 2;
+            buildNewKick(*this, k); break;
+        }
+        case 57: // Wide Even Punch: cabeza larga, medios anchos (kicks 2, C)
+        {
+            NK k; k.h = rawHB(); k.h.root = 24.f;
+            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 45.f; k.h.bPe = 14.25f; k.h.bPeTime = 47.5f; k.h.click = 1.f; k.h.clickDec = 10.f; k.h.clickF = 4100.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.775f; k.h.hCurve = 0.325f; k.h.hDec = 26.75f; k.h.hFm = 0.175f; k.h.hHold = 116.25f; k.h.hSemi = 51.5f; k.h.nDec = 14.f; k.h.nHold = 29.f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.2f; k.h.subLv = 0.525f; k.h.tnLevel = 0.f;
+            k.asym = 0.f; k.det1 = 0.1525f; k.det2 = 0.0075f; k.drv = 36.f; k.eqG = 2.0625f; k.gateS = 0.475f; k.hCut = 3.f; k.hCutF = 1750.f; k.hGap = 1.5f; k.hyDim = 0.45f; k.hyMix = 0.1f; k.nWidth = 0.2f; k.soft = 0.f; k.uni1 = 2;
+            buildNewKick(*this, k); break;
+        }
+        case 58: // Noise Head: cabeza de ruido con caida de tono fuerte (Vertile, F#)
+        {
+            NK k; k.h = rawHB(); k.h.root = 30.f;
+            k.h.aCurve = 0.5f; k.h.aDec = 300.f; k.h.bDelay = 70.f; k.h.bPe = 16.5f; k.h.bPeTime = 103.75f; k.h.click = 0.5625f; k.h.clickDec = 15.25f; k.h.clickF = 5850.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.75f; k.h.hCurve = 0.5f; k.h.hDec = 47.75f; k.h.hFm = 0.175f; k.h.hHold = 120.f; k.h.hSemi = 47.f; k.h.nDec = 4.875f; k.h.nHold = 4.25f; k.h.nHp = 3325.f; k.h.noise = 0.85f; k.h.pwmDepth = 0.f; k.h.subLv = 0.075f; k.h.tnLevel = 0.f;
+            k.asym = 0.f; k.det1 = 0.19f; k.det2 = 0.4f; k.drv = 24.f; k.eqG = -9.f; k.hCut = 5.25f; k.hCutF = 2687.5f; k.hGap = 2.25f; k.hyDim = 0.95f; k.hyMix = 0.175f; k.nWidth = 1.f; k.soft = 0.275f; k.uni1 = 2;
+            buildNewKick(*this, k); break;
+        }
+        case 59: // Euphoric Long: cola larguisima y suave (Untitled, F#)
+        {
+            NK k; k.h = rawHB(); k.h.root = 30.f;
+            k.h.aCurve = 0.025f; k.h.aDec = 2050.f; k.h.bDelay = 72.5f; k.h.bPe = 11.25f; k.h.bPeTime = 75.625f; k.h.click = 0.85f; k.h.clickDec = 4.f; k.h.clickF = 5150.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.675f; k.h.hCurve = -0.9f; k.h.hDec = 4.f; k.h.hFm = 0.05f; k.h.hHold = 35.f; k.h.hSemi = 44.75f; k.h.nDec = 28.5f; k.h.nHold = 51.5f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.0125f; k.h.subLv = 0.4375f; k.h.tnLevel = 0.f;
+            k.asym = 0.0625f; k.det1 = 0.f; k.det2 = 0.13f; k.drv = 15.25f; k.eqG = 0.1875f; k.hCut = 18.f; k.hCutF = 1500.f; k.hGap = 4.f; k.hyDim = 0.375f; k.hyMix = 0.0125f; k.nWidth = 0.35f; k.rvDamp = 0.71875f; k.rvMix = 0.28f; k.rvSize = 1.f; k.soft = 0.625f; k.uni1 = 1; k.rvType = 3.f;
+            buildNewKick(*this, k); break;
+        }
+        case 60: // Color Kick (Chroma): resonador de acorde Sus4 agudo (LLISO Color Kick, A)
+        {
+            NK k; k.h = rawHB(); k.h.root = 33.f;
+            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 67.5f; k.h.bPe = 9.f; k.h.bPeTime = 47.5f; k.h.click = 0.975f; k.h.clickDec = 10.75f; k.h.clickF = 5150.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.6f; k.h.hCurve = -0.125f; k.h.hDec = 10.25f; k.h.hFm = 0.15f; k.h.hHold = 78.75f; k.h.hSemi = 53.f; k.h.nDec = 7.625f; k.h.nHold = 46.25f; k.h.nHp = 800.f; k.h.noise = 0.9125f; k.h.pwmDepth = 0.05f; k.h.subLv = 0.8f; k.h.tnLevel = 0.f;
+            k.asym = 0.f; k.det1 = 0.1375f; k.det2 = 0.0025f; k.drv = 36.f; k.eqG = -9.f; k.gateS = 0.3375f; k.hCut = 3.f; k.hCutF = 2500.f; k.hGap = 1.f; k.hyDim = 0.5f; k.hyMix = 0.f; k.nWidth = 0.225f; k.soft = 0.f; k.uni1 = 2; k.chord = 7; k.key = 4.f; k.oct = 4.f; k.ring = 0.8f;
+            buildNewKick(*this, k); break;
+        }
+        case 61: // Zaag: grave tipo diente de sierra, cabeza corta, cortado (E)
+        {
+            NK k; k.h = rawHB(); k.h.root = 28.f;
+            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 37.5f; k.h.bPe = 5.5f; k.h.bPeTime = 70.f; k.h.click = 1.f; k.h.clickDec = 3.5f; k.h.clickF = 4100.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.475f; k.h.hCurve = -0.9f; k.h.hDec = 4.f; k.h.hFm = 0.05f; k.h.hHold = 41.25f; k.h.hSemi = 47.75f; k.h.nDec = 20.625f; k.h.nHold = 37.25f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.175f; k.h.subLv = 0.6875f; k.h.tnLevel = 0.f;
+            k.asym = 0.f; k.det1 = 0.145f; k.det2 = 0.1975f; k.drv = 28.5f; k.eqG = -8.25f; k.gateS = 0.4125f; k.hCut = 3.f; k.hCutF = 4937.5f; k.hGap = 1.5f; k.hyDim = 0.65f; k.hyMix = 0.0125f; k.nWidth = 0.2f; k.soft = 0.f; k.uni1 = 4;
+            buildNewKick(*this, k); break;
+        }
         default: break;
     }
     if (idx >= 34) S("g_keytrack", 0.f);   // los presets nuevos suenan igual con cualquier nota (la numeracion de octavas cambia entre DAWs); con KEY TRACK activado en GLOBAL la nota que toques transporta el kick
@@ -1165,6 +1318,18 @@ juce::String HardKickProcessor::internalPresetDesc(int idx)
         case 47: return "Tight punchy kick: moderate clipping, a quiet fifth-up layer, strong punch and a touch of tape.";
         case 48: return "Long harmonic tail: the +3 semitone layer is at full level so the clipped tail keeps changing, with tube saturation and a harmonic kick-tail convolver. Needs space in the mix.";
         case 49: return "Transient shaper before the saturation and heavy compression for a snappy raw kick.";
+        case 50: return "Classic raw kick with a long reverb tail that rings out (modelled on a tutorial reference, E).";
+        case 51: return "Raw kick with a medium reverb tail: tight head, wide mids, mono lows (modelled on a raw reference, F#).";
+        case 52: return "Short gated raw kick: the tail is cut cleanly at about 0.4 s (modelled on a generic hard reference, G).";
+        case 53: return "Short punchy kick with a quick head and even harmonics (modelled on a short punch reference, G#).";
+        case 54: return "Very long reverb tail for breakdowns and euphoric drops (modelled on a long-tail reference, F#).";
+        case 55: return "Gated chop with a long click and a short tail (modelled on a gated reference).";
+        case 56: return "Clean sub-heavy kick with little crunch and even harmonics (modelled on a rumble reference).";
+        case 57: return "Long head, wide mids and a gated tail (modelled on a wide punchy reference).";
+        case 58: return "Noisy head with a strong pitch drop (modelled on a noise-head reference).";
+        case 59: return "Very long soft tail, rounded body (modelled on a euphoric long reference).";
+        case 60: return "Chroma resonator on a Sus4 chord rings above the kick like the original Chroma plugin (modelled on a Chroma-made kick).";
+        case 61: return "Saw-like sub with a short head and a gated tail (modelled on a zaag-style reference).";
     }
     return {};
 }
