@@ -209,7 +209,7 @@ public:
         }
         noisePink[0] = noisePink[1] = 0.f; for (auto& b : pinkB) for (auto& v : b) v = 0.f;
         brown[0] = brown[1] = 0.f; nEnv = 1.f; nT = 0.f; nHpS[0] = nHpS[1] = nLpS[0] = nLpS[1] = 0.f; nHpS2[0] = nHpS2[1] = nLpS2[0] = nLpS2[1] = 0.f;
-        tT = 0.f; tPh = 0.f; tLp = 0.f; tImp = true; tHpS = 0.f; tg.reset(); for (auto& v : lvSm) v = -1.f; subLvSm = -1.f;
+        tT = 0.f; tPh = 0.f; tLp = 0.f; tImp = true; tHpS = 0.f; tHpS2 = 0.f; tAdX = 0.f; tAdF = 0.f; tg.reset(); for (auto& v : lvSm) v = -1.f; subLvSm = -1.f;
         for (int c = 0; c < 2; ++c) { nPrev[c] = nPrev2[c] = nHold[c] = nRum[c] = 0.f; nCnt[c] = 0; }
         const auto& td = cx.samples[3];
         tPos = td != nullptr ? (double) P->tSstart() * (double) td->buf.getNumSamples() : 0.0;
@@ -273,7 +273,7 @@ private:
     static inline float polyBlep(float t, float dt) { if (t < dt) { t /= dt; return t + t - t * t - 1.f; } if (t > 1.f - dt) { t = (t - 1.f) / dt; return t * t + t + t + 1.f; } return 0.f; }
     float nHpA = 0.f, nLpA = 1.f, nLevel = 0.f, nAttS = 0.f, nDecS = 0.1f;
     float tT = 0.f, tPh = 0.f, tLp = 0.f, tLevel = 0.f, tPan = 0.f, tFreq = 3000.f, tDecS = 0.006f;
-    bool tImp = true; float tHpS = 0.f;
+    bool tImp = true; float tHpS = 0.f, tHpS2 = 0.f, tAdX = 0.f, tAdF = 0.f;   // tHpS2: 2o polo del low cut; tAdX/tAdF: estado del drive con ADAA
     double tPos = 0.0;
     float lvSm[kNumOsc] = { -1.f, -1.f, -1.f }, subLvSm = -1.f;   // niveles suavizados (sin zipper al mover knobs)
     float subPh = 0.f, subLevel = 0.f, subHz = 0.f, subDecS = 5.f, subPe = 0.f;
@@ -628,7 +628,7 @@ private:
                 case 6: { const float dt = std::min(0.45f, tFreq * invSr); tPh = frac(tPh + dt); y = ((tPh < 0.5f ? 1.f : -1.f) + polyBlep(tPh, dt) - polyBlep(frac(tPh + 0.5f), dt)) * env * 0.7f; break; }
                 case 7: { tPh = frac(tPh + tFreq * invSr); y = std::sin(kTwoPi * tPh + 2.5f * env * std::sin(kTwoPi * tPh * 2.f)) * env; break; }
                 case 0: tPh = frac(tPh + tFreq * invSr); y = std::sin(kTwoPi * tPh) * env; break;
-                case 8: case 9: case 10: case 11: case 12: case 13: case 14: case 15: y = tg.process(type, tFreq, env, te, invSr, rng.nextFloat() * 2.f - 1.f); break;
+                case 8: case 9: case 10: case 11: case 12: case 13: case 14: case 15: case 16: y = tg.process(type, tFreq, env, te, invSr, rng.nextFloat() * 2.f - 1.f); break;
                 case 1:
                 {
                     const float a = 1.f - std::exp(-kTwoPi * tFreq * invSr);
@@ -651,8 +651,22 @@ private:
                     break;
                 }
             }
-            { const float dr = P->tDrive(); if (dr > 0.001f) { const float k = 1.f + dr * 8.f; y = std::tanh(y * k) / std::tanh(k * 0.7f); } }
-            { const float hpA = 1.f - std::exp(-kTwoPi * P->tLpf() * invSr); tHpS += hpA * (y - tHpS); y -= tHpS; }
+            {   // drive con anti-aliasing por antiderivada (ADAA de 1er orden): la saturacion no genera aliasing audible
+                const float dr = P->tDrive();
+                if (dr > 0.001f)
+                {
+                    const float k = 1.f + dr * 8.f, norm = 1.f / std::tanh(k * 0.7f), x = y * k;
+                    const float ax = std::abs(x), F = ax + std::log1p(std::exp(-2.f * ax)) - 0.69314718f;   // F = ln(cosh(x))
+                    const float dx = x - tAdX;
+                    const float out = std::abs(dx) > 1.0e-4f ? (F - tAdF) / dx : std::tanh(0.5f * (x + tAdX));
+                    tAdX = x; tAdF = F; y = out * norm;
+                }
+                else { tAdX = 0.f; tAdF = 0.f; }
+            }
+            {   // low cut de 12 dB/oct (dos polos): limpia el sub del click sin tocar sus agudos
+                const float hpA = 1.f - std::exp(-kTwoPi * P->tLpf() * invSr);
+                tHpS += hpA * (y - tHpS); const float y1 = y - tHpS; tHpS2 += hpA * (y1 - tHpS2); y = y1 - tHpS2;
+            }
             const float ang = ((P->tMono.b() ? 0.f : tPan) + 1.f) * 0.7853982f;
             src[4][0] = y * tLevel * std::cos(ang) * 1.41421356f; src[4][1] = y * tLevel * std::sin(ang) * 1.41421356f;
             tT += invSr;

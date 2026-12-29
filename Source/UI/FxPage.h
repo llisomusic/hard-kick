@@ -80,11 +80,12 @@ struct UCombo : Component
     ComboBox c; Label cap;
     std::shared_ptr<hk::FxUnit> u; int idx;
     std::function<void()> onChange;
-    UCombo(std::shared_ptr<hk::FxUnit> unit, int i, const hk::FxParamInfo& info, bool showCaption = true) : u(std::move(unit)), idx(i)
+    StringArray choiceNames;
+    UCombo(std::shared_ptr<hk::FxUnit> unit, int i, const hk::FxParamInfo& info, bool showCaption = true) : u(std::move(unit)), idx(i), choiceNames(info.choices)
     {
         addAndMakeVisible(c);
         fillSorted(c, info.choices);
-        c.setSelectedId((int) std::lround(u->get(idx)) + 1, dontSendNotification);
+        selectChoiceId(c, info.choices, (int) std::lround(u->get(idx)));
         if (showCaption)
         {
             addAndMakeVisible(cap);
@@ -93,7 +94,7 @@ struct UCombo : Component
         }
         c.onChange = [this] { u->set(idx, (float) (c.getSelectedId() - 1)); if (onChange) onChange(); };
     }
-    void refresh() { c.setSelectedId((int) std::lround(u->get(idx)) + 1, dontSendNotification); }
+    void refresh() { selectChoiceId(c, choiceNames, (int) std::lround(u->get(idx))); }
     void resized() override
     {
         auto r = getLocalBounds();
@@ -211,9 +212,9 @@ struct EqView : Component, Timer
     void showMenu(int b)
     {
         PopupMenu m, types, modes;
-        const char* tn[] = { "Bell", "Low Shelf", "High Shelf", "High Pass", "Low Pass", "Notch", "Band Pass" };
+        const char* tn[] = { "Bell", "Low Shelf", "High Shelf", "High Pass", "Low Pass", "Notch", "Band Pass", "High Pass 24", "Low Pass 24", "High Pass 48", "Low Pass 48" };
         const char* mn[] = { "Stereo", "Mid", "Side" };
-        for (int i = 0; i < 7; ++i) types.addItem(100 + i, tn[i], true, (int) std::lround(unit->get(b * 6 + 1)) == i);
+        for (int i = 0; i < 11; ++i) types.addItem(100 + i, tn[i], true, (int) std::lround(unit->get(b * 6 + 1)) == i);
         for (int i = 0; i < 3; ++i) modes.addItem(200 + i, mn[i], true, (int) std::lround(unit->get(b * 6 + 5)) == i);
         m.addSubMenu("Type", types); m.addSubMenu("Stereo mode", modes); m.addSeparator(); m.addItem(300, "Disable band");
         Component::SafePointer<EqView> sp(this);

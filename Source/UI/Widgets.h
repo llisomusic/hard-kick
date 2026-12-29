@@ -134,120 +134,330 @@ struct CurveEditor : Component
 };
 
 // ------------------------------------------------------------------------ espectro en tiempo real
+// copia local de la grabacion estatica del ultimo kick (la hace el procesador en cada nota)
+struct KickCap
+{
+    std::vector<float> mid, side; int len = 0, gen = -1; bool done = true; double sr = 44100.0; uint32 lastMs = 0;
+    // true si hay datos nuevos: kick terminado, o (mientras graba) como mucho 4 veces por segundo
+    bool refresh(HardKickProcessor& p)
+    {
+        const int g = p.capGen.load(); const bool d = p.capDone.load(std::memory_order_acquire); const int l = p.capLen.load(std::memory_order_acquire);
+        const uint32 now = Time::getMillisecondCounter();
+        const bool newKick = g != gen, finished = d && (!done || newKick || l != len), progress = !d && l > len && now - lastMs > 250;
+        if (!(newKick || finished || progress)) return false;
+        if (l <= 0) { gen = g; done = d; len = 0; return newKick; }
+        mid.assign(p.capMid.begin(), p.capMid.begin() + l); side.assign(p.capSide.begin(), p.capSide.begin() + l);
+        if (p.capGen.load() != g) return false;   // empezo otro kick mientras copiaba: lo recoge el siguiente tick
+        gen = g; done = d; len = l; sr = p.getSampleRate(); lastMs = now; return true;
+    }
+};
+
+// Kick de referencia (un WAV tuyo) para comparar: se carga en la pestana MASTER y se dibuja sobre el espectro y el osciloscopio, igualado en volumen
+struct RefKick
+{
+    std::vector<float> mid, side; double sr = 44100.0; String name; int gen = 0;
+    static RefKick& get() { static RefKick r; return r; }
+    static File pathFile() { return hk::dataDir().getChildFile("reference_kick.txt"); }
+    bool has() const { return !mid.empty(); }
+    bool load(const File& f)
+    {
+        AudioFormatManager fm; fm.registerBasicFormats();
+        std::unique_ptr<AudioFormatReader> rd(fm.createReaderFor(f));
+        if (rd == nullptr || rd->lengthInSamples < 64 || rd->numChannels < 1) return false;
+        const int n = (int) std::min<long long>((long long) rd->lengthInSamples, (long long) (4.0 * rd->sampleRate));
+        AudioBuffer<float> b((int) jmax(2u, rd->numChannels), n); b.clear(); rd->read(&b, 0, n, 0, true, true);
+        if (rd->numChannels == 1) b.copyFrom(1, 0, b, 0, 0, n);
+        std::vector<float> m((size_t) n), sd((size_t) n);
+        for (int i = 0; i < n; ++i) { const float l = b.getSample(0, i), r = b.getSample(1, i); m[(size_t) i] = 0.5f * (l + r); sd[(size_t) i] = 0.5f * (l - r); }
+        mid.swap(m); side.swap(sd); sr = rd->sampleRate; name = f.getFileNameWithoutExtension(); ++gen;
+        pathFile().replaceWithText(f.getFullPathName()); return true;
+    }
+    void clear() { mid.clear(); side.clear(); name = {}; ++gen; pathFile().deleteFile(); }
+    void restore() { if (!has() && pathFile().existsAsFile()) { const File f(pathFile().loadFileAsString().trim()); if (f.existsAsFile()) load(f); } }
+    // primer instante con sonido (1 % del pico) y RMS de los siguientes 350 ms: sirve para alinear y para igualar el volumen
+    static int onsetOf(const std::vector<float>& v)
+    {
+        float pk = 0.f; for (float x : v) pk = jmax(pk, std::abs(x)); if (pk <= 1.0e-6f) return 0;
+        for (size_t i = 0; i < v.size(); ++i) if (std::abs(v[i]) > 0.01f * pk) return (int) (i > 16 ? i - 16 : 0);
+        return 0;
+    }
+    static float rmsFrom(const std::vector<float>& v, int from, double srate)
+    {
+        const int n = jmin((int) v.size() - from, (int) (0.35 * srate)); if (n <= 0) return 0.f;
+        double e = 0; for (int i = 0; i < n; ++i) e += (double) v[(size_t) (from + i)] * v[(size_t) (from + i)];
+        return (float) std::sqrt(e / n);
+    }
+};
+
+// ------------------------------------------------------------------------ analizador de espectro del kick (estatico: pico de todo el kick, con ejes y lectura al pasar el raton)
+// colores de canal: derivados de la skin activa (mid = su color principal, side = el color opuesto del circulo cromatico, mas claro) para que se distingan de un vistazo
+inline Colour msMidColour()  { return col::accent; }
+inline Colour msSideColour() { return col::accent.withRotatedHue(0.42f).brighter(0.2f); }
+
+// chip de canal MID / SIDE / MID+SIDE: usa los colores de la skin activa para que el analizador se lea de un vistazo
+struct MsChip : Component
+{
+    String text; int kind = 0;   // 0 = mid, 1 = side, 2 = mid + side
+    bool on = false; std::function<void()> onClick;
+    MsChip(String t, int k) : text(std::move(t)), kind(k) { setMouseCursor(MouseCursor::PointingHandCursor); }
+    void mouseUp(const MouseEvent& e) override { if (getLocalBounds().contains(e.getPosition()) && onClick) onClick(); }
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat().reduced(1.5f);
+        const Colour c1 = msMidColour(), c2 = msSideColour();
+        const Colour edge = kind == 0 ? c1 : kind == 1 ? c2 : c1.interpolatedWith(c2, 0.5f);
+        if (on)
+        {
+            if (kind == 2) g.setGradientFill(ColourGradient(c1.withAlpha(0.45f), r.getX(), 0.f, c2.withAlpha(0.45f), r.getRight(), 0.f, false)); else g.setColour(edge.withAlpha(0.42f));
+            g.fillRoundedRectangle(r, 5.f);
+        }
+        else { g.setColour(col::panel2); g.fillRoundedRectangle(r, 5.f); }
+        g.setColour(on ? edge : col::line); g.drawRoundedRectangle(r, 5.f, on ? 1.6f : 1.f);
+        const float cy = r.getCentreY(), dotX = r.getX() + 10.f;   // punto(s) de color: la "leyenda" de la curva
+        if (kind != 1) { g.setColour(c1); g.fillEllipse(dotX - 4.f, cy - 4.f, 8.f, 8.f); }
+        if (kind != 0) { g.setColour(c2); g.fillEllipse(dotX - 4.f + (kind == 2 ? 9.f : 0.f), cy - 4.f, 8.f, 8.f); }
+        g.setColour(on ? Colours::white : col::dim); g.setFont(Font(FontOptions(11.f, Font::bold)));
+        g.drawText(text, r.withTrimmedLeft(kind == 2 ? 26.f : 17.f), Justification::centredLeft);
+    }
+};
+
 struct SpectrumView : Component, Timer
 {
     HardKickProcessor& proc;
-    dsp::FFT fft { 12 };
-    dsp::WindowingFunction<float> window { 4096, dsp::WindowingFunction<float>::hann };
-    std::array<float, 8192> buf {};
-    std::array<float, 2048> sm {}, sm2 {};
+    dsp::FFT fft { 13 };
+    dsp::WindowingFunction<float> window { 8192, dsp::WindowingFunction<float>::hann };
+    std::array<float, 16384> buf {};
+    std::array<float, 4096> sm {}, sm2 {};
     bool drawBackground = true;
     int mode = 0; // 0 = mid, 1 = side, 2 = mid + side
+    static constexpr int kN = 480;   // puntos del espectro suavizado (log 20 Hz - 20 kHz, 1/6 de octava como Voxengo SPAN)
+    std::array<float, kN> d1 {}, d2 {}; float slope = 0.f;   // slope: compensacion de inclinacion en dB/oct (0 / 3 / 4.5)
+    KickCap cap; float hoverX = -1.f;
+    std::array<float, 4096> rs1 {}, rs2 {}; std::array<float, kN> r1 {}, r2 {}; int refGen = -1; float refGainDb = 0.f;   // curva del kick de referencia (analisis crudo + suavizada)
 
-    explicit SpectrumView(HardKickProcessor& p) : proc(p) { sm.fill(-100.f); sm2.fill(-100.f); startTimerHz(30); }
+    explicit SpectrumView(HardKickProcessor& p) : proc(p) { sm.fill(-100.f); sm2.fill(-100.f); rs1.fill(-100.f); rs2.fill(-100.f); startTimerHz(12); }
 
-    template <typename Ring>
-    void analyse(const Ring& ring, int pos, std::array<float, 2048>& out)
+    // pico (hold) de todos los fotogramas de los primeros ~1,2 s del kick: lo que ves es el contenido total del kick, no un instante
+    void analysePeak(const std::vector<float>& x, std::array<float, 4096>& out, double srate = -1.0)
     {
-        for (int i = 0; i < 4096; ++i)
-            buf[(size_t) i] = ring[(size_t) ((pos - 4096 + i + HardKickProcessor::kScopeSize) % HardKickProcessor::kScopeSize)].load(std::memory_order_relaxed);
-        std::fill(buf.begin() + 4096, buf.end(), 0.f);
-        window.multiplyWithWindowingTable(buf.data(), 4096);
-        fft.performFrequencyOnlyForwardTransform(buf.data());
-        for (size_t i = 0; i < 2048; ++i)
+        out.fill(-100.f);
+        const int total = (int) std::min<size_t>(x.size(), (size_t) (1.2 * (srate > 0 ? srate : cap.sr)));
+        for (int t0 = 0; t0 < std::max(1, total - 4096); t0 += 2048)
         {
-            const float db = 20.f * std::log10(buf[i] / (4096.f * 0.25f) + 1.0e-6f);
-            out[i] = db > out[i] ? db : out[i] - 1.2f;
+            std::fill(buf.begin(), buf.end(), 0.f);
+            for (int i = 0; i < 8192 && t0 + i < (int) x.size(); ++i) buf[(size_t) i] = x[(size_t) (t0 + i)];
+            window.multiplyWithWindowingTable(buf.data(), 8192);
+            fft.performFrequencyOnlyForwardTransform(buf.data());
+            for (size_t i = 0; i < 4096; ++i) out[i] = std::max(out[i], 20.f * std::log10(buf[i] / (8192.f * 0.25f) + 1.0e-6f));
+        }
+    }
+    float slopeAt(float f) const { return slope * std::log2(std::max(20.f, f) / 1000.f); }
+    void smooth(const std::array<float, 4096>& a, std::array<float, kN>& out, double srate = -1.0) const
+    {
+        const float binHz = (float) (srate > 0 ? srate : cap.sr) / 8192.f;
+        for (int i = 0; i < kN; ++i)
+        {
+            const float f = 20.f * std::exp((float) i / (float) (kN - 1) * std::log(1000.f));
+            const float bl = f * 0.9439f / binHz, bh = f * 1.0595f / binHz; float db;
+            if (bh - bl < 1.5f) { const float bf = jlimit(1.f, 4094.f, f / binHz); const int b0 = (int) bf; db = a[(size_t) b0] + (a[(size_t) b0 + 1] - a[(size_t) b0]) * (bf - (float) b0); }
+            else { double sum = 0; int n = 0; for (int k = jmax(1, (int) std::ceil(bl)); k <= jmin(4094, (int) bh); ++k) { sum += std::pow(10.0, a[(size_t) k] / 10.0); ++n; } db = n > 0 ? 10.f * (float) std::log10(sum / n + 1e-12) : -100.f; }
+            out[(size_t) i] = db + slopeAt(f);
         }
     }
     bool gotSignal = false;
-    void timerCallback() override
+    void timerCallback() override { if (isShowing()) update(); }
+    void updateRef(bool reanalyse)
     {
-        if (!isShowing()) return;
-        const int pos = proc.scopePos.load(std::memory_order_acquire);
-        if (mode != 1) analyse(proc.scope, pos, sm);
-        if (mode != 0) analyse(proc.scopeSide, pos, sm2);
-        if (!gotSignal) for (float v : sm) if (v > -80.f) { gotSignal = true; break; }
+        auto& rk = RefKick::get();
+        if (!rk.has()) { refGen = rk.gen; return; }
+        if (reanalyse || rk.gen != refGen) { analysePeak(rk.mid, rs1, rk.sr); analysePeak(rk.side, rs2, rk.sr); refGen = rk.gen; }
+        smooth(rs1, r1, rk.sr); smooth(rs2, r2, rk.sr);
+        // igualar volumen: RMS de los primeros 350 ms del kick actual frente al de referencia
+        const float a = RefKick::rmsFrom(cap.mid, RefKick::onsetOf(cap.mid), cap.sr), b = RefKick::rmsFrom(rk.mid, RefKick::onsetOf(rk.mid), rk.sr);
+        refGainDb = (a > 1.0e-5f && b > 1.0e-5f) ? 20.f * std::log10(a / b) : 0.f;
+    }
+    void update()
+    {
+        auto& rk = RefKick::get();
+        const bool refChanged = rk.gen != refGen;
+        if (!cap.refresh(proc)) { if (refChanged) { updateRef(true); repaint(); } return; }
+        analysePeak(cap.mid, sm); analysePeak(cap.side, sm2); smooth(sm, d1); smooth(sm2, d2); updateRef(false);
+        gotSignal = cap.len > 0 && *std::max_element(sm.begin(), sm.end()) > -80.f;
         repaint();
     }
-    Path makePath(const std::array<float, 2048>& a, Rectangle<float> r) const
+    Path makeLine(const std::array<float, kN>& a, Rectangle<float> r, float offDb) const
     {
-        const float sr = (float) proc.getSampleRate();
-        Path p; p.startNewSubPath(0.f, r.getHeight());
-        for (int x = 0; x < (int) r.getWidth(); x += 2)
+        Path p;
+        for (int x = 0; x <= (int) r.getWidth(); x += 2)
         {
-            const float f = xToFreq((float) x, r.getWidth());
-            const int b0 = jlimit(1, 2046, (int) (f / (sr / 4096.f)));
-            const float db = jmax(a[(size_t) b0], a[(size_t) b0 + 1]);
+            const float u = jlimit(0.f, (float) (kN - 1), (float) x / r.getWidth() * (float) (kN - 1)); const int i0 = jmin(kN - 2, (int) u);
+            const float db = a[(size_t) i0] + (a[(size_t) i0 + 1] - a[(size_t) i0]) * (u - (float) i0) + offDb;
+            const float y = jmap(jlimit(-90.f, 0.f, db), -90.f, 0.f, r.getHeight(), 2.f);
+            if (x == 0) p.startNewSubPath((float) x, y); else p.lineTo((float) x, y);
+        }
+        return p;
+    }
+    Path makePath(const std::array<float, kN>& a, Rectangle<float> r) const
+    {
+        Path p; p.startNewSubPath(0.f, r.getHeight());
+        for (int x = 0; x <= (int) r.getWidth(); x += 2)
+        {
+            const float u = jlimit(0.f, (float) (kN - 1), (float) x / r.getWidth() * (float) (kN - 1)); const int i0 = jmin(kN - 2, (int) u);
+            const float db = a[(size_t) i0] + (a[(size_t) i0 + 1] - a[(size_t) i0]) * (u - (float) i0);
             p.lineTo((float) x, jmap(jlimit(-90.f, 0.f, db), -90.f, 0.f, r.getHeight(), 2.f));
         }
         p.lineTo(r.getWidth(), r.getHeight()); p.closeSubPath();
         return p;
     }
+    void mouseDown(const MouseEvent& e) override { if (drawBackground && e.x > getWidth() - 96 && e.y > getHeight() - 20) { slope = slope < 1.f ? 3.f : (slope < 4.f ? 4.5f : 0.f); if (cap.len > 0) { smooth(sm, d1); smooth(sm2, d2); } repaint(); } }
+    void mouseMove(const MouseEvent& e) override { hoverX = (float) e.x; repaint(); }
+    void mouseExit(const MouseEvent&) override { hoverX = -1.f; repaint(); }
+    float dbAt(const std::array<float, kN>& a, float f) const { const float u = jlimit(0.f, (float) (kN - 1), std::log(std::max(20.f, f) / 20.f) / std::log(1000.f) * (float) (kN - 1)); const int i0 = jmin(kN - 2, (int) u); return a[(size_t) i0] + (a[(size_t) i0 + 1] - a[(size_t) i0]) * (u - (float) i0); }
+    static String centsOf(float f) { const float n = 69.f + 12.f * std::log2(f / 440.f); const int c = (int) std::lround((n - std::round(n)) * 100.f); return (c >= 0 ? "+" : "") + String(c) + " cents"; }
+    static String noteOf(float f) { const int n = (int) std::lround(69.f + 12.f * std::log2(f / 440.f)); return n >= 0 && n < 128 ? MidiMessage::getMidiNoteName(n, true, true, 3) : String(); }
     void paint(Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
+        const bool big = r.getHeight() >= 90.f && r.getWidth() >= 220.f;
         if (drawBackground)
         {
             g.setColour(col::panel2); g.fillRoundedRectangle(r, 5.f);
-            g.setColour(col::line);
-            for (float f : { 50.f, 100.f, 200.f, 500.f, 1000.f, 2000.f, 5000.f, 10000.f }) g.drawVerticalLine((int) freqToX(f, r.getWidth()), 0.f, r.getHeight());
+            g.setFont(Font(FontOptions(9.f)));
+            for (int db = -10; db >= -90; db -= 10)
+            {
+                const float y = jmap((float) db, -90.f, 0.f, r.getHeight(), 2.f);
+                g.setColour(col::line.withAlpha(db % 20 == 0 ? 0.7f : 0.4f)); g.drawHorizontalLine((int) y, 0.f, r.getWidth());
+                if (big && db > -90) { g.setColour(col::dim); g.drawText(String(db), (int) r.getWidth() - 30, (int) y - 11, 26, 10, Justification::right); }
+            }
+            for (float f : { 20.f, 30.f, 40.f, 50.f, 60.f, 70.f, 80.f, 90.f, 100.f, 200.f, 300.f, 400.f, 500.f, 600.f, 700.f, 800.f, 900.f, 1000.f, 2000.f, 3000.f, 4000.f, 5000.f, 6000.f, 8000.f, 10000.f, 20000.f })
+            {
+                const float x = freqToX(f, r.getWidth()); const bool major = f == 20.f || f == 50.f || f == 100.f || f == 200.f || f == 500.f || f == 1000.f || f == 2000.f || f == 5000.f || f == 10000.f || f == 20000.f;
+                g.setColour(col::line.withAlpha(major ? 0.9f : 0.4f)); g.drawVerticalLine((int) x, 0.f, r.getHeight());
+                if (big && (major || f == 30.f || f == 40.f || f == 60.f || f == 80.f || f == 300.f || f == 3000.f))
+                { g.setColour(col::dim); g.drawText(f >= 1000.f ? String((int) (f / 1000.f)) + "k" : String((int) f), jlimit(0, getWidth() - 32, (int) x - 16), (int) r.getHeight() - 11, 32, 10, Justification::centred); }
+            }
+            if (big) { g.setColour(col::dim); g.setFont(Font(FontOptions(9.f))); g.drawText(slope > 0.f ? "SLOPE " + String(slope, 1) + " dB/oct (click)" : "SLOPE off (click)", getLocalBounds().withTrimmedRight(34).withTrimmedBottom(12).removeFromBottom(14), Justification::bottomRight); }
         }
-        if (!gotSignal && drawBackground) { g.setColour(col::dim); g.setFont(Font(FontOptions(13.f))); g.drawText("Press KICK (top bar) or play a note to see the spectrum here", getLocalBounds(), Justification::centred); }
-        if (mode != 1) { auto p = makePath(sm, r); g.setColour(col::accent2.withAlpha(0.22f)); g.fillPath(p); g.setColour(col::accent2.withAlpha(0.85f)); g.strokePath(p, PathStrokeType(1.2f)); }
-        if (mode != 0) { auto p = makePath(sm2, r); g.setColour(col::accent.withAlpha(0.22f)); g.fillPath(p); g.setColour(col::accent.withAlpha(0.9f)); g.strokePath(p, PathStrokeType(1.2f)); }
+        if (!gotSignal && drawBackground) { g.setColour(col::dim); g.setFont(Font(FontOptions(13.f))); g.drawText("Press KICK (top bar) or play a note: the spectrum of the whole kick stays here", getLocalBounds(), Justification::centred); }
+        if (mode == 0 && drawBackground) { auto p = makePath(d2, r); g.setColour(msSideColour().withAlpha(0.12f)); g.fillPath(p); }   // "underlay" oscuro: el canal lateral, como la curva secundaria de SPAN
+        if (mode != 1) { auto p = makePath(d1, r); g.setGradientFill(ColourGradient(msMidColour().withAlpha(0.55f), 0.f, 0.f, msMidColour().withAlpha(0.08f), 0.f, r.getHeight(), false)); g.fillPath(p); g.setColour(msMidColour().withAlpha(0.95f)); g.strokePath(p, PathStrokeType(1.5f)); }
+        if (mode != 0) { auto p = makePath(d2, r); g.setGradientFill(ColourGradient(msSideColour().withAlpha(0.5f), 0.f, 0.f, msSideColour().withAlpha(0.08f), 0.f, r.getHeight(), false)); g.fillPath(p); g.setColour(msSideColour().withAlpha(0.95f)); g.strokePath(p, PathStrokeType(1.5f)); }
+        if (drawBackground && RefKick::get().has())
+        {   // kick de referencia: linea discontinua blanca (mid) y gris claro (side), con el mismo volumen que el kick actual
+            const PathStrokeType dash(1.8f); const float pat[] = { 6.f, 3.f };
+            auto stroke = [&](const std::array<float, kN>& a, Colour c) { Path l = makeLine(a, r, refGainDb), d; PathStrokeType(1.8f).createDashedStroke(d, l, pat, 2); g.setColour(c); g.fillPath(d); };
+            if (mode != 1) stroke(r1, Colours::white.withAlpha(0.9f));
+            if (mode != 0) stroke(r2, Colours::lightgrey.withAlpha(0.7f));
+            g.setColour(Colours::white.withAlpha(0.85f)); g.setFont(Font(FontOptions(10.f, Font::bold)));
+            g.drawText("- - -  REF: " + RefKick::get().name + "  (same loudness)", getLocalBounds().withTrimmedRight(8).withTrimmedTop(20).withHeight(14), Justification::centredRight);
+        }
         if (mode == 2 && drawBackground)
         {
             g.setFont(Font(FontOptions(11.f, Font::bold)));
-            g.setColour(col::accent2); g.drawText("MID", 8, 4, 40, 14, Justification::left);
-            g.setColour(col::accent); g.drawText("SIDE", 44, 4, 40, 14, Justification::left);
+            g.setColour(msMidColour()); g.drawText("MID", 8, 20, 40, 14, Justification::left);
+            g.setColour(msSideColour()); g.drawText("SIDE", 44, 20, 40, 14, Justification::left);
+        }
+        if (gotSignal && drawBackground)
+        {   // lectura arriba como SPAN: izquierda = pico principal (Hz, nota, cents) o el punto bajo el raton; derecha = nivel
+            const auto& raw = mode == 1 ? sm2 : sm; const auto& dd = mode == 1 ? d2 : d1;
+            int pk = 2; for (int i = 2; i < 4094; ++i) if (raw[(size_t) i] > raw[(size_t) pk]) pk = i;
+            const float al = raw[(size_t) pk - 1], bl = raw[(size_t) pk], cl = raw[(size_t) pk + 1], den = al - 2.f * bl + cl, off = std::abs(den) > 1e-6f ? 0.5f * (al - cl) / den : 0.f;
+            const float pf = ((float) pk + jlimit(-0.5f, 0.5f, off)) * (float) cap.sr / 8192.f;
+            float f = pf, db = bl; bool hov = hoverX >= 0.f;
+            if (hov) { f = xToFreq(hoverX, r.getWidth()); db = dbAt(dd, f); g.setColour(Colours::white.withAlpha(0.4f)); g.drawVerticalLine((int) hoverX, 0.f, r.getHeight()); }
+            g.setFont(Font(FontOptions(12.f, Font::bold))); g.setColour(Colours::white.withAlpha(0.9f));
+            g.drawText((hov ? "" : "Peak  ") + String(f, f < 100.f ? 1 : 0) + " Hz   " + noteOf(f) + "  " + centsOf(f), getLocalBounds().withTrimmedLeft(8).withHeight(18), Justification::centredLeft);
+            g.drawText(String(db, 1) + " dB", getLocalBounds().withTrimmedRight(36).withHeight(18), Justification::centredRight);
         }
     }
 };
 
-// ------------------------------------------------------------------------ scope (retiene el último kick)
+// ------------------------------------------------------------------------ scope ESTATICO: el kick completo congelado, con eje de tiempo (ms) y lectura al pasar el raton
 struct ScopeView : Component, Timer
 {
-    HardKickProcessor& proc;
-    std::vector<float> snap = std::vector<float>(HardKickProcessor::kScopeSize, 0.f);
-    explicit ScopeView(HardKickProcessor& p) : proc(p) { startTimerHz(30); }
+    HardKickProcessor& proc; KickCap cap; float hoverX = -1.f; bool gotSignal = false; int s0 = 0, s1 = 1; int mode = 2;   // mode: 0 = mid, 1 = side, 2 = mid + side
+    explicit ScopeView(HardKickProcessor& p) : proc(p) { startTimerHz(12); }
 
-    void timerCallback() override
+    void timerCallback() override { if (isShowing()) update(); }
+    void update()
     {
-        if (!isShowing()) return;
-        const int pos = proc.scopePos.load(std::memory_order_acquire);
-        float pk = 0.f;
-        std::vector<float> tmp((size_t) HardKickProcessor::kScopeSize);
-        for (int i = 0; i < HardKickProcessor::kScopeSize; ++i)
-        {
-            tmp[(size_t) i] = proc.scope[(size_t) ((pos + i) % HardKickProcessor::kScopeSize)].load(std::memory_order_relaxed);
-            pk = jmax(pk, std::abs(tmp[(size_t) i]));
+        if (!cap.refresh(proc)) return;
+        float pk = 0.f; for (float v : cap.mid) pk = jmax(pk, std::abs(v));
+        gotSignal = pk > 1.0e-4f;
+        if (gotSignal)
+        {   // ventana: desde el primer sonido hasta el ultimo valor por encima del 1,5 % del pico (minimo 120 ms, + un margen)
+            const int n = (int) cap.mid.size(); s0 = 0; for (int i = 0; i < n; ++i) if (std::abs(cap.mid[(size_t) i]) > 0.01f * pk) { s0 = std::max(0, i - 16); break; }
+            int e = n - 1; for (; e > s0; --e) if (std::abs(cap.mid[(size_t) e]) > 0.015f * pk) break;
+            s1 = std::min(n, std::max(e + (int) (0.03 * cap.sr), s0 + (int) (0.12 * cap.sr)));
         }
-        if (pk > 1.0e-4f) { snap.swap(tmp); gotSignal = true; repaint(); }
+        repaint();
     }
-    bool gotSignal = false;
+    void mouseMove(const MouseEvent& e) override { hoverX = (float) e.x; repaint(); }
+    void mouseExit(const MouseEvent&) override { hoverX = -1.f; repaint(); }
 
     void paint(Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
         g.setColour(col::panel2); g.fillRoundedRectangle(r, 5.f);
-        g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth());
-        if (!gotSignal) { g.setColour(col::dim); g.setFont(Font(FontOptions(13.f))); g.drawText("Press KICK (top bar) or play a note to see the waveform here", getLocalBounds().withTrimmedBottom(getHeight() / 2 + 8), Justification::centredBottom); }
-        // buscar el inicio del kick (primer valor significativo) para alinear la vista
-        size_t start = 0;
-        for (size_t i = 0; i < snap.size(); ++i) if (std::abs(snap[i]) > 0.01f) { start = i > 8 ? i - 8 : 0; break; }
-        const size_t len = snap.size() - start;
-        Path p;
-        const int w = (int) r.getWidth();
-        for (int x = 0; x < w; ++x)
+        if (!gotSignal) { g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth()); g.setColour(col::dim); g.setFont(Font(FontOptions(13.f))); g.drawText("Press KICK (top bar) or play a note: the whole kick stays here, frozen", getLocalBounds(), Justification::centred); return; }
+        const double sr = cap.sr; const int len = s1 - s0; const float w = r.getWidth(); const bool big = r.getHeight() >= 90.f && w >= 220.f;
+        const double ms = 1000.0 * len / sr;
+        // rejilla de tiempo: paso "bonito" segun la duracion
+        const double steps[] = { 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000 }; double step = 1000; for (double s : steps) if (ms / s <= 10.0) { step = s; break; }
+        g.setFont(Font(FontOptions(9.f)));
+        for (double t = 0; t <= ms + 0.01; t += step)
         {
-            const size_t a = start + (size_t) ((double) x / w * (double) len), b = jmin(snap.size(), start + (size_t) ((double) (x + 1) / w * (double) len) + 1);
-            float mn = 0.f, mx = 0.f;
-            for (size_t i = a; i < b; ++i) { mn = jmin(mn, snap[i]); mx = jmax(mx, snap[i]); }
-            const float y0 = r.getCentreY() - mx * r.getHeight() * 0.45f, y1 = r.getCentreY() - mn * r.getHeight() * 0.45f;
-            p.addRectangle((float) x, y0, 1.f, jmax(1.f, y1 - y0));
+            const float x = (float) (t / ms * w); g.setColour(col::line.withAlpha(0.7f)); g.drawVerticalLine((int) x, 0.f, r.getHeight());
+            if (big) { g.setColour(col::dim); g.drawText(String((int) t) + (t == 0 ? " ms" : ""), (int) x + 2, (int) r.getHeight() - 11, 36, 10, Justification::left); }
         }
-        g.setColour(col::accent); g.fillPath(p);
+        for (float a : { -0.5f, 0.5f }) { g.setColour(col::line.withAlpha(0.5f)); g.drawHorizontalLine((int) (r.getCentreY() - a * r.getHeight() * 0.45f * 2.f * 0.5f * 2.f), 0.f, w); }
+        g.setColour(col::line.brighter(0.2f)); g.drawHorizontalLine((int) r.getCentreY(), 0.f, w);
+        const int W = (int) w;
+        auto build = [&](const std::vector<float>& v)
+        {
+            Path p;
+            for (int x = 0; x < W; ++x)
+            {
+                const size_t a = (size_t) (s0 + (int) ((double) x / W * len)), b = (size_t) jmin((int) v.size(), s0 + (int) ((double) (x + 1) / W * len) + 1);
+                float mn = 0.f, mx = 0.f; for (size_t i = a; i < b; ++i) { mn = jmin(mn, v[i]); mx = jmax(mx, v[i]); }
+                const float y0 = r.getCentreY() - mx * r.getHeight() * 0.45f, y1 = r.getCentreY() - mn * r.getHeight() * 0.45f;
+                p.addRectangle((float) x, y0, 1.f, jmax(1.f, y1 - y0));
+            }
+            return p;
+        };
+        // mid = color 2 de la skin, side = color 1 de la skin (los mismos que el analizador de espectro)
+        if (mode != 1) { g.setColour(msMidColour()); g.fillPath(build(cap.mid)); }
+        if (mode != 0 && cap.side.size() == cap.mid.size()) { g.setColour(msSideColour().withAlpha(mode == 2 ? 0.85f : 1.f)); g.fillPath(build(cap.side)); }
+        auto& rk = RefKick::get();
+        if (rk.has() && gotSignal)
+        {   // forma de onda del kick de referencia: contorno blanco, alineada con el inicio del kick y con el mismo volumen (RMS de los primeros 350 ms)
+            const std::vector<float>& rv = mode == 1 ? rk.side : rk.mid;
+            const int on0 = RefKick::onsetOf(cap.mid), on1 = RefKick::onsetOf(rk.mid);
+            const float a = RefKick::rmsFrom(cap.mid, on0, sr), b = RefKick::rmsFrom(rk.mid, on1, rk.sr), gain = (a > 1.0e-5f && b > 1.0e-5f) ? a / b : 1.f;
+            const double ratio = rk.sr / sr; Path top, bot; bool started = false;
+            for (int x = 0; x < W; ++x)
+            {
+                const double i0 = (double) (s0 + (int) ((double) x / W * len) - on0), i1 = (double) (s0 + (int) ((double) (x + 1) / W * len) - on0 + 1);
+                const int a0 = on1 + (int) std::floor(i0 * ratio), a1 = on1 + (int) std::ceil(i1 * ratio);
+                float mn = 0.f, mx = 0.f; bool any = false;
+                for (int i = jmax(0, a0); i < jmin((int) rv.size(), a1 + 1); ++i) { mn = jmin(mn, rv[(size_t) i]); mx = jmax(mx, rv[(size_t) i]); any = true; }
+                if (!any) continue;
+                const float yt = r.getCentreY() - mx * gain * r.getHeight() * 0.45f, yb = r.getCentreY() - mn * gain * r.getHeight() * 0.45f;
+                if (!started) { started = true; top.startNewSubPath((float) x, yt); bot.startNewSubPath((float) x, yb); } else { top.lineTo((float) x, yt); bot.lineTo((float) x, yb); }
+            }
+            g.setColour(Colours::white.withAlpha(0.9f)); g.strokePath(top, PathStrokeType(1.3f)); g.strokePath(bot, PathStrokeType(1.3f));
+            g.setFont(Font(FontOptions(10.f, Font::bold)));
+            g.drawText("REF: " + rk.name + "  (white outline)", getLocalBounds().withTrimmedRight(8).withTrimmedTop(16).withHeight(14), Justification::centredRight);
+        }
+        g.setFont(Font(FontOptions(11.f, Font::bold))); g.setColour(Colours::white.withAlpha(0.8f));
+        g.drawText(String((int) std::lround(ms)) + " ms", getLocalBounds().withTrimmedRight(8).withHeight(16), Justification::centredRight);
+        if (hoverX >= 0.f)
+        {
+            const int idx = jlimit(0, (int) cap.mid.size() - 1, s0 + (int) ((double) hoverX / w * len)); g.setColour(Colours::white.withAlpha(0.35f)); g.drawVerticalLine((int) hoverX, 0.f, r.getHeight());
+            const String t = String(1000.0 * (idx - s0) / sr, 1) + " ms   M " + String(cap.mid[(size_t) idx], 2) + (cap.side.size() == cap.mid.size() ? "   S " + String(cap.side[(size_t) idx], 2) : String());
+            const int tw = (int) g.getCurrentFont().getStringWidthFloat(t) + 10; const int tx = jlimit(2, getWidth() - tw - 2, (int) hoverX + 8);
+            g.setColour(col::deep.withAlpha(0.9f)); g.fillRoundedRectangle((float) tx, 18.f, (float) tw, 16.f, 3.f); g.setColour(Colours::white); g.drawText(t, tx, 18, tw, 16, Justification::centred);
+        }
     }
 };
 
@@ -301,7 +511,7 @@ struct WavePreview : Component, Timer
     float key = -1.f; int ver = -1; std::vector<float> disp; bool anim = false;
     ParamDrag drag;
     WavePreview(APVTS& a, int o, hk::Shared* sh = nullptr) : apvts(a), osc(o), shared(sh) { startTimerHz(20); drag.setIds(a, {}, "o" + String(o + 1) + "_pos"); setMouseCursor(MouseCursor::UpDownResizeCursor); }
-    static int& viewMode(int o) { static int v[3] = { 0, 0, 0 }; return v[jlimit(0, 2, o)]; }   // 0 = waterfall de la tabla, 1 = salida real, 2 = armonicos
+    static int& viewMode(int o) { static int v[3] = { 1, 1, 1 }; return v[jlimit(0, 2, o)]; }   // 0 = waterfall de la tabla, 1 = salida real, 2 = armonicos
     bool dirtyHarm = false; float lastBar = -1.f; bool allowToggle = true; int forcedMode = -1;   // forcedMode: la pestana WAVE fuerza el waterfall
     void setOsc(int o) { osc = jlimit(0, 2, o); drag.setIds(apvts, {}, "o" + String(osc + 1) + "_pos"); key = -1.f; disp.clear(); repaint(); }
     bool canView() const { return getHeight() >= 44 && getWidth() >= 200; }
@@ -764,7 +974,7 @@ struct TransientPreview : Component, Timer
                 case 5: ph = ph + inc; ph -= std::floor(ph); y = (2.f * ph - 1.f) * env; break;
                 case 6: ph = ph + inc; ph -= std::floor(ph); y = (ph < 0.5f ? 1.f : -1.f) * env * 0.7f; break;
                 case 7: ph = ph + inc; ph -= std::floor(ph); y = std::sin(6.2831853f * ph + 2.5f * env * std::sin(12.566371f * ph)) * env; break;
-                case 8: case 9: case 10: case 11: case 12: case 13: case 14: case 15: y = tgen.process(type, f, env, te, 1.f / (float) sr, rng.nextFloat() * 2.f - 1.f); break;
+                case 8: case 9: case 10: case 11: case 12: case 13: case 14: case 15: case 16: y = tgen.process(type, f, env, te, 1.f / (float) sr, rng.nextFloat() * 2.f - 1.f); break;
                 default: if (sd != nullptr) { const int j = (int) ((double) i * sd->sr / sr); if (j < sd->buf.getNumSamples()) y = sd->buf.getSample(0, j); } break;
             }
             if (drive > 0.001f) { const float k = 1.f + drive * 8.f; y = std::tanh(y * k) / std::tanh(k * 0.7f); }

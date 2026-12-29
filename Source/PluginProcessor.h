@@ -60,7 +60,8 @@ public:
     void clearWavetable(int slot);
     bool loadBuiltinWave(int slot, int k);
     void resetToDefaults();
-    void applyFactoryPreset(int idx);
+    void applyFactoryPreset(int idx);          // idx = posicion en factoryPresetNames()
+    void applyInternalPreset(int id);          // id interno de la tabla completa (pruebas y asistente)
     static juce::StringArray factoryPresetNames();
     void levelMatchPreset();
     struct PresetInfo { juce::String desc, note, bpm, folder; };
@@ -68,6 +69,7 @@ public:
     static juce::File presetsRoot();
     static PresetInfo readPresetInfo(const juce::File& f);
     static juce::String factoryPresetDesc(int idx);
+    static juce::String internalPresetDesc(int id);
     bool savePreset(const juce::File& f);
     bool loadPreset(const juce::File& f);
     struct ExportOptions
@@ -156,6 +158,11 @@ public:
     std::array<std::atomic<float>, kScopeSize> scope;
     std::array<std::atomic<float>, kScopeSize> scopeSide;
     std::atomic<int> scopePos { 0 };
+    // grabacion ESTATICA del ultimo kick (scope y analizador de espectro la muestran congelada, sin correr)
+    static constexpr int kCap = 1 << 17;
+    std::vector<float> capMid = std::vector<float>((size_t) kCap, 0.f), capSide = std::vector<float>((size_t) kCap, 0.f);
+    std::atomic<int> capLen { 0 }, capGen { 0 }; std::atomic<bool> capDone { true }, capRestart { false };
+    int capPos = 0, capSilent = 0; bool capRec = false, capHeard = false;   // solo hilo de audio
     std::atomic<float> peakL { 0.f }, peakR { 0.f };
 
     // Procesa un bloque (motor -> FX -> master). Usado por processBlock y por el export offline.

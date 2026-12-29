@@ -14,11 +14,12 @@ Linux necesita: libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcurs
 - 3 osciladores (Wavetable ⇄ Sampler): 8 formas, 12 warps (FM, Bend+/−/±, Sync, Mirror, Quantize, PD Skew, Twist, Wavefold, Bitcrush, PWM) x2 por osc, unison hasta 16 voces con detune/blend/stereo, fase y fase aleatoria.
 - Noise (white/pink/brown + HP/LP), Transient (5 tipos + sample), Sub.
 - Pitch envelope dibujable (puntos + curvatura), envolvente de amplitud ADHSR con curva, 3 envolventes de modulación.
-- 2 filtros (11 tipos incl. comb, formant, ladder) con selección de fuentes por filtro y routing serie/paralelo.
+- 2 filtros (21 tipos distintos: LP/HP 12-24, Ladder, Diode Ladder, Sallen-Key, Acid 303, MS-20, Screech BP, Formant, Comb, Phaser, shelves reales…) con selección de fuentes por filtro y routing serie/paralelo.
 - 8 LFOs (formas, custom dibujable, sync BPM, fade, smooth), 4 macros, matriz de 16 slots.
 - Cadena de FX sin límite (arrastrar para reordenar, bypass, borrar): Distortion, Clipper (oversampling 2-8x, Hard Ceiling), Compressor, OTT multibanda, Reverb, **Reverb Punch** (gate + ducking), Delay, Chorus, Flanger, Phaser, Filter, **EQ visual de 8 bandas** con analizador FFT y M/S por banda, Utility.
 - Master: volumen, pan, width, mid/side, mono-below, limitador con techo, DC blocker.
-- 10 presets de fábrica (incl. Long Tail Harmonic, Asym Crunch, Hybrid Reverb, Punch Shaper, Lo-Fi Crunch), guardar/cargar `.hkp`, exportar kick a WAV 24-bit.
+- **Kick de referencia** (pestaña MASTER, botón *LOAD REFERENCE KICK*): carga un WAV tuyo y se dibuja sobre el espectro (línea discontinua, mid y side) y el osciloscopio (contorno blanco), alineado en el inicio y con el mismo volumen que tu kick. Se recuerda entre sesiones; la X lo quita.
+- 17 presets de fábrica (el 909 Kick de inicio + 16 "crudos" construidos sobre la estructura del kick de referencia: ver *Presets* abajo), guardar/cargar `.hkp`, exportar kick a WAV 24-bit.
 
 ## Novedades v0.3
 - **Convolver** (FX): IR sintéticos largos (Hall, Dark Hall, Bright Plate, Cathedral, hasta 10 s) o tu propio WAV ("Load IR..." + IR = Custom file). Úsalo junto al Reverb para colas ricas.
@@ -46,6 +47,40 @@ Linux necesita: libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcurs
 - **FX Mid/Side**: ganancia Mid/Side, width, low cut de Mid y de Side (graves en mono), high cut del Side, solo Mid/Side y mix. **Espectro M/S** en la pestaña SCOPE (MID / SIDE / MID + SIDE). Las líneas de delay y decay de la regla del Transient se arrastran con el ratón, y las vistas de envolvente (AMP ENV) se arrastran (horizontal = decay, vertical = sustain).
 
 - **Más visual**: osciladores con color propio (lila / turquesa / rosa) con brillo y relleno degradado, knobs con cuerpo 3D y resplandor del arco, botones con degradado y fondo con gradiente.
+
+## Presets (v0.4)
+Los 16 presets de fábrica siguen la receta del kick de referencia (medida con análisis offline de su WAV):
+- **Cabeza / punch** (~100 ms): tono de ~600 Hz con FM sobre un seno grave suave y click + ruido; termina de golpe y el **Sub se apaga justo antes** de que entre el cuerpo (si no, se suma y hace un "golpe" al empezar la cola).
+- **Cuerpo / cola**: Osc 1 a tono fijo (F1), recortado en duro (2 clippers en serie solo sobre el Osc 1 y el osc de +3 semitonos, sin oversampling: el "hash" de aliasing es parte del carácter), EQ con una bajada de ~3 dB a 300 Hz.
+- **Enriquecimiento de la cola**: un Osc 3 a +3 semitonos cuyo volumen controla un LFO (se desvanece y vuelve), y un **tono a ~440 Hz** (Osc 2) que nace en silencio al entrar el cuerpo y sube hacia los 400 ms (LFO en bucle).
+- **Distorsión asimétrica**: warp de fase (Bend+ y Bend−) en el Osc 1 modulado por un LFO bipolar: el ancho de pulso oscila a ambos lados del 50 %.
+- **Clipper final** (techo 0 dB, 100 %): solo recorta las "agujas" que dejan los EQ que suben agudos después de cada flanco; los techos planos quedan en el 10-35 % de la cola (32 % en el kick de referencia).
+- Los presets que llevaban el compresor "Punch Glue" lo han perdido: su ataque de 20 ms dejaba pasar los primeros ms y bajaba la cola unos 9 dB.
+- **Asistente (Wizard)**: el control de suciedad sube el drive de los clippers del cuerpo (no añade una distorsión que mezclaría cabeza y cuerpo).
+
+## EQ en movimiento y cola evolutiva (v0.4)
+Cualquier parámetro de un efecto (por ejemplo la frecuencia o la ganancia de una banda del EQ, o el techo de un Clip) se puede asignar a un **FX Auto** (clic derecho en el mando) y modular con un LFO, un envelope o una **curva dibujada** (LFO en modo *Custom* + *One-shot*, que recorre la curva una sola vez desde el inicio de la nota). Además cada efecto tiene su **envelope de actividad** ("dibuja cuándo está activo este efecto desde el inicio de la nota").
+
+Los presets usan esto para reproducir la evolución de un kick real:
+- **Barrido de paso bajo** (Low Pass 24 dB): la cola arranca limpia y se abre hasta 20 kHz en ~0,27 s.
+- **Campana a 470 Hz** cuya ganancia sigue una curva dibujada: la cola gana cuerpo en medios hacia 0,4 s.
+- **Hueco del fundamental** (solo *Rawstyle Reference Tail*): el techo del clipper del cuerpo baja y vuelve a subir en torno a 0,34–0,62 s, mientras el tono de ~440 Hz crece (como en el kick de referencia).
+- **Corte del fundamental** (campana estrecha sobre la nota raíz, con ganancia dibujada): baja ~22 dB entre 0,34 y 0,62 s y vuelve, sin tocar los armónicos (como en el kick de referencia, donde 2-6 kHz no baja).
+- **Brillo que sube despacio**: otra campana ancha en 3,5 kHz que gana +7 dB entre 0,2 y 0,55 s; la campana de 470 Hz mantiene su subida hasta ~0,9 s.
+- **Curva del tono dibujada** (400-480 Hz): sube de 0,15 a 0,42 s, se mantiene hasta ~0,7 s y se apaga despacio (antes era un LFO de un solo ciclo).
+- **Ruido de la cola dentro del clipper**: el ruido agudo del impacto, a bajo nivel, entra en el clipper del cuerpo desde que entra el cuerpo (la cabeza pasa sin tocar, gracias al envelope de actividad del efecto). Solo se nota en los cruces por cero: techos limpios y flancos "con grano", y sube un poco los agudos de la cola.
+- **Inflator**: el mando *Effect* empieza ahora en 0 % (antes en 100 %), así que al encenderlo no cambia el sonido hasta que lo subes.
+- **Flancos redondeados**: el clip duro de 28 dB por pasada dejaba flancos de ~1,4 ms (el kick de referencia tarda ~2,8 ms en subir y la onda parecía cuadrada). Los presets crudos y euforicos usan ahora ~7-8 dB por pasada con algo de suavidad (*Hardcore Gabber Slam* y *Frenchcore Crusher* 20 dB, para que sigan siendo brutales; *Old School Hardstyle*, *Clean Tight Punch* y *Euphoric Lead Tail* no cambian). El enriquecedor de +3 semitonos se limita a 0,3 de nivel para que todos los ciclos tengan una forma parecida, el tono de la cola entra dentro del clipper (techos planos) y hay más ruido de cola para que los agudos no caigan: flancos de 2-4 ms y la misma aspereza que la referencia.
+- **La cola se redondea sola** (como la de tu kick): a partir de ~0,3 s el primer clipper del cuerpo se va desactivando con una curva (y en algunos presets también el segundo), de modo que la onda pasa de cuadrada a casi senoidal con grano sin perder todo el nivel. Entre 0,5 y 0,8 s los presets pasan ahora el 35-60 % del tiempo en la zona redonda de la onda (tu kick: 52-71 %). Aplicado a *Rawstyle Reference Tail*, *Screech Sweep*, *Growl Head*, *Uptempo Industrial Clang* (suave), *Hybrid Reverb Raw* (suave), *Modern Raw Mid Scoop*, *Long Tail Harmonic*, *Punch Shaper Raw* y *Asym Crunch Raw* (las distorsiones y el clip final se desactivan al 45 %). *Gabber*, *Frenchcore*, *Old School*, *Clean Tight Punch*, *Euphoric Punch Drop* y *Euphoric Lead Tail* no lo llevan.
+- El grano de los flancos (ruido en el clipper) se aplica ahora a casi todos los presets crudos y euforicos (más fuerte en los rawstyle, más suave en *Euphoric Punch Drop*, *Frenchcore Crusher*, *Hardcore Gabber Slam* y *Long Tail Harmonic*); *Clean Tight Punch*, *Old School Hardstyle* y *Euphoric Lead Tail* se quedan limpios a propósito.
+- *Rawstyle Screech Sweep* y *Rawstyle Growl Head* usan también el corte del fundamental (20 dB) y la curva del tono.
+- Clip final algo más cerrado solo en *Rawstyle Reference Tail* (techos más planos, cresta cercana a la de la referencia).
+- Tono de la cola más presente y con un LFO que lo hace crecer; *Euphoric Lead Tail* lleva un clip paralelo (crunch) para dar armónicos agudos.
+
+## Correcciones v0.4
+- Presets de fábrica del **EQ** (Kick Mid Scoop, Air Shelf, Top Click Boost…) usaban índices de parámetro antiguos (no hacían nada o silenciaban el audio): corregidos.
+- **DC blocker** del master a ~0,5 Hz (antes ~4 Hz inclinaba las ondas cuadradas graves).
+- Overlay del **kick de referencia** en espectro y osciloscopio, previsualización del Sampler, EQ de 24/48 dB.
 
 ## Instaladores
 - **Windows**: el workflow de GitHub Actions genera `GetAKick-Setup.exe` (instalador Inno Setup: VST3 en la carpeta común de VST3 + Standalone con acceso directo). Script: `installer/GetAKick.iss`. Sin instalador: `install_windows.bat` tras compilar.

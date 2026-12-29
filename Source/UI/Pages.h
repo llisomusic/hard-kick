@@ -41,6 +41,53 @@ inline void renameOscDialog(HardKickProcessor& proc, int i)
     w->enterModalState(true, ModalCallbackFunction::create([pp, i, w](int r) { if (r == 1) pp->setOscName(i, w->getTextEditorContents("n")); }), true);
 }
 
+// Forma de onda de la muestra cargada en un oscilador en modo Sampler (con el punto de inicio marcado)
+struct SamplePreview : Component, Timer
+{
+    HardKickProcessor& proc; int o; std::shared_ptr<const hk::SampleData> cur; std::vector<std::pair<float, float>> peaks; float lastStart = -1.f; int lastW = -1;
+    SamplePreview(HardKickProcessor& p, int osc) : proc(p), o(osc) { startTimerHz(10); }
+    float startParam() const { return rawParam(proc.apvts, "o" + String(o + 1) + "_sstart"); }
+    void timerCallback() override
+    {
+        if (!isShowing()) return;
+        std::shared_ptr<const hk::SampleData> now; { const SpinLock::ScopedLockType l(proc.shared.lock); now = proc.shared.samples[o]; }
+        const float st = startParam();
+        if (now != cur || getWidth() != lastW || st != lastStart) { if (now != cur || getWidth() != lastW) rebuild(now); lastStart = st; repaint(); }
+    }
+    void rebuild(std::shared_ptr<const hk::SampleData> d)
+    {
+        cur = d; lastW = getWidth(); peaks.assign((size_t) jmax(1, getWidth() - 4), { 0.f, 0.f });
+        if (cur == nullptr || cur->buf.getNumSamples() < 2) return;
+        const int n = cur->buf.getNumSamples(), nc = cur->buf.getNumChannels(), w = (int) peaks.size();
+        for (int x = 0; x < w; ++x)
+        {
+            const int a = (int) ((int64) n * x / w), b = jmax(a + 1, (int) ((int64) n * (x + 1) / w)); float mn = 0.f, mx = 0.f;
+            const int step = jmax(1, (b - a) / 64);
+            for (int i = a; i < b && i < n; i += step) { float v = 0.f; for (int c = 0; c < nc; ++c) v += cur->buf.getSample(c, i); v /= (float) nc; mn = jmin(mn, v); mx = jmax(mx, v); }
+            peaks[(size_t) x] = { mn, mx };
+        }
+    }
+    void paint(Graphics& g) override
+    {
+        auto r = getLocalBounds().toFloat();
+        g.setGradientFill(ColourGradient(col::deep.darker(0.25f), 0.f, r.getY(), col::deep2.darker(0.1f), 0.f, r.getBottom(), false)); g.fillRoundedRectangle(r, 4.f);
+        g.setColour(col::line.brighter(0.2f)); g.drawHorizontalLine((int) r.getCentreY(), 2.f, r.getRight() - 2.f);
+        if (cur == nullptr || peaks.empty())
+        { g.setColour(col::dim); g.setFont(Font(FontOptions(12.f))); g.drawText("Load a sample (.wav / .aif) to see its waveform here", getLocalBounds(), Justification::centred); return; }
+        const Colour oc = o == 0 ? col::accent2 : (o == 1 ? Colour(0xff4fe0cc) : Colour(0xffff8ae0));
+        const float amp = r.getHeight() * 0.44f, st = startParam(); const int sx = 2 + (int) (st * (float) peaks.size());
+        for (size_t x = 0; x < peaks.size(); ++x)
+        {
+            const bool before = (int) x + 2 < sx; g.setColour(oc.withAlpha(before ? 0.25f : 0.9f));
+            g.drawVerticalLine((int) x + 2, r.getCentreY() - peaks[x].second * amp - 0.5f, r.getCentreY() - peaks[x].first * amp + 0.5f);
+        }
+        g.setColour(Colours::white.withAlpha(0.85f)); g.drawVerticalLine(sx, r.getY() + 2.f, r.getBottom() - 2.f);
+        g.setFont(Font(FontOptions(10.f, Font::bold))); g.drawText("START", Rectangle<int>(sx + 3, 2, 50, 12), Justification::left);
+        g.setColour(col::dim); g.setFont(Font(FontOptions(10.f)));
+        g.drawText(String(cur->buf.getNumSamples() / jmax(1.0, cur->sr), 2) + " s", getLocalBounds().reduced(6, 3), Justification::bottomRight);
+    }
+};
+
 struct OscPanel : Panel, Timer
 {
     HardKickProcessor& proc; int o;
@@ -50,7 +97,7 @@ struct OscPanel : Panel, Timer
     Toggle* pol; Knob* stretch; Combo* dtype; Label dtLbl;
     Knob *pos, *level, *pan, *phase, *rnd, *oct, *semi, *fine, *pe, *uni, *det, *blend, *spread, *w1a, *w2a, *fmratio, *sstart, *sroot, *delay;
     TextButton *load, *clear, *wtLoad, *wtClear, *wtSave, *advBtn;
-    Label* sname;
+    Label* sname; SamplePreview* smpPrev = nullptr;
     std::unique_ptr<FileChooser> chooser;
     int lastMode = -1, lastFm = -1, lastW1 = -1, lastW2 = -1; bool adv = false;
 
@@ -88,14 +135,15 @@ struct OscPanel : Panel, Timer
         fine = &add<Knob>(a, s + "fine", "Fine");     pe = &add<Knob>(a, s + "pe", "Pitch Env");
         track = &add<Toggle>(a, s + "track", "KEY");
         pol = &add<Toggle>(a, s + "pol", "INV"); stretch = &add<Knob>(a, s + "stretch", "PE Stretch"); dtype = &add<Combo>(a, s + "dtype"); dtLbl.setText("DETUNE TYPE", dontSendNotification); dtLbl.setFont(Font(FontOptions(10.f))); dtLbl.setColour(Label::textColourId, col::dim); dtLbl.setInterceptsMouseClicks(false, false); addAndMakeVisible(dtLbl);
-        delay = &add<Knob>(a, s + "delay", "Start", " ms");
+        delay = &add<Knob>(a, s + "delay", "Delay", " ms");
         w1m = &add<Combo>(a, s + "w1m"); w1a = &add<Knob>(a, s + "w1a", "Amount");
         w2m = &add<Combo>(a, s + "w2m"); w2a = &add<Knob>(a, s + "w2a", "Amount");
         fmsrc = &add<Combo>(a, s + "fmsrc"); fmratio = &add<Knob>(a, s + "fmratio", "FM Ratio");
         uni = &add<Knob>(a, s + "uni", "Unison");     det = &add<Knob>(a, s + "det", "Detune");
         blend = &add<Knob>(a, s + "blend", "Blend");  spread = &add<Knob>(a, s + "spread", "Stereo");
-        sstart = &add<Knob>(a, s + "sstart", "Start"); sroot = &add<Knob>(a, s + "sroot", "Root Note");
+        sstart = &add<Knob>(a, s + "sstart", "Smp Start"); sroot = &add<Knob>(a, s + "sroot", "Root Note");
         sloop = &add<Toggle>(a, s + "sloop", "LOOP"); strack = &add<Toggle>(a, s + "strack", "PITCH TRACK");
+        smpPrev = &add<SamplePreview>(proc, o);
         load = &add<TextButton>("Load sample..."); clear = &add<TextButton>("X");
         advBtn = &add<TextButton>("PITCH ENV / ADVANCED  v"); advBtn->setClickingTogglesState(true);
         advBtn->onClick = [this] { adv = advBtn->getToggleState(); advBtn->setButtonText(adv ? "PITCH ENV / ADVANCED  ^" : "PITCH ENV / ADVANCED  v"); lastMode = -2; timerCallback(); };
@@ -155,14 +203,15 @@ struct OscPanel : Panel, Timer
         {
             lastMode = m; lastFm = fmNow; lastW1 = w1; lastW2 = w2;
             const bool smp = m == 1;
-            for (auto* c : std::vector<Component*> { pos, uni, det, w1m, w2m, wave, wtLoad, wtClear, wtSave, waveSel }) c->setVisible(!smp);
+            for (auto* c : std::vector<Component*> { pos, uni, det, w1m, w2m, wave, waveSel }) c->setVisible(!smp);
+            for (auto* c : std::vector<Component*> { wtLoad, wtClear, wtSave }) c->setVisible(!smp && adv);
             for (auto* c : std::vector<Component*> { pan, level, oct, semi, fine }) c->setVisible(true);
             for (auto* c : std::vector<Component*> { phase, rnd, pe, stretch, blend, spread, delay, track, dtype, &dtLbl }) c->setVisible(!smp && adv);
             pe->setVisible(adv || smp); track->setVisible(smp || adv); delay->setVisible(adv || smp);
             advBtn->setVisible(!smp);
             w1a->setVisible(!smp && w1 == 1); w2a->setVisible(!smp && w2 == 1);
             for (auto* c : std::vector<Component*> { fmsrc, fmratio }) c->setVisible(!smp && fmNow == 1);
-            for (auto* c : std::vector<Component*> { sstart, sroot, sloop, strack, load, clear, sname }) c->setVisible(smp);
+            for (auto* c : std::vector<Component*> { sstart, sroot, sloop, strack, load, clear, sname, smpPrev }) c->setVisible(smp);
             resized();
         }
     }
@@ -171,19 +220,22 @@ struct OscPanel : Panel, Timer
     {
         auto r = body();
         auto top = r.removeFromTop(24);
-        on->setBounds(top.removeFromLeft(28).reduced(1)); pol->setBounds(top.removeFromLeft(42).reduced(1)); mode->setBounds(top.reduced(1));
+        on->setBounds(top.removeFromLeft(28).reduced(1)); pol->setBounds(top.removeFromLeft(42).reduced(1));
         const bool smp = lastMode == 1;
-        int kh = jlimit(56, 70, r.getHeight() / 5);
+        // como en Serum: el selector de forma de onda va arriba (la barra de abajo desaparece y la pantalla gana altura); el modo (Wavetable/Sampler) queda a la derecha
+        if (smp) mode->setBounds(top.reduced(1)); else { mode->setBounds(top.removeFromRight(92).reduced(1)); waveSel->setBounds(top.reduced(1)); }
+        int kh = jlimit(46, 62, r.getHeight() / 5);
         if (!smp)
         {
             // en ventanas pequenas los knobs se encogen para que la forma de onda siempre tenga sitio (minimo ~36 px + barra de 20)
             const int fixedRows = 22 + 22 + (adv ? 0 : 0) + (lastFm == 1 ? 0 : 0);
             const int khFit = (r.getHeight() - fixedRows - 56 - (adv ? 0 : 0)) / 2;
-            kh = jlimit(44, kh, khFit);
+            kh = jlimit(40, kh, khFit);
             // de abajo hacia arriba: ADV, warp, FM, filas de knobs; el resto es para la forma de onda
             if (adv)
             {
-                auto a2 = r.removeFromBottom(kh * 2 + 24);
+                auto a2 = r.removeFromBottom(kh * 2 + 24 + 22);
+                { auto br = a2.removeFromTop(22).reduced(2, 0); wtLoad->setBounds(br.removeFromLeft(br.getWidth() * 60 / 100).reduced(1, 0)); wtSave->setBounds(br.removeFromLeft(br.getWidth() * 65 / 100).reduced(1, 0)); wtClear->setBounds(br.reduced(1, 0)); }
                 { auto dr = a2.removeFromTop(22).reduced(2, 0); dtLbl.setBounds(dr.removeFromLeft(78)); dtype->setBounds(dr); }
                 grid(a2, 4, { pe, stretch, phase, rnd, blend, spread, delay, track }, 2);
             }
@@ -206,19 +258,18 @@ struct OscPanel : Panel, Timer
             auto b = r.removeFromBottom(kh);  grid(b, 4, { oct, semi, fine, level }, 2);
             auto a = r.removeFromBottom(kh);  grid(a, 4, { pos, uni, det, pan }, 2);
             auto mid = r.reduced(2);
-            wtClear->setBounds(mid.removeFromBottom(0)); // reservado
-            auto bar = mid.removeFromBottom(20);
-            wtClear->setBounds(bar.removeFromRight(24)); wtSave->setBounds(bar.removeFromRight(46).reduced(2, 0)); waveSel->setBounds(bar.removeFromLeft(bar.getWidth() * 48 / 100).reduced(2, 0)); wtLoad->setBounds(bar.reduced(2, 0));
             wave->setBounds(mid);
         }
         else
         {
-            auto mid = r.removeFromTop(54).reduced(2);
+            auto mid = r.removeFromTop(30).reduced(2);
             { auto m2 = mid; clear->setBounds(m2.removeFromRight(26)); load->setBounds(m2.removeFromRight(100).reduced(2, 0)); sname->setBounds(m2); }
-            grid(r.removeFromTop(kh + 6), 4, { sstart, level, pan, sroot }, 2);
-            grid(r.removeFromTop(kh + 6), 5, { oct, semi, fine, pe, delay }, 2);
-            auto t = r.removeFromTop(34).reduced(2);
-            sloop->setBounds(t.removeFromLeft(t.getWidth() / 3).reduced(2, 4)); strack->setBounds(t.removeFromLeft(t.getWidth() / 2).reduced(2, 4)); track->setBounds(t.reduced(2, 4));
+            auto t = r.removeFromBottom(28).reduced(2);
+            sloop->setBounds(t.removeFromLeft(t.getWidth() / 3).reduced(2, 2)); strack->setBounds(t.removeFromLeft(t.getWidth() / 2).reduced(2, 2)); track->setBounds(t.reduced(2, 2));
+            const int skh = jlimit(40, 62, (r.getHeight() - 50) / 2);   // la forma de onda de la muestra se queda con lo que sobra (minimo ~50 px)
+            grid(r.removeFromBottom(skh), 5, { oct, semi, fine, pe, delay }, 2);
+            grid(r.removeFromBottom(skh), 4, { sstart, level, pan, sroot }, 2);
+            smpPrev->setBounds(r.reduced(2)); smpPrev->setVisible(lastMode == 1 && r.getHeight() >= 36);
         }
     }
 };
@@ -244,9 +295,9 @@ struct NoisePanel : Panel
     }
 };
 
-struct TransientPanel : Panel
+struct TransientPanel : Panel, Timer
 {
-    HardKickProcessor& proc;
+    HardKickProcessor& proc; int shownType = -1;
     Toggle* on; Combo* type; TextButton *load, *clear; Label* sname; std::vector<Component*> knobs; Expandable* prev = nullptr;
     std::unique_ptr<FileChooser> chooser;
     explicit TransientPanel(HardKickProcessor& p) : Panel("TRANSIENT"), proc(p)
@@ -267,8 +318,9 @@ struct TransientPanel : Panel
                                  [sp](const FileChooser& fc) { if (sp != nullptr && fc.getResult().existsAsFile()) { sp->proc.loadSample(3, fc.getResult()); sp->refreshName(); } });
         };
         clear->onClick = [this] { proc.clearSample(3); refreshName(); };
-        refreshName();
+        refreshName(); startTimerHz(8);
     }
+    void timerCallback() override { const int t = (int) std::lround(*proc.apvts.getRawParameterValue("t_type")); if (t != shownType) { shownType = t; resized(); } }   // la fila de "Sample..." solo aparece con el tipo Sample: el grafico gana altura
     void refreshName()
     {
         String nm = "-";
@@ -279,9 +331,10 @@ struct TransientPanel : Panel
     {
         auto r = body(); auto top = r.removeFromTop(24);
         on->setBounds(top.removeFromLeft(28).reduced(1)); type->setBounds(top.reduced(1));
-        auto bot = r.removeFromBottom(24);
-        clear->setBounds(bot.removeFromRight(26)); load->setBounds(bot.removeFromRight(80).reduced(2, 0)); sname->setBounds(bot);
-        auto kn = r.removeFromBottom(jlimit(100, 140, r.getHeight() / 2));
+        const bool smp = shownType == 4;
+        load->setVisible(smp); clear->setVisible(smp); sname->setVisible(smp);
+        if (smp) { auto bot = r.removeFromBottom(24); clear->setBounds(bot.removeFromRight(26)); load->setBounds(bot.removeFromRight(80).reduced(2, 0)); sname->setBounds(bot); }
+        auto kn = r.removeFromBottom(jlimit(88, 140, r.getHeight() / 2));
         prev->setBounds(r.reduced(1, 2));
         grid(kn, 5, knobs, 2);
     }
@@ -512,11 +565,11 @@ struct FilterPanel : Panel
     }
     void resized() override
     {
-        auto r = body(); auto top = r.removeFromTop(26);
+        auto r = body(); auto top = r.removeFromTop(compact ? 24 : 26);
         on->setBounds(top.removeFromLeft(28).reduced(1)); type->setBounds(top.reduced(1));
-        auto src = r.removeFromBottom(compact ? 52 : 30);
-        grid(src, compact ? 3 : 6, srcs, 3);
-        auto kn = r.removeFromBottom(compact ? jlimit(58, 84, (int) (r.getHeight() * 0.42f)) : 90);
+        auto src = r.removeFromBottom(compact ? 22 : 30);   // 6 fuentes en UNA fila (antes 2 filas de 3 = 52 px): asi el grafico del filtro tiene altura de sobra en MAIN
+        grid(src, 6, srcs, 2);
+        auto kn = r.removeFromBottom(compact ? jlimit(46, 72, (int) (r.getHeight() * 0.36f)) : 90);
         grid(kn, (int) knobs.size(), knobs, 2);
         resp->setBounds(r.reduced(2));
     }
@@ -641,6 +694,19 @@ struct LfoCtl : Component, Timer
             auto rk = left.removeFromLeft(left.getWidth() / 2); rate->setBounds(rk); msK->setBounds(rk); div->setBounds(left.withSizeKeepingCentre(left.getWidth(), 26));
             auto mid = r.removeFromLeft(60); grid(mid, 1, { phase, lockK, fade, smooth }, 2);
             prev->setBounds(r.reduced(2)); curve->setBounds(r.reduced(2)); placeOverlay();
+            return;
+        }
+        if (r.getWidth() > 560 && r.getHeight() >= 330)   // pestana LFO: forma grande arriba (editable) y los controles en una fila debajo, como en Serum 2
+        {
+            auto vis = r.removeFromTop(r.getHeight() - 172); r.removeFromTop(6);
+            prev->setBounds(vis.reduced(2)); curve->setBounds(vis.reduced(2)); placeOverlay();
+            auto colA = r.removeFromLeft(190);
+            shape->setBounds(colA.removeFromTop(30).reduced(1)); colA.removeFromTop(4);
+            mode->setBounds(colA.removeFromTop(30).reduced(1)); colA.removeFromTop(4);
+            rmode->setBounds(colA.removeFromTop(30).reduced(1));
+            auto colB = r.removeFromLeft(130);
+            rate->setBounds(colB); msK->setBounds(colB); div->setBounds(colB.withSizeKeepingCentre(colB.getWidth() - 10, 30));
+            grid(r, 4, { phase, lockK, fade, smooth }, 1);
             return;
         }
         if (r.getWidth() > 650)   // modo alargado: controles a la izquierda, visual grande a la derecha
@@ -784,47 +850,99 @@ struct LfoCard : Panel
     void resized() override { ctl.setBounds(body()); remove.setBounds(getWidth() - 24, 1, 22, 18); handle.setBounds(getWidth() - 48, 2, 16, 16); }
 };
 
-// Pestana LFO: lista vertical con scroll; solo existen los LFO que anades con "+"
+// Fila de la lista de LFOs (como en Serum 2 / Vital): bolita para arrastrar, nombre, velocidad y miniatura de la forma. Un clic la selecciona.
+struct LfoRow : Component
+{
+    HardKickProcessor& proc; int idx; DragHandle handle; LfoPreview thumb; TextButton remove { "X" };
+    std::function<void(int)> onSelect, onRemove; bool selected = false;
+    LfoRow(HardKickProcessor& p, int i) : proc(p), idx(i), handle(p, hk::lfoSrc(i)), thumb(p.apvts, i, p.shared)
+    {
+        addAndMakeVisible(handle); addAndMakeVisible(thumb); addAndMakeVisible(remove);
+        thumb.setInterceptsMouseClicks(false, false); thumb.stopTimer(); thumb.startTimerHz(4);
+        remove.setTooltip("Remove this LFO (and its connections)");
+        remove.onClick = [this] { if (onRemove) onRemove(idx); };
+    }
+    String rateText() const
+    {
+        const String pf = "l" + String(idx + 1) + "_"; const int rm = (int) rawParam(proc.apvts, pf + "rmode");
+        if (rm == 0) return String(rawParam(proc.apvts, pf + "rate"), 2) + " Hz";
+        if (rm == 1) return String((int) rawParam(proc.apvts, pf + "ms")) + " ms";
+        if (auto* pr = proc.apvts.getParameter(pf + "div")) return pr->getCurrentValueAsText();
+        return {};
+    }
+    void resized() override
+    {
+        auto r = getLocalBounds().reduced(6, 5);
+        handle.setBounds(r.removeFromLeft(22).withSizeKeepingCentre(20, 20));
+        remove.setBounds(r.removeFromRight(22).removeFromTop(18));
+        r.removeFromLeft(4); r.removeFromTop(16); thumb.setBounds(r.reduced(0, 1));
+    }
+    void paint(Graphics& g) override
+    {
+        auto b = getLocalBounds().toFloat().reduced(2.f);
+        g.setColour(selected ? col::accent.withAlpha(0.16f) : col::panel2.withAlpha(0.7f)); g.fillRoundedRectangle(b, 6.f);
+        g.setColour(selected ? col::accent : col::line); g.drawRoundedRectangle(b, 6.f, selected ? 1.6f : 1.f);
+        g.setColour(selected ? col::text : col::dim); g.setFont(Font(FontOptions(11.f, Font::bold)));
+        g.drawText("LFO " + String(idx + 1), Rectangle<int>(34, 6, 60, 14), Justification::centredLeft);
+        g.setColour(col::dim); g.setFont(Font(FontOptions(10.f)));
+        g.drawText(rateText(), Rectangle<int>(getWidth() - 112, 6, 76, 14), Justification::centredRight);
+    }
+    void mouseDown(const MouseEvent&) override { if (onSelect) onSelect(idx); }
+};
+
+// Pestana LFO: a la izquierda la lista de LFOs (miniatura + bolita para arrastrar), a la derecha el editor grande del LFO elegido.
+// Solo existen los LFO que anades con "+". Solo se dibuja uno a la vez (menos carga que una pila de tarjetas).
 struct LfoPage : Component, Timer
 {
     HardKickProcessor& proc;
-    struct Content : Component { void paint(Graphics&) override {} } content;
-    Viewport vp; std::vector<std::unique_ptr<LfoCard>> cards; TextButton addBtn { "+  ADD LFO" };
-    Label hint; Panel macros { "MACROS" }; std::vector<Component*> mk; int lastMask = -1;
-    static constexpr int kCardH = 260;
+    std::vector<std::unique_ptr<LfoCard>> cards; std::vector<std::unique_ptr<LfoRow>> rows;
+    Panel listPanel { "LFOS" }; struct Content : Component { void paint(Graphics&) override {} } content; Viewport vp;
+    TextButton addBtn { "+  ADD LFO" }; Label hint;
+    Panel macros { "MACROS" }; std::vector<Component*> mk; int lastMask = -1, sel = 0; bool inRefresh = false, autoAdded = false;
+    static constexpr int kRowH = 50;
 
     explicit LfoPage(HardKickProcessor& p) : proc(p)
     {
         for (int i = 0; i < hk::kNumLfo; ++i)
         {
-            cards.push_back(std::make_unique<LfoCard>(p, i)); content.addChildComponent(*cards.back());
-            cards.back()->remove.onClick = [this, i] { proc.setLfoVisible(i, false); refresh(); };
+            cards.push_back(std::make_unique<LfoCard>(p, i)); addChildComponent(*cards.back());
+            cards.back()->remove.onClick = [this, i] { removeLfo(i); };
+            rows.push_back(std::make_unique<LfoRow>(p, i)); content.addChildComponent(*rows.back());
+            rows.back()->onSelect = [this](int k) { select(k); };
+            rows.back()->onRemove = [this](int k) { removeLfo(k); };
         }
-        content.addAndMakeVisible(addBtn); content.addAndMakeVisible(hint);
-        hint.setText("No LFOs yet. Press + to add one, then drag its coloured circle onto any knob.", dontSendNotification);
+        addAndMakeVisible(listPanel); listPanel.addAndMakeVisible(vp); listPanel.addAndMakeVisible(addBtn); listPanel.addAndMakeVisible(hint);
+        hint.setText("No LFOs yet.\nPress + to add one, then drag its coloured circle onto any knob.", dontSendNotification);
         hint.setColour(Label::textColourId, col::dim); hint.setJustificationType(Justification::centred);
-        addBtn.onClick = [this] { for (int i = 0; i < hk::kNumLfo; ++i) if (!proc.lfoVisible(i)) { proc.setLfoVisible(i, true); break; } refresh(); };
-        vp.setViewedComponent(&content, false); vp.setScrollBarsShown(true, false); vp.setScrollBarThickness(10); addAndMakeVisible(vp);
+        addBtn.onClick = [this] { addLfo(); };
+        vp.setViewedComponent(&content, false); vp.setScrollBarsShown(true, false); vp.setScrollBarThickness(8);
         addAndMakeVisible(macros);
         for (int i = 1; i <= hk::kNumMacro; ++i) mk.push_back(&macros.add<Knob>(p.apvts, "mac" + String(i), "Macro " + String(i)));
         refresh(); startTimerHz(5);
     }
+    void addLfo() { for (int i = 0; i < hk::kNumLfo; ++i) if (!proc.lfoVisible(i)) { proc.setLfoVisible(i, true); sel = i; break; } refresh(); }
+    void removeLfo(int i) { proc.setLfoVisible(i, false); if (sel == i) sel = -1; refresh(); }
+    void select(int i) { sel = i; refresh(); }
     int mask() const { int64 m = 0; for (int i = 0; i < hk::kNumLfo; ++i) if (proc.lfoVisible(i)) m |= (int64) 1 << i; return (int) (m ^ (m >> 32)); }
-    void timerCallback() override { if (isShowing() && mask() != lastMask) refresh(); }
+    void timerCallback() override
+    {
+        if (!isShowing()) return;
+        if (mask() != lastMask) refresh();
+        for (auto& r : rows) if (r->isVisible()) r->repaint();
+    }
     void refresh()
     {
-        lastMask = mask();
-        int n = 0, y = 4; const int w = jmax(200, vp.getMaximumVisibleWidth());
+        lastMask = mask(); int n = 0, first = -1;
+        for (int i = 0; i < hk::kNumLfo; ++i) if (proc.lfoVisible(i)) { ++n; if (first < 0) first = i; }
+        if (n > 0 && (sel < 0 || sel >= hk::kNumLfo || !proc.lfoVisible(sel))) sel = first;
+        int y = 0; const int w = jmax(120, vp.getMaximumVisibleWidth());
         for (int i = 0; i < hk::kNumLfo; ++i)
         {
-            const bool v = proc.lfoVisible(i); cards[(size_t) i]->setVisible(v);
-            if (v) { cards[(size_t) i]->setBounds(4, y, w - 8, kCardH); y += kCardH + 6; ++n; }
+            const bool v = proc.lfoVisible(i); rows[(size_t) i]->setVisible(v); rows[(size_t) i]->selected = (i == sel);
+            cards[(size_t) i]->setVisible(v && i == sel);
+            if (v) { rows[(size_t) i]->setBounds(0, y, w, kRowH); y += kRowH; rows[(size_t) i]->repaint(); }
         }
-        hint.setVisible(n == 0);
-        if (n == 0) { hint.setBounds(4, y, w - 8, 40); y += 44; }
-        addBtn.setVisible(n < hk::kNumLfo);
-        addBtn.setBounds(4, y, w - 8, 44); y += 52;
-        content.setSize(w, y);
+        content.setSize(w, y); hint.setVisible(n == 0); addBtn.setEnabled(n < hk::kNumLfo);
         resized();
     }
     void resized() override
@@ -832,10 +950,18 @@ struct LfoPage : Component, Timer
         auto r = getLocalBounds().reduced(4);
         auto mr = r.removeFromRight(150);
         macros.setBounds(mr.removeFromTop(210).reduced(3)); grid(macros.body(), 2, mk, 2);
-        vp.setBounds(r);
-        if (content.getWidth() != vp.getMaximumVisibleWidth() && vp.getMaximumVisibleWidth() > 0) { if (!inRefresh) { inRefresh = true; refresh(); inRefresh = false; } }
+        auto lr = r.removeFromLeft(230); listPanel.setBounds(lr.reduced(3));
+        auto lb = listPanel.body(); addBtn.setBounds(lb.removeFromBottom(34).reduced(2)); lb.removeFromBottom(4);
+        vp.setBounds(lb); hint.setBounds(lb.reduced(10, 20));
+        for (auto& c : cards) c->setBounds(r.reduced(3));
+        if (content.getWidth() != vp.getMaximumVisibleWidth() && vp.getMaximumVisibleWidth() > 0 && !inRefresh) { inRefresh = true; refresh(); inRefresh = false; }
     }
-    bool inRefresh = false;
+    void visibilityChanged() override   // como en Serum: al abrir la pestana ya hay un LFO listo para usar (sin efecto hasta que arrastres su circulo a un knob)
+    {
+        if (!isShowing() || autoAdded) return;
+        autoAdded = true; bool any = false; for (int i = 0; i < hk::kNumLfo; ++i) any |= proc.lfoVisible(i);
+        if (!any) { proc.setLfoVisible(0, true); sel = 0; refresh(); }
+    }
 };
 
 // ====================================================================== Timing (inicio de cada fuente)
@@ -1220,7 +1346,7 @@ struct SoundPage : Component
     {
         auto r = getLocalBounds().reduced(4);
         const int H = r.getHeight();
-        auto top = r.removeFromTop((int) (H * (H < 520 ? 0.545f : 0.52f)));
+        auto top = r.removeFromTop((int) (H * (H < 520 ? 0.55f : 0.505f)));
         const int w = top.getWidth() / 4;
         for (int i = 0; i < 3; ++i) osc[i]->setBounds(Rectangle<int>(top.getX() + i * w, top.getY(), w, top.getHeight()).reduced(3));
         noise->setBounds(Rectangle<int>(top.getX() + 3 * w, top.getY(), w, top.getHeight()).reduced(3));

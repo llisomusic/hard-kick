@@ -138,7 +138,8 @@ struct MeterPanel : Panel, Timer
         auto cell = [&](Rectangle<float> c, const String& cap, const String& val, Colour colr)
         {
             g.setColour(col::dim); g.setFont(Font(FontOptions(10.f, Font::bold))); g.drawText(cap, c.removeFromTop(13.f), Justification::centred);
-            g.setColour(colr); g.setFont(Font(FontOptions(19.f, Font::bold))); g.drawText(val, c, Justification::centred);
+            g.setColour(col::bg.getBrightness() > 0.55f ? colr.darker(0.6f) : colr);   // skin claro: cifras mas oscuras para que se lean
+            g.setFont(Font(FontOptions(19.f, Font::bold))); g.drawText(val, c, Justification::centred);
         };
         const float w = r.getWidth() * 0.55f / 3.f;
         cell(r.removeFromLeft(w), "LUFS MOMENTARY", db(lm), col::accent2);
@@ -174,8 +175,10 @@ struct MeterPanel : Panel, Timer
 struct MasterPage : Component
 {
     UtilityPanel util; InflatorPanel infl; LimiterPanel lim; KickInfoPanel info; MeterPanel meters;
-    ScopeView scope; SpectrumView spec; TextButton mB { "MID" }, sB { "SIDE" }, bB { "MID + SIDE" };
+    ScopeView scope; SpectrumView spec; MsChip mB { "MID", 0 }, sB { "SIDE", 1 }, bB { "MID + SIDE", 2 };
     Panel scopeP { "OSCILLOSCOPE" }, specP { "SPECTRUM" };
+    TextButton refLoad { "LOAD REFERENCE KICK" }, refClear { "X" };   // kick de referencia (WAV propio) para comparar espectro y forma de onda
+    std::shared_ptr<FileChooser> chooser;
     bool analysed = false;
     explicit MasterPage(HardKickProcessor& p) : util(p), infl(p), lim(p), info(p), meters(p), scope(p), spec(p)
     {
@@ -183,8 +186,28 @@ struct MasterPage : Component
         addAndMakeVisible(scope); addAndMakeVisible(spec);
         spec.mode = 2;
         int k = 0; for (auto* b : { &mB, &sB, &bB })
-        { b->setClickingTogglesState(true); b->setRadioGroupId(777); addAndMakeVisible(*b); const int mode = k++; b->onClick = [this, mode] { spec.mode = mode; }; }
-        bB.setToggleState(true, dontSendNotification);
+        { addAndMakeVisible(*b); const int mode = k++; b->onClick = [this, mode] { spec.mode = mode; scope.mode = mode; scope.repaint(); mB.on = mode == 0; sB.on = mode == 1; bB.on = mode == 2; mB.repaint(); sB.repaint(); bB.repaint(); spec.repaint(); }; }
+        bB.on = true;
+        addAndMakeVisible(refLoad); addAndMakeVisible(refClear);
+        refLoad.setTooltip("Load a WAV of the kick you want to match: its spectrum (dashed) and waveform (white outline) are drawn over yours at the same loudness. Play KICK to compare.");
+        refClear.setTooltip("Remove the reference kick");
+        RefKick::get().restore(); refreshRef();
+        refLoad.onClick = [this]
+        {
+            chooser = std::make_shared<FileChooser>("Reference kick (WAV / AIFF / FLAC)", File::getSpecialLocation(File::userMusicDirectory), "*.wav;*.aif;*.aiff;*.flac;*.mp3");
+            chooser->launchAsync(FileBrowserComponent::openMode | FileBrowserComponent::canSelectFiles, [this](const FileChooser& fc)
+            {
+                const File f = fc.getResult(); if (f == File()) return;
+                if (!RefKick::get().load(f)) AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, "Reference kick", "That file could not be read as audio.");
+                refreshRef(); spec.update(); scope.repaint(); spec.repaint();
+            });
+        };
+        refClear.onClick = [this] { RefKick::get().clear(); refreshRef(); spec.repaint(); scope.repaint(); };
+    }
+    void refreshRef()
+    {
+        const bool h = RefKick::get().has();
+        refLoad.setButtonText(h ? "REF: " + RefKick::get().name : "LOAD REFERENCE KICK"); refClear.setVisible(h); resized();
     }
     void visibilityChanged() override
     {
@@ -206,7 +229,9 @@ struct MasterPage : Component
         specP.setBounds(bot);
         auto inner = bot.reduced(6).withTrimmedTop(20);
         auto bar = inner.removeFromTop(26);
-        mB.setBounds(bar.removeFromLeft(70).reduced(2)); sB.setBounds(bar.removeFromLeft(70).reduced(2)); bB.setBounds(bar.removeFromLeft(110).reduced(2));
+        mB.setBounds(bar.removeFromLeft(74).reduced(2)); sB.setBounds(bar.removeFromLeft(74).reduced(2)); bB.setBounds(bar.removeFromLeft(124).reduced(2));
+        if (refClear.isVisible()) refClear.setBounds(bar.removeFromRight(28).reduced(2));
+        refLoad.setBounds(bar.removeFromRight(jmin(260, bar.getWidth())).reduced(2));
         spec.setBounds(inner);
     }
 };

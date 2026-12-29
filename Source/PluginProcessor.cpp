@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include <cstdlib>
 #ifndef HK_NO_EDITOR
  #include "UI/PluginEditor.h"
 #endif
@@ -63,7 +64,9 @@ void HardKickProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 
 void HardKickProcessor::doReset()
 {
-    engine.reset(); fx.reset(); master.reset(); limiter.reset();
+    engine.reset(); fx.reset(); limiter.reset();
+    master.gainDb = mGain(); master.pan = mPan(); master.width = mWidth(); master.midDb = mMid(); master.sideDb = mSide(); master.monoBelow = mMono();   // los suavizados arrancan YA en el valor nuevo (sin rampa de ganancia al cambiar de preset)
+    master.reset();
     dcX[0] = dcX[1] = dcY[0] = dcY[1] = 0.f;
 }
 
@@ -79,12 +82,13 @@ void HardKickProcessor::renderBlock(float* L, float* R, int n, bool writeScope, 
     master.midDb = mMid(); master.sideDb = mSide(); master.monoBelow = mMono();
     master.process(L, R, n);
 
-    // bloqueador de DC (~3.8 Hz): evita offsets de la distorsión asimétrica
+    // bloqueador de DC (~0,5 Hz: no inclina las ondas cuadradas graves del kick; la distorsión asimétrica ya quita su DC dentro del propio efecto)
+    const float dcR = 1.f - 6.2831853f * 0.5f / (float) sr;
     for (int i = 0; i < n; ++i)
     {
         const float xl = L[i], xr = R[i];
-        dcY[0] = xl - dcX[0] + 0.9995f * dcY[0]; dcX[0] = xl; L[i] = dcY[0];
-        dcY[1] = xr - dcX[1] + 0.9995f * dcY[1]; dcX[1] = xr; R[i] = dcY[1];
+        dcY[0] = xl - dcX[0] + dcR * dcY[0]; dcX[0] = xl; L[i] = dcY[0];
+        dcY[1] = xr - dcX[1] + dcR * dcY[1]; dcX[1] = xr; R[i] = dcY[1];
     }
     if (iOn.b())   // Inflator: soft clipper que "hincha" el nivel manteniendo los picos
     {
@@ -110,8 +114,19 @@ void HardKickProcessor::renderBlock(float* L, float* R, int n, bool writeScope, 
     for (int i = 0; i < n; ++i)
     {
         pl = std::max(pl, std::abs(L[i])); pr = std::max(pr, std::abs(R[i]));
+        if (writeScope && capRestart.exchange(false)) { capPos = 0; capSilent = 0; capRec = true; capHeard = false; capLen.store(0); capDone.store(false); capGen.fetch_add(1); }
+        if (writeScope && capRec)
+        {
+            const float m = 0.5f * (L[i] + R[i]); capMid[(size_t) capPos] = m; capSide[(size_t) capPos] = 0.5f * (L[i] - R[i]); ++capPos;
+            if (std::abs(m) > 3.0e-4f) { capSilent = 0; capHeard = true; } else ++capSilent;
+            if (capPos >= kCap || (capHeard && capSilent > (int) (0.3 * sr)) || (!capHeard && capPos > (int) (1.0 * sr)))
+            {   // fin del kick: silencio de 0,3 s (se recorta) o limite de memoria
+                capRec = false; capLen.store(std::max(256, capPos - (capHeard ? capSilent : 0)), std::memory_order_release); capDone.store(true, std::memory_order_release);
+            }
+        }
         if (writeScope) { scope[(size_t) p].store(0.5f * (L[i] + R[i]), std::memory_order_relaxed); scopeSide[(size_t) p].store(0.5f * (L[i] - R[i]), std::memory_order_relaxed); p = (p + 1) % kScopeSize; }
     }
+    if (writeScope && capRec) capLen.store(capPos, std::memory_order_release);   // progreso (la vista lo muestra mientras graba)
     if (writeScope) { scopePos.store(p, std::memory_order_release); kmeter.process(L, R, n, meters); }
     peakL.store(pl); peakR.store(pr);
 }
@@ -158,7 +173,7 @@ void HardKickProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         const int evPos = std::min(n, std::max(pos, meta.samplePosition));
         if (evPos > pos) { stemPtrs(pos, useStems, sL, sR); engine.render(L + pos, R + pos, evPos - pos, useStems ? sL : nullptr, useStems ? sR : nullptr); pos = evPos; }
         const auto msg = meta.getMessage();
-        if (msg.isNoteOn()) { lastNote.store(msg.getNoteNumber()); lastVel.store(msg.getFloatVelocity()); engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity()); fxCtx.note = msg.getNoteNumber(); noteSamples = -(juce::int64) evPos; }
+        if (msg.isNoteOn()) { capRestart.store(true); lastNote.store(msg.getNoteNumber()); lastVel.store(msg.getFloatVelocity()); engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity()); fxCtx.note = msg.getNoteNumber(); noteSamples = -(juce::int64) evPos; }
         else if (msg.isNoteOff()) engine.noteOff(msg.getNoteNumber());
         else if (msg.isAllNotesOff() || msg.isAllSoundOff()) engine.allNotesOff();
     }
@@ -278,63 +293,382 @@ void HardKickProcessor::resetToDefaults()
 
 namespace
 {
-    struct PresetVariant { const char* name; const char* desc; int base; float rootDelta, decScale, peTimeScale, peAmtScale; };
-    constexpr int kNumBasePresets = 33;
-    const PresetVariant kPresetVariants[] = {
-        { "909 Kick Deep",                "909-style kick tuned three semitones lower, longer drop. Only Osc 1 is on.", 0, -3.f, 1.3f, 1.2f, 1.f },
-        { "909 Kick Long",                "909-style kick with a longer decay, good for slower tempos. Only Osc 1 is on.", 0, 0.f, 1.8f, 1.f, 1.f },
-        { "909 Kick Short",               "Short, tight 909-style kick. Only Osc 1 is on.", 0, 0.f, 0.55f, 0.8f, 1.f },
-        { "Clean Tight Kick Heavy",       "Clean tight kick with a deeper, longer pitch drop for more weight.", 19, 0.f, 1.2f, 1.1f, 1.2f },
-        { "Euphoric Kick Deep",           "Euphoric kick tuned three semitones lower with a longer tail.", 2, -3.f, 1.2f, 1.f, 1.f },
-        { "Euphoric Kick Short",          "Euphoric kick with a shorter tail, easier to fit in busy mixes.", 2, 0.f, 0.65f, 1.f, 1.f },
-        { "Frenchcore Distorted Low",     "Frenchcore kick tuned two semitones lower for a heavier thud.", 13, -2.f, 1.f, 1.f, 1.f },
-        { "Gated Punch Tight",            "Even shorter gated punch for very fast tempos.", 3, 0.f, 0.7f, 0.7f, 1.f },
-        { "Hardcore Gabber Short",        "Gabber kick with a shorter body for faster tracks.", 14, 0.f, 0.6f, 0.9f, 1.f },
-        { "Old School 2010 Long",         "Old-school 2010 kick with a longer body.", 11, 0.f, 1.4f, 1.f, 1.f },
-        { "Raw Hardstyle Kick High",      "Raw hardstyle kick tuned two semitones higher.", 1, 2.f, 1.f, 1.f, 1.f },
-        { "Raw Hardstyle Kick Long",      "Raw hardstyle kick with a longer body and tail.", 1, 0.f, 1.4f, 1.f, 1.f },
-        { "Raw Hardstyle Kick Low",       "Raw hardstyle kick tuned two semitones lower.", 1, -2.f, 1.f, 1.f, 1.f },
-        { "Raw Hardstyle Kick Short",     "Raw hardstyle kick with a short, punchy body.", 1, 0.f, 0.6f, 0.8f, 1.f },
-        { "Rawstyle Screech Kick High",   "Rawstyle screech kick tuned three semitones higher.", 4, 3.f, 1.f, 1.f, 1.f },
-    };
+    constexpr int kNumBasePresets = 34;
+    // Presets que se ofrecen al usuario (ids internos). El resto de la tabla queda sin ofrecer: eran duplicados (variantes de afinacion/duracion casi identicas),
+    // sonidos demasiado cuadrados/planos o efectos que no son un kick. La seleccion se hizo midiendo cada preset (diagnostico HK_PRESETQ).
+    constexpr int kPublicPresets[] = { 0, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49 };   // 0 = Init; 34-49 = presets con estructura "cabeza + cuerpo" (ver applyHeadBody)
+}
+
+static juce::StringArray allPresetNames()
+{
+    juce::StringArray a { "909 Kick (Init)", "Raw Hardstyle Kick", "Euphoric Kick", "Gated Punch Kick", "Rawstyle Screech Kick", "Long Tail Harmonic Kick", "Asym Crunch Kick", "Hybrid Reverb Kick", "Punch Shaper Kick", "Lo-Fi Crunch Kick", "Melodic Drop Kick", "Old School 2010 Kick", "Reverse Bass Kick",
+             "Frenchcore Distorted", "Hardcore Gabber", "Uptempo Industrial", "Euphoric Wide Lead Tail", "Rawstyle Growl", "Sub Boom Intro", "Clean Tight Kick", "Hybrid Click Layer", "Bouncy Pumping Kick", "Wide Euphoric", "Distorted Chorus Kick", "Pitch Dive Screech", "Bright Tilt Raw", "Old School Gabber 90s", "Dark Rumble Kick", "Ring Metal Kick", "Short Gated Raw", "Modern Raw Mid Scoop", "Phased Atmosphere Kick", "Tape Warm Kick", "Clipped Raw Kick",
+             "Rawstyle Reference Tail", "Rawstyle Screech Sweep", "Rawstyle Growl Head", "Euphoric Punch Drop", "Euphoric Lead Tail", "Hardcore Gabber Slam", "Frenchcore Crusher", "Uptempo Industrial Clang",
+             "Gated Rawstyle Chop", "Hybrid Reverb Raw", "Old School Hardstyle", "Modern Raw Mid Scoop", "Asym Crunch Raw", "Clean Tight Punch", "Long Tail Harmonic", "Punch Shaper Raw" };
+    return a;
 }
 
 juce::StringArray HardKickProcessor::factoryPresetNames()
 {
-    juce::StringArray a { "909 Kick (Init)", "Raw Hardstyle Kick", "Euphoric Kick", "Gated Punch Kick", "Rawstyle Screech Kick", "Long Tail Harmonic Kick", "Asym Crunch Kick", "Hybrid Reverb Kick", "Punch Shaper Kick", "Lo-Fi Crunch Kick", "Melodic Drop Kick", "Old School 2010 Kick", "Reverse Bass Kick",
-             "Frenchcore Distorted", "Hardcore Gabber", "Uptempo Industrial", "Euphoric Wide Lead Tail", "Rawstyle Growl", "Sub Boom Intro", "Clean Tight Kick", "Hybrid Click Layer", "Bouncy Pumping Kick", "Wide Euphoric", "Distorted Chorus Kick", "Pitch Dive Screech", "Bright Tilt Raw", "Old School Gabber 90s", "Dark Rumble Kick", "Ring Metal Kick", "Short Gated Raw", "Modern Raw Mid Scoop", "Phased Atmosphere Kick", "Tape Warm Kick" };
-    for (auto& v : kPresetVariants) a.add(v.name);
+    static const auto all = allPresetNames();
+    juce::StringArray a; for (int id : kPublicPresets) a.add(all[id]);
     return a;
+}
 
+
+namespace
+{
+    // Ajuste hacia el caracter del kick de referencia del usuario (distorsion, movimiento de la envolvente y del pitch). Valores obtenidos con el ajustador
+    // automatico de las pruebas (HK_REFINE): cada preset "duro" se acerco lo posible al kick de referencia SIN cambiar su identidad (rangos acotados;
+    // el chasquido/transient no se toca). FXP(unidad, parametro, valor) = parametro del efecto en esa posicion de la cadena final.
+    const bool kReferenceRefine = std::getenv("HK_NOREFINE") == nullptr;   // (las pruebas lo desactivan para re-ajustar desde los valores originales)
+    void applyReferenceRefine(HardKickProcessor& pr, int idx)
+    {
+        if (!kReferenceRefine) return;
+        auto S = [&pr](const char* id, float v) { pr.setParamReal(id, v); };
+        auto snap = pr.fx.snapshot();
+        auto FXP = [&snap](int u, int p, float v) { if (u >= 0 && u < (int) snap.size()) snap[(size_t) u]->set(p, v); };
+        switch (idx)
+        {
+        case 1: S("a_curve", -0.2f); S("pe_time", 90.0f); S("pe_amt", 47.01f); S("t_level", 0.3404f); S("o2_level", 0.48f); FXP(0, 9, 6.443f); FXP(0, 15, 6.066f); FXP(1, 1, 24.4f); FXP(4, 21, -4.0f); FXP(5, 0, 24.0f); FXP(5, 2, 0.0f); break;
+        case 3: S("a_curve", -0.45f); S("a_dec", 349.3f); S("pe_time", 72.08f); S("pe_amt", 63.78f); S("t_level", 0.5179f); S("n_level", 0.1891f); FXP(0, 9, 6.178f); FXP(0, 15, 10.84f); FXP(1, 1, 19.4f); FXP(3, 21, -0.2466f); FXP(4, 0, 24.0f); FXP(4, 2, 0.0f); break;
+        case 4: S("a_curve", -0.1f); S("pe_time", 102.2f); S("pe_amt", 48.35f); S("t_level", 0.2f); S("o2_level", 0.3595f); FXP(0, 9, 3.769f); FXP(0, 15, 5.072f); FXP(1, 1, 10.89f); FXP(2, 1, 23.1f); FXP(5, 21, -2.287f); FXP(6, 0, 2.0f); FXP(6, 2, 0.0f); break;
+        case 5: S("a_curve", -0.2f); S("pe_time", 88.61f); S("pe_amt", 46.6f); S("t_level", 0.3797f); S("o2_level", 0.4f); FXP(0, 9, 6.899f); FXP(0, 15, 9.0f); FXP(5, 21, 4.228f); break;   // (sin tocar las distorsiones: cola larga que decae)
+        case 6: S("a_curve", -0.25f); S("pe_time", 80.08f); S("pe_amt", 44.2f); S("t_level", 0.3825f); S("o2_level", 0.08f); FXP(0, 9, 11.0f); FXP(0, 15, 5.338f); FXP(1, 1, 20.23f); FXP(2, 1, 19.2f); FXP(4, 21, -3.914f); FXP(5, 0, 2.0f); break;
+        case 8: S("a_curve", -0.2f); S("pe_time", 81.0f); S("pe_amt", 42.54f); S("t_level", 0.2613f); FXP(1, 9, 9.5f); FXP(1, 15, 9.0f); FXP(2, 1, 23.1f); FXP(4, 21, 5.0f); FXP(5, 0, 5.993f); FXP(5, 2, 0.0f); break;
+        case 9: S("a_curve", -0.1901f); S("pe_time", 72.0f); S("pe_amt", 39.1f); S("t_level", 0.2415f); S("o2_level", 0.1462f); FXP(0, 9, 6.412f); FXP(0, 15, 11.0f); FXP(1, 1, 24.4f); FXP(4, 21, -4.0f); FXP(5, 0, 24.0f); FXP(5, 2, 0.0f); break;
+        case 11: S("a_curve", -0.25f); S("a_dec", 373.7f); S("pe_time", 102.0f); S("pe_amt", 51.0f); S("t_level", 0.3177f); S("n_level", 0.02656f); S("o2_level", 0.448f); FXP(0, 9, 1.5f); FXP(0, 15, 7.624f); FXP(1, 1, 26.65f); FXP(3, 21, 5.0f); FXP(4, 0, 2.0f); FXP(4, 2, 0.1438f); break;
+        case 13: S("a_curve", -0.35f); S("a_dec", 309.9f); S("pe_time", 50.09f); S("pe_amt", 48.9f); S("t_level", 0.2905f); FXP(0, 9, 3.0f); FXP(0, 15, 11.0f); FXP(1, 1, 28.0f); FXP(2, 1, 23.1f); FXP(3, 21, -4.0f); FXP(4, 0, 6.0f); FXP(4, 2, 0.0f); break;
+        case 14: S("a_curve", -0.1656f); S("a_dec", 830.5f); S("pe_time", 74.95f); S("pe_amt", 47.05f); S("t_level", 0.2043f); S("o2_level", 0.4f); FXP(0, 9, 10.52f); FXP(0, 15, 10.35f); FXP(1, 1, 26.77f); FXP(3, 21, 1.72f); FXP(4, 0, 12.59f); FXP(4, 2, 0.182f); break;
+        case 15: S("a_curve", -0.419f); S("a_dec", 391.8f); S("pe_time", 60.0f); S("pe_amt", 44.12f); S("t_level", 0.2889f); S("n_level", 0.1395f); FXP(0, 9, 3.582f); FXP(0, 15, 4.624f); FXP(1, 1, 10.56f); FXP(4, 21, 5.0f); FXP(5, 0, 17.71f); break;
+        case 17: S("a_curve", -0.1937f); S("pe_time", 90.0f); S("pe_amt", 57.98f); S("t_level", 0.2f); S("o2_level", 0.3204f); FXP(0, 9, 3.0f); FXP(0, 15, 2.0f); FXP(1, 1, 10.0f); FXP(4, 21, -4.0f); FXP(5, 0, 24.0f); FXP(5, 2, 0.0106f); break;
+        case 20: S("a_curve", -0.2025f); S("pe_time", 72.0f); S("pe_amt", 40.94f); S("t_level", 0.6496f); FXP(1, 9, 1.5f); FXP(1, 15, 0.03675f); FXP(2, 1, 11.0f); FXP(3, 21, -4.0f); FXP(4, 0, 24.0f); FXP(4, 2, 0.0f); break;
+        case 23: S("a_curve", -0.2046f); S("pe_time", 78.0f); S("pe_amt", 42.5f); S("t_level", 0.3248f); FXP(0, 9, 9.11f); FXP(0, 15, 8.538f); FXP(1, 1, 30.0f); FXP(3, 21, 5.0f); FXP(4, 0, 2.0f); FXP(4, 2, 0.0f); break;
+        case 24: S("a_curve", -0.2929f); S("pe_time", 84.0f); S("pe_amt", 54.86f); S("t_level", 0.2f); FXP(1, 9, 6.708f); FXP(1, 15, 2.297f); FXP(4, 21, -3.995f); FXP(5, 0, 24.0f); FXP(5, 2, 0.06807f); break;
+        case 25: S("a_curve", -0.2359f); S("pe_time", 72.0f); S("pe_amt", 44.06f); S("t_level", 0.3044f); FXP(0, 9, 3.352f); FXP(0, 15, 11.0f); FXP(1, 1, 11.19f); FXP(3, 21, -4.0f); FXP(4, 0, 24.0f); FXP(4, 2, 0.0f); break;
+        case 26: S("a_curve", -0.25f); S("pe_time", 91.13f); S("pe_amt", 49.3f); S("t_level", 0.2031f); FXP(0, 9, 9.855f); FXP(0, 15, 2.0f); FXP(1, 1, 11.0f); FXP(3, 21, -4.0f); FXP(4, 0, 24.0f); FXP(4, 2, 0.0f); break;
+        case 28: S("a_curve", -0.2909f); S("pe_time", 68.52f); S("pe_amt", 45.39f); S("t_level", 0.325f); FXP(0, 9, 3.0f); FXP(0, 15, 5.76f); FXP(1, 1, 11.0f); FXP(4, 21, -4.0f); FXP(5, 0, 24.0f); FXP(5, 2, 0.0f); break;
+        case 29: S("a_curve", -0.4f); S("a_dec", 347.8f); S("pe_time", 60.0f); S("pe_amt", 49.2f); S("t_level", 0.28f); FXP(0, 9, 3.117f); FXP(0, 15, 11.0f); FXP(1, 1, 18.16f); FXP(3, 21, -4.0f); FXP(4, 0, 24.0f); FXP(4, 2, 0.0f); break;
+        case 30: S("a_curve", -0.3199f); S("a_dec", 413.5f); S("pe_time", 84.0f); S("pe_amt", 43.35f); S("t_level", 0.2523f); S("o2_level", 0.4f); FXP(0, 9, 3.0f); FXP(0, 15, 5.185f); FXP(3, 21, 5.0f); FXP(4, 0, 11.92f); FXP(4, 2, 0.0f); break;
+            default: break;
+        }
+        // transient en dos partes (chasquido + golpe tonal) como el del kick de referencia, en los dos presets donde el click es protagonista
+        if (idx == 1)  { S("t_type", 16); S("t_freq", 480.f); S("t_dec", 55.f); }
+        if (idx == 20) { S("t_type", 16); S("t_freq", 520.f); S("t_dec", 60.f); S("t_level", 0.4f); }
+    }
+}
+
+
+namespace
+{
+    // Estructura de los kicks nuevos (medida sobre el kick de referencia del usuario): NO hay barrido de pitch por 125-300 Hz. El cuerpo es un seno fijo en la nota raiz (casi sin caida),
+    // aplastado hasta ser casi cuadrado; encima va una "cabeza" de ~100 ms (un tono medio con su propia envolvente, modulado en FM por el cuerpo) mas un click y un ruido con puerta,
+    // y el cuerpo entra a pleno nivel justo cuando termina la cabeza. La distorsion multibanda satura los graves y deja la cabeza relativamente limpia.
+    struct HB
+    {
+        float root = 29, bLevel = 0.95f, bPe = 6, bPeTime = 70, aDec = 1100, aCurve = 0.1f, aHold = 0;
+        float bDelay = 100, subLv = 0.01f;                                              // el cuerpo entra de golpe a los bDelay ms (max 100); durante la cabeza solo suena un seno suave (subLv)
+        float dip = 0, dipMs = 95;                                                      // alternativa: el cuerpo baja "dip" durante la cabeza (para cuerpos poco saturados)
+        float hSemi = 45.5f, hAmt = 0.07f, hHold = 70, hDec = 14, hCurve = -0.4f, hFm = 0.f, hPf = 0, hPos = 0;   // cabeza: tono (semitonos sobre la raiz), nivel, mantenido, caida
+        float click = 0.3f, clickF = 3400, clickDec = 4; int clickType = 0;
+        float noise = 0.35f, nHold = 95, nDec = 18, nHp = 2500;
+        float eoLevel = 0.f, eoSemi = 3, eoRate = 4.5f, eoShape = 0, eoFade = 350;   // "enriquecedor" del tail (tecnica del kick de referencia): Osc 3 a +3 semitonos DENTRO del cuerpo saturado (la distorsion lo intermodula = armonicos nuevos) y un LFO que decide cuando suena
+        float pwmBase = 0.f, pwmDepth = 0.f, pwmRate = 5.f;   // distorsion asimetrica del cuerpo: el Osc 1 con PD Skew (la onda se tuerce: semiciclo + largo que el otro) y un LFO que la mueve = ancho de pulso distinto en cada ciclo, que el clipper convierte en pulsos "cojos" como los del kick de referencia
+        float tnLevel = 0.f, tnHarm = 10, tnRate = 1.4f;      // "tono" de la cola (Osc 3, seno en el armonico tnHarm del cuerpo, entra poco a poco): el kick de referencia tiene un tono fuerte a ~440 Hz (armonico 10) que crece de 0,15 a 0,4 s
+    };
+    // (solo para ajustar presets con las pruebas: HK_HB="clave=valor,..." sobrescribe campos de HB; sin la variable de entorno no hace nada)
+    float hbEnv(const char* key, float def)
+    {
+        static const char* e = std::getenv("HK_HB"); if (e == nullptr) return def;
+        for (auto& t : juce::StringArray::fromTokens(e, ",", "")) if (t.upToFirstOccurrenceOf("=", false, false).trim() == key) return t.fromFirstOccurrenceOf("=", false, false).getFloatValue();
+        return def;
+    }
+    void hbMod(HardKickProcessor& pr, int slot, int src, int dst, float amt)
+    {
+        const juce::String p = "mm" + juce::String(slot) + "_";
+        pr.setParamReal((p + "src").toRawUTF8(), (float) src); pr.setParamReal((p + "dst").toRawUTF8(), (float) dst); pr.setParamReal((p + "amt").toRawUTF8(), amt);
+    }
+    int gFxA = 0, gMm = 11;   // ranuras FX Auto y de la matriz ya usadas por las ayudas de movimiento (la matriz 1-11 la usa applyHeadBody)
+    bool gNoiseIn = false;
+    bool gToneUsed = false, gToneIn = false, gEoUsed = false; float gEoLv = 0.f;   // gToneUsed: el preset lleva "tono" de cola (Osc 2); gToneIn: ese tono entra en el clipper del cuerpo
+    bool gUcSingle = false;   // true: el unico clipper del cuerpo tambien se desactiva (el cuerpo ya viene saturado de otros efectos)
+    float gRoundDrv = 0.f, gRoundSoft = 0.f, gUcEnd = 1.f, gUcEnd2 = 1.f, gUcT0 = 0.3f, gUcT1 = 0.5f;   // gUc*: el primer clipper del cuerpo se desactiva despacio (de gUcT0 a gUcT1 s, hasta ese nivel de mezcla) = la cola se redondea sola como la de la referencia   // cuerpo "redondeado": ganancia por pasada del clipper (dB) y suavidad; 0 = clip duro de siempre   // el ruido de la cola entra en el clipper del cuerpo (flancos sucios)
+    float gBdSec = 0.1f, gFinDrv = -1.f, gFinCeil = 0.f;   // clip final propio del preset (gFinDrv > 0)
+       // instante (s) en que entra el cuerpo
+    bool gToneOn = false, gSubClean = false, gEnrich = false;   // gSubClean (modo "cuerpo aislado"): las distorsiones del cuerpo solo procesan el Osc 1; cabeza, click, ruido, el seno suave (Sub) y el tono de la cola (Osc 3) quedan limpios   // el "tono" de la cola (Osc 3) va limpio: las distorsiones del cuerpo no lo incluyen
+    void applyHeadBody(HardKickProcessor& pr, HB h)
+    {
+        gToneOn = false; gSubClean = false; gEnrich = false; gFxA = 0; gMm = 11; gFinDrv = -1.f; gFinCeil = 0.f; gNoiseIn = false; gRoundDrv = 0.f; gRoundSoft = 0.f; gUcEnd = 1.f; gUcEnd2 = 1.f; gUcSingle = false; gToneUsed = false; gToneIn = false; gEoUsed = false;
+        h.root = hbEnv("root", h.root); h.bLevel = hbEnv("bLevel", h.bLevel); h.bPe = hbEnv("bPe", h.bPe); h.bPeTime = hbEnv("bPeTime", h.bPeTime); h.aDec = hbEnv("aDec", h.aDec); h.aCurve = hbEnv("aCurve", h.aCurve); h.aHold = hbEnv("aHold", h.aHold);
+        h.bDelay = hbEnv("bDelay", h.bDelay); h.subLv = hbEnv("subLv", h.subLv); gBdSec = h.bDelay * 0.001f;
+        h.dip = hbEnv("dip", h.dip); h.dipMs = hbEnv("dipMs", h.dipMs); h.hSemi = hbEnv("hSemi", h.hSemi); h.hAmt = hbEnv("hAmt", h.hAmt); h.hHold = hbEnv("hHold", h.hHold); h.hDec = hbEnv("hDec", h.hDec);
+        h.hCurve = hbEnv("hCurve", h.hCurve); h.hFm = hbEnv("hFm", h.hFm); h.hPf = hbEnv("hPf", h.hPf); h.hPos = hbEnv("hPos", h.hPos); h.click = hbEnv("click", h.click); h.clickF = hbEnv("clickF", h.clickF);
+        h.clickDec = hbEnv("clickDec", h.clickDec); h.noise = hbEnv("noise", h.noise); h.nHold = hbEnv("nHold", h.nHold); h.nDec = hbEnv("nDec", h.nDec); h.nHp = hbEnv("nHp", h.nHp);
+        h.eoLevel = hbEnv("eoLevel", h.eoLevel); h.eoSemi = hbEnv("eoSemi", h.eoSemi); h.eoRate = hbEnv("eoRate", h.eoRate); h.eoShape = hbEnv("eoShape", h.eoShape); h.eoFade = hbEnv("eoFade", h.eoFade);
+        h.pwmBase = hbEnv("pwmBase", h.pwmBase); h.pwmDepth = hbEnv("pwmDepth", h.pwmDepth); h.pwmRate = hbEnv("pwmRate", h.pwmRate);
+        h.tnLevel = hbEnv("tnLevel", h.tnLevel); h.tnHarm = hbEnv("tnHarm", h.tnHarm); h.tnRate = hbEnv("tnRate", h.tnRate);
+        auto S = [&pr](const char* id, float v) { pr.setParamReal(id, v); };
+        S("g_root", h.root); S("pe_amt", h.bPe); S("pe_time", h.bPeTime); S("a_dec", h.aDec); S("a_curve", h.aCurve); S("a_att", 0.3f); S("a_hold", h.aHold);
+        S("o1_level", h.bLevel);
+        if (h.bDelay > 0.5f)
+        {   // el cuerpo entra de golpe a los bDelay ms (fase alineada con el seno suave de la cabeza)
+            const float f0 = 440.f * std::exp2((h.root - 69.f) / 12.f), cyc = f0 * h.bDelay * 0.001f;
+            S("o1_delay", h.bDelay); S("o1_phase", 360.f * (cyc - std::floor(cyc)));
+        }
+        gSubClean = true;   // cuerpo aislado: ver gSubClean
+        if (h.subLv > 0.f)
+        {
+            S("s_on", 1); S("s_oct", 0); S("s_wave", 0); S("s_pe", 0);
+            if (gSubClean && h.bDelay > 0.5f)
+            {   // el seno suave solo suena bajo la cabeza: Env 3 lo mantiene hasta que entra el cuerpo y lo apaga (si siguiera, curvaria las crestas planas de la cuadrada)
+                S("s_level", 0); S("e3_a", 0); S("e3_h", std::max(0.f, h.bDelay - hbEnv("subEnd", 6.f))); S("e3_d", hbEnv("subFade", 5.f)); S("e3_curve", -0.3f); S("e3_s", 0);
+                hbMod(pr, 3, hk::S_Env1 + 2, hk::D_Sub, h.subLv);
+            }
+            else S("s_level", h.subLv);
+        }
+        if (h.hAmt > 0.01f)
+        {
+            const bool tone = h.tnLevel > 0.005f;   // el mismo Osc 2 hace de cabeza (baja deslizando por la envolvente de pitch) y del "tono" de la cola (armonico tnHarm del cuerpo, ~440 Hz) que sube y baja con un LFO de un solo ciclo
+            const float hs = tone ? 12.f * std::log2(std::max(1.f, h.tnHarm)) : h.hSemi;
+            const int oct = juce::jlimit(0, 4, (int) (hs / 12.f)); const float rem = hs - (float) oct * 12.f; const int semi = (int) std::floor(rem);
+            S("o2_on", 1); S("o2_level", 0); S("o2_oct", (float) oct); S("o2_semi", (float) semi); S("o2_fine", (rem - (float) semi) * 100.f); S("o2_pe", tone ? 1.f : h.hPf); S("o2_pos", h.hPos);
+            if (tone)
+            {
+                {   // el tono de la cola nace en silencio justo cuando entra el cuerpo (el valle del seno unipolar cae en bDelay) y sube hasta su maximo medio ciclo despues, como en el kick de referencia (-35 dB a los 100-200 ms, maximo a los ~400 ms); LFO en bucle (Trigger)
+                    const float ph = 0.75f - h.tnRate * std::max(0.f, h.bDelay) * 0.001f + hbEnv("tnPh", 0.f);
+                    S("l4_shape", 0); S("l4_rate", h.tnRate); S("l4_mode", 0); S("l4_uni", 1); S("l4_fade", 0); S("l4_smooth", 0); S("l4_phase", ph - std::floor(ph));
+                }
+                hbMod(pr, 7, hk::S_Lfo1 + 3, hk::D_OscBase + hk::OD_N * 1 + hk::OD_Level, h.tnLevel); gToneUsed = true;
+            }
+            if (h.hFm > 0.01f) { S("o2_w1m", hk::W_FM); S("o2_w1a", h.hFm); S("o2_fmsrc", 0); S("o2_fmratio", 1.f); }
+            S("e1_a", 0); S("e1_h", h.hHold); S("e1_d", h.hDec); S("e1_curve", h.hCurve); S("e1_s", 0);
+            hbMod(pr, 1, hk::S_Env1, hk::D_OscBase + hk::OD_N * 1 + hk::OD_Level, h.hAmt);
+        }
+        if (h.pwmBase > 0.005f || h.pwmDepth > 0.005f)
+        {
+            const int m1 = (int) hbEnv("pwmM1", (float) hk::W_BendP), m2 = (int) hbEnv("pwmM2", (float) hk::W_BendM);   // dos torceduras opuestas, cada una activa en un semiciclo del LFO = ancho de pulso que oscila a los dos lados del 50 %
+            S("o1_w1m", (float) m1); S("o1_w1a", h.pwmBase); S("o1_w2m", (float) m2); S("o1_w2a", h.pwmBase);
+            S("l5_shape", 0); S("l5_rate", h.pwmRate); S("l5_mode", 0); S("l5_uni", 0); S("l5_fade", 0); S("l5_smooth", 0); S("l5_phase", 0.f);
+            hbMod(pr, 8, hk::S_Lfo1 + 4, hk::D_OscBase + hk::OD_W1, h.pwmDepth);
+            hbMod(pr, 9, hk::S_Lfo1 + 4, hk::D_OscBase + hk::OD_W2, -h.pwmDepth);
+        }
+        if (h.eoLevel > 0.005f)
+        {
+            gEnrich = true;
+            const int semi = (int) std::floor(h.eoSemi);
+            S("o3_on", 1); S("o3_level", 0); S("o3_oct", 0); S("o3_semi", (float) semi); S("o3_fine", (h.eoSemi - (float) semi) * 100.f); S("o3_pe", 1); S("o3_pos", 0);
+            if (h.bDelay > 0.5f) S("o3_delay", h.bDelay);
+            S("l3_shape", h.eoShape); S("l3_rate", h.eoRate); S("l3_mode", 0); S("l3_uni", 1); S("l3_fade", h.eoFade); S("l3_smooth", 0); S("l3_phase", 0.75f);
+            hbMod(pr, 4, hk::S_Lfo1 + 2, hk::D_OscBase + hk::OD_N * 2 + hk::OD_Level, h.eoLevel); gEoUsed = true; gEoLv = h.eoLevel;
+        }
+        if (h.dip > 0.01f)
+        { S("e3_a", 0); S("e3_h", h.dipMs); S("e3_d", 8); S("e3_curve", -0.4f); S("e3_s", 0); hbMod(pr, 3, hk::S_Env1 + 2, hk::D_OscBase + hk::OD_Level, -h.dip); }
+        S("t_on", 1); S("t_type", (float) h.clickType); S("t_level", h.click); S("t_freq", h.clickF); S("t_dec", h.clickDec);
+        if (h.noise > 0.01f)
+        {
+            S("n_on", 1); S("n_level", 0); S("n_dec", 3000); S("n_hp", h.nHp); S("n_width", 0.8f);
+            S("e2_a", 0); S("e2_h", h.nHold); S("e2_d", h.nDec); S("e2_curve", -0.5f); S("e2_s", 0);
+            hbMod(pr, 2, hk::S_Env1 + 1, hk::D_Noise, h.noise);
+        }
+    }
+    std::shared_ptr<hk::FxUnit> hbMb(HardKickProcessor& pr, float xo, float lo, float mid, float hi, int type = 0, float lvLo = 0.f)
+    {
+        auto u = pr.fx.add(hk::FX_MbDist); u->set(0, hbEnv("mbXo", xo)); u->set(1, hbEnv("mbXo2", 2500.f)); u->set(2, hbEnv("mbLo", lo)); u->set(3, hbEnv("mbMid", mid)); u->set(4, hbEnv("mbHi", hi)); u->set(8, hbEnv("mbType", (float) type)); u->set(5, hbEnv("mbLv", lvLo)); if (gToneOn || gSubClean) u->srcMask.store(gSubClean ? (gEnrich ? 1 | 4 : 1) : (63 & ~16 & ~4)); return u;
+    }
+    // pone un efecto "solo activo desde que entra el cuerpo" (curva de actividad: 0 antes, 1 despues) y le suma fuentes a su mascara: asi el ruido/tono de la cola entra en el efecto y la cabeza pasa sin tocar
+    template <class U> void hbGateIn(U c, int bits)
+    {
+        c->srcMask.store(c->srcMask.load() | bits); c->envOn.store(true); c->envTime.store(1000.f);
+        c->envCurve.fromString("0 0 0;" + juce::String(std::max(0.f, gBdSec - 0.003f), 5) + " 0 0;" + juce::String(gBdSec, 5) + " 1 0;1 1 0");
+    }
+    // curva de actividad de un efecto (distorsion, clipper...) que lo va desactivando de t0 a t1 s hasta el nivel "end" (1 = activo, 0 = pasa sin tocar); gated: ademas empieza apagado hasta que entra el cuerpo
+    template <class U> void hbUcCurve(U c, float end, float t0, float t1, bool gated)
+    {
+        c->envOn.store(true); c->envTime.store(1000.f);
+        juce::String cs = gated ? "0 0 0;" + juce::String(std::max(0.f, gBdSec - 0.003f), 5) + " 0 0;" + juce::String(gBdSec, 5) + " 1 0;" : juce::String("0 1 0;");
+        const float b = std::max(t1, t0 + 0.01f);
+        for (int q = 1; q <= 8; ++q) { const float f = (float) q / 8.f; cs << juce::String(t0 + (b - t0) * f, 5) << " " << 1.f - (1.f - end) * (0.5f - 0.5f * std::cos(3.14159265f * f)) << " 0;"; }
+        c->envCurve.fromString(cs + "1 " + juce::String(end) + " 0");
+    }
+    void hbClip(HardKickProcessor& pr, float drive, float soft = 0.f, float ceil = -1.f, int os = 0, float mix = 1.f, int ucPass = 0)
+    { auto c = pr.fx.add(hk::FX_Clip); c->set(0, hbEnv("clipDrv", drive)); c->set(1, ceil); c->set(2, hbEnv("clipSoft", soft)); c->set(3, hbEnv("clipOs", (float) os)); c->set(4, mix); if (gToneOn || gSubClean) c->srcMask.store(gSubClean ? (gEnrich ? 1 | 4 : 1) : (63 & ~16 & ~4));
+      if (gSubClean && (hbEnv("toneIn", gToneIn ? 1.f : 0.f) > 0.5f || gNoiseIn))
+      {   // el tono de la cola (Osc 2) entra TAMBIEN en el clipper del cuerpo, pero solo desde que entra el cuerpo (curva de actividad del efecto): sus ciclos desplazan los flancos de la cuadrada (flancos "sucios" con techos planos, como el kick de referencia) en vez de rizar los techos; la cabeza (Osc 2 antes) pasa sin tocar
+          c->srcMask.store(c->srcMask.load() | (hbEnv("toneIn", gToneIn ? 1.f : 0.f) > 0.5f ? 2 : 0) | (gNoiseIn ? 8 : 0)); c->envOn.store(true); c->envTime.store(1000.f);
+          juce::String cs = "0 0 0;" + juce::String(std::max(0.f, gBdSec - 0.003f), 5) + " 0 0;" + juce::String(gBdSec, 5) + " 1 0;";
+          const float gW = hbEnv("gWet", 1.f);   // <1: en el "hueco" el clipper se desactiva poco a poco (la cuadrada vuelve a ser seno + tono: niveles intermedios, como en la referencia)
+          if (gW < 0.999f)
+          {
+              const float a = hbEnv("gapT0", 0.34f), m = hbEnv("gapTm", 0.46f), b = hbEnv("gapT1", 0.62f);
+              for (int q = 1; q <= 6; ++q) { const float f = (float) q / 6.f; cs << juce::String(a + (m - a) * f, 5) << " " << 1.f - (1.f - gW) * (0.5f - 0.5f * std::cos(3.14159265f * f)) << " 0;"; }
+              for (int q = 1; q <= 6; ++q) { const float f = (float) q / 6.f; cs << juce::String(m + (b - m) * f, 5) << " " << 1.f - (1.f - gW) * (0.5f + 0.5f * std::cos(3.14159265f * f)) << " 0;"; }
+          }
+          const float uc = ucPass == 1 ? gUcEnd : ucPass == 2 ? gUcEnd2 : 1.f;   // desactivacion lenta del primer clipper: la cola pasa de cuadrada (2 pasadas) a redonda (1 pasada) sin perder nivel
+          if (uc < 0.999f && gW >= 0.999f)
+          {
+              const float a = gUcT0, b = std::max(gUcT1, gUcT0 + 0.01f);
+              for (int q = 1; q <= 8; ++q) { const float f = (float) q / 8.f; cs << juce::String(a + (b - a) * f, 5) << " " << 1.f - (1.f - uc) * (0.5f - 0.5f * std::cos(3.14159265f * f)) << " 0;"; }
+              c->envCurve.fromString(cs + "1 " + juce::String(uc) + " 0");
+          }
+          else c->envCurve.fromString(cs + "1 1 0");
+      } }
+    // clipper final sobre TODO (cabeza, tono, ruido) con el techo en 0 dB (el cuerpo ya esta recortado a -1 dB): recorta solo las "agujas" que dejan los EQ que suben agudos justo despues de cada flanco (en el kick de referencia no hay ninguna, maximo = plataforma) y el tono que cabalga por encima; los techos planos siguen siendo el 16-28 % de la cola (32 % en el kick de referencia)
+    void hbFinal(HardKickProcessor& pr, float drive = 6.f, float soft = 0.f)
+    { float ce = 0.f; if (gFinDrv > 0.f) { drive = gFinDrv; ce = gFinCeil; } drive = hbEnv("finDrv", drive); if (drive <= 0.f) return; auto c = pr.fx.add(hk::FX_Clip); c->set(0, drive); c->set(1, hbEnv("finCeil", ce)); c->set(2, hbEnv("finSoft", soft)); c->set(3, 0.f); c->set(4, hbEnv("finMix", 1.f)); c->srcMask.store(63); }
+    // clip paralelo sobre todo (despues del convolver): devuelve el "crunch" agudo que el convolver se come, sin aplastar la cola (mezcla baja)
+    void hbCrunch(HardKickProcessor& pr, float mix, float drive = 30.f)
+    { mix = hbEnv("crMix", mix); if (mix <= 0.f) return; auto c = pr.fx.add(hk::FX_Clip); c->set(0, hbEnv("crDrv", drive)); c->set(1, -3.f); c->set(2, 0.f); c->set(3, 0.f); c->set(4, mix); c->srcMask.store(63); }
+    // ---- movimiento en el tiempo: parametros de FX moduladas por LFO de una sola pasada con curva dibujada (se asigna el parametro a una ranura FX Auto y un LFO la mueve)
+    static float eqFreqNorm(float f) { const float x = (juce::jlimit(20.f, 20000.f, f) - 20.f) / 19980.f, sk = std::log(0.5f) / std::log((1000.f - 20.f) / 19980.f); return std::pow(x, sk); }   // inversa del mapeo del knob Freq del EQ (20-20000 Hz, centro 1000)
+    // curva de un LFO personalizado, de un ciclo (len s). pts = (tiempo s, valor 0..1) en orden; antes y despues se mantiene el primer/ultimo valor
+    void hbCurveLfo(HardKickProcessor& pr, int lfo, const std::vector<std::pair<float, float>>& pts, float len = 1.6f)
+    {
+        juce::String c; auto pt = [&](float t, float y) { c << juce::String(juce::jlimit(0.f, 1.f, t / len), 5) << " " << y << " 0;"; };
+        pt(0.f, pts.front().second); for (auto& q : pts) pt(q.first, q.second); pt(len, pts.back().second);
+        pr.shared.lfoCurve[lfo].fromString(c);
+        const juce::String l = "l" + juce::String(lfo + 1) + "_";
+        pr.setParamReal((l + "shape").toRawUTF8(), 6.f); pr.setParamReal((l + "rate").toRawUTF8(), 1.f / len); pr.setParamReal((l + "mode").toRawUTF8(), 2.f); pr.setParamReal((l + "uni").toRawUTF8(), 1.f);
+        pr.setParamReal((l + "fade").toRawUTF8(), 0.f); pr.setParamReal((l + "smooth").toRawUTF8(), 0.f); pr.setParamReal((l + "phase").toRawUTF8(), 0.f);
+    }
+    // asigna el parametro idx del FX a una ranura FX Auto libre (valor base base01 normalizado) y lo modula con la fuente src (cantidad amt, en unidades normalizadas)
+    bool hbAuto(HardKickProcessor& pr, const std::shared_ptr<hk::FxUnit>& u, int idx, float base01, int src, float amt)
+    {
+        if (gFxA >= 8 || gMm >= 16) return false;
+        const int k = ++gFxA, m = ++gMm;
+        u->assign[idx].store(k); pr.setParamReal(("fxa" + juce::String(k)).toRawUTF8(), base01);
+        hbMod(pr, m, src, hk::D_FxA1 + k - 1, amt); return true;
+    }
+    // "hueco" suave del cuerpo en mitad de la cola (kick de referencia: el fundamental baja ~29 dB entre 0,35 y 0,58 s mientras sube el tono de 440 Hz).
+    // El techo de los clippers del cuerpo se asigna a FX Auto y un LFO de una sola pasada (coseno elevado) lo baja y lo devuelve.
+    void hbGap(HardKickProcessor& pr, float depth, float t0 = 0.34f, float tm = 0.46f, float t1 = 0.62f)
+    {
+        depth = hbEnv("gapD", depth); if (depth <= 0.f) return;
+        t0 = hbEnv("gapT0", t0); tm = hbEnv("gapTm", tm); t1 = hbEnv("gapT1", t1);
+        std::vector<std::shared_ptr<hk::FxUnit>> cl;
+        for (auto& u : pr.fx.snapshot()) if (u->type == hk::FX_Clip && (u->srcMask.load() & 1)) cl.push_back(u);
+        if (cl.empty() || gFxA >= 7 || gMm >= 15) return;
+        const int k = ++gFxA, m = ++gMm;
+        for (auto& u : cl) u->assign[1].store(k);                    // techo de cada clipper del cuerpo (-1 dB, rango -24..0 dB)
+        pr.setParamReal(("fxa" + juce::String(k)).toRawUTF8(), 23.f / 24.f);
+        std::vector<std::pair<float, float>> pts { { 0.f, 0.f }, { t0, 0.f } };
+        for (int q = 1; q <= 6; ++q) { const float f = (float) q / 6.f; pts.push_back({ t0 + (tm - t0) * f, 0.5f - 0.5f * std::cos(3.14159265f * f) }); }
+        for (int q = 1; q <= 6; ++q) { const float f = (float) q / 6.f; pts.push_back({ tm + (t1 - tm) * f, 0.5f + 0.5f * std::cos(3.14159265f * f) }); }
+        hbCurveLfo(pr, 0, pts);
+        hbMod(pr, m, hk::S_Lfo1, hk::D_FxA1 + k - 1, -depth);
+    }
+    // el "hueco" del kick de referencia es solo del fundamental (los armonicos siguen: 2-6 kHz no baja): campana estrecha sobre el fundamental del cuerpo (root = nota MIDI) con ganancia dibujada que baja y vuelve; va tras los clippers
+    void hbFundCut(HardKickProcessor& pr, float rootMidi, float depthDb, float t0 = 0.34f, float tm = 0.46f, float t1 = 0.62f)
+    {
+        depthDb = hbEnv("cutDb", depthDb); if (depthDb <= 0.05f || gFxA >= 7 || gMm >= 15) return;
+        t0 = hbEnv("cutT0", t0); tm = hbEnv("cutTm", tm); t1 = hbEnv("cutT1", t1);
+        auto u = pr.fx.add(hk::FX_EQ);
+        const float hz = 440.f * std::exp2((rootMidi - 69.f) / 12.f);
+        u->set(24, 1.f); u->set(25, 0.f); u->set(26, hbEnv("cutHz", hz)); u->set(27, 0.f); u->set(28, hbEnv("cutQ", 0.9f)); u->set(29, 0.f);
+        auto gn = [](float db) { return (juce::jlimit(-24.f, 24.f, db) + 24.f) / 48.f; };
+        std::vector<std::pair<float, float>> pts { { 0.f, gn(0.f) }, { t0, gn(0.f) } };
+        for (int q = 1; q <= 6; ++q) { const float f = (float) q / 6.f; pts.push_back({ t0 + (tm - t0) * f, gn(-depthDb * (0.5f - 0.5f * std::cos(3.14159265f * f))) }); }
+        for (int q = 1; q <= 6; ++q) { const float f = (float) q / 6.f; pts.push_back({ tm + (t1 - tm) * f, gn(-depthDb * (0.5f + 0.5f * std::cos(3.14159265f * f))) }); }
+        hbCurveLfo(pr, 7, pts);
+        hbAuto(pr, u, 27, 0.f, hk::S_Lfo1 + 7, 1.f);
+    }
+    // EQ en movimiento: (1) paso-bajo de 24 dB que arranca cerrado al entrar el cuerpo y se abre con una curva dibujada (en el kick de referencia la cola empieza limpia y los agudos suben ~19 dB hasta los 0,4-0,6 s);
+    // (2) campana a la altura del tono de cola cuya ganancia sube con el mismo LFO del tono (el swell de la banda media: +18 dB en la referencia)
+    void hbMove(HardKickProcessor& pr, float t0, float f0 = 1300.f, float tEnd = 0.27f, float bellDb = 5.f, float bellHz = 470.f)
+    {
+        const float sw = hbEnv("swp", 1.f); if (sw <= 0.f || gFxA > 6 || gMm > 13) return;
+        t0 = hbEnv("swT0", t0); f0 = hbEnv("swF0", f0); tEnd = hbEnv("swT1", tEnd); bellDb = hbEnv("bellDb", bellDb);
+        auto u = pr.fx.add(hk::FX_EQ);
+        if (bellDb > 0.05f)
+        {   // banda 7: campana cuya ganancia sigue una curva dibujada: hueco al entrar el cuerpo (la banda media arranca baja en el kick de referencia) y subida hasta el swell
+            u->set(36, 1.f); u->set(37, 0.f); u->set(38, bellHz); u->set(39, 0.f); u->set(40, 2.f); u->set(41, 0.f);
+            auto gn = [](float db) { return (juce::jlimit(-24.f, 24.f, db) + 24.f) / 48.f; };   // ganancia -24..24 dB -> 0..1
+            const float dip = hbEnv("bellDip", -8.f);
+            std::vector<std::pair<float, float>> pts { { 0.f, gn(0.f) }, { std::max(0.f, t0 - 0.002f), gn(0.f) }, { t0, gn(dip) }, { t0 + 0.10f, gn(dip * 0.6f) }, { t0 + 0.20f, gn(dip * 0.1f) },
+                                                         { t0 + 0.32f, gn(bellDb) }, { t0 + 0.45f, gn(bellDb * 0.8f) }, { t0 + 0.62f, gn(bellDb * hbEnv("bellTail", 0.8f)) }, { t0 + 0.85f, gn(0.f) } };
+            hbCurveLfo(pr, 5, pts);
+            hbAuto(pr, u, 39, 0.f, hk::S_Lfo1 + 5, 1.f);
+        }
+        const float brDb = hbEnv("brDb", 5.f);
+        if (brDb > 0.05f && gFxA <= 7 && gMm <= 14)
+        {   // banda 6: campana ancha en 3,5 kHz cuya ganancia sube despacio con una curva dibujada: la cola de la referencia sigue brillando mas (+5 dB en 2-6 kHz entre 0,25 y 0,65 s)
+            u->set(30, 1.f); u->set(31, 0.f); u->set(32, hbEnv("brHz", 3500.f)); u->set(33, 0.f); u->set(34, 0.6f); u->set(35, 0.f);
+            auto gn = [](float db) { return (juce::jlimit(-24.f, 24.f, db) + 24.f) / 48.f; };
+            std::vector<std::pair<float, float>> pts { { 0.f, gn(0.f) }, { t0 + 0.10f, gn(0.f) }, { t0 + 0.45f, gn(brDb) }, { t0 + 0.85f, gn(brDb) } };
+            hbCurveLfo(pr, 6, pts);
+            hbAuto(pr, u, 33, 0.f, hk::S_Lfo1 + 6, 1.f);
+        }
+        {   // banda 8: paso-bajo 24 dB con la frecuencia dibujada
+            u->set(42, 1.f); u->set(43, 8.f); u->set(44, 20000.f); u->set(45, 0.f); u->set(46, 0.71f); u->set(47, 0.f);
+            std::vector<std::pair<float, float>> pts { { 0.f, 1.f }, { std::max(0.f, t0 - 0.002f), 1.f } };
+            const float fEnd = 20000.f; const int N = 14;
+            for (int q = 0; q <= N; ++q) { const float f = (float) q / (float) N; pts.push_back({ t0 + (tEnd - t0) * f, eqFreqNorm(f0 * std::pow(fEnd / f0, f)) }); }
+            hbCurveLfo(pr, 1, pts);
+            hbAuto(pr, u, 44, 0.f, hk::S_Lfo1 + 1, 1.f);                      // el valor normalizado de la curva ES la posicion del knob de frecuencia
+        }
+    }
+    // flancos redondeados como los del kick de referencia (tardan ~2,8 ms en subir; con el clip duro de 28 dB x2 tardaban 1,4 ms y la onda salia "cuadrada"): menos ganancia por pasada + suavidad; el ruido de la cola ensucia entonces mas los flancos
+    // toneLv > 0: el tono de la cola (Osc 2) entra tambien en el clipper, con ese nivel bajo: los techos quedan planos y el tono solo mueve los flancos (sumado despues rizaba los techos); a nivel alto el clipper lo convertia en ruido
+    void hbRound(HardKickProcessor& pr, float drive = 7.5f, float soft = 0.3f, float toneLv = 0.f, float eoCap = 0.3f, float uc1 = 1.f, float uc2 = 1.f, float ucT0 = 0.3f, float ucT1 = 0.5f)
+    {
+        gRoundDrv = hbEnv("rdDrv", drive); gRoundSoft = hbEnv("rdSoft", soft);
+        gUcEnd = hbEnv("ucEnd", uc1); gUcEnd2 = hbEnv("ucEnd2", uc2); gUcT0 = hbEnv("ucT0", ucT0); gUcT1 = hbEnv("ucT1", ucT1);   // uc1/uc2 < 1: el clipper 1/2 del cuerpo se va desactivando de ucT0 a ucT1 s (la cola se redondea sola, como la de la referencia, y el nivel casi no baja porque el otro clipper sigue recortando)
+        // con menos ganancia en el clipper el batido del Osc 3 (+3 st) a todo nivel hacia que unos ciclos saturaran y otros no (ciclos de formas distintas): nivel maximo eoCap para que todos los ciclos sean parecidos, como en la referencia
+        if (gEoUsed && eoCap > 0.f && gEoLv > hbEnv("rdEo", eoCap)) hbMod(pr, 4, hk::S_Lfo1 + 2, hk::D_OscBase + hk::OD_N * 2 + hk::OD_Level, hbEnv("rdEo", eoCap));
+        if (toneLv > 0.f && gToneUsed) { gToneIn = true; gFinDrv = 0.01f; gFinCeil = -1.f; /* el techo a -1 dB recorta los picos finos que deja el tono en el clipper */ hbMod(pr, 7, hk::S_Lfo1 + 3, hk::D_OscBase + hk::OD_N * 1 + hk::OD_Level, hbEnv("tnIn", toneLv)); }
+    }
+    // ruido agudo (el del impacto, filtrado >3 kHz) de bajo nivel DENTRO de los clippers del cuerpo desde que entra el cuerpo: solo se nota en los cruces por cero, donde ensucia los flancos de la cuadrada (techos limpios, flancos "con grano" como el kick de referencia) y sube los agudos de la cola
+    void hbTailNoise(HardKickProcessor& pr, float level = 0.f)
+    {
+        level = hbEnv("tnz", level); if (level <= 0.f || gMm >= 16) return;
+        gNoiseIn = true;
+        const float t0 = gBdSec;
+        std::vector<std::pair<float, float>> pts { { 0.f, 0.f }, { std::max(0.f, t0 - 0.004f), 0.f }, { t0, 1.f }, { 0.60f, 1.f }, { 0.85f, 0.5f }, { 1.1f, 0.f }, { 1.3f, 0.f } };
+        hbCurveLfo(pr, 8, pts);
+        hbMod(pr, ++gMm, hk::S_Lfo9, hk::D_Noise, level);
+    }
+    // tono de la cola con la curva medida en el kick de referencia (400-480 Hz: sube de 0,15 a 0,42 s, se mantiene hasta ~0,7 s y se apaga despacio); sustituye al LFO de un ciclo (LFO 4) del tono
+    void hbToneCurve(HardKickProcessor& pr, float scale = 1.f)
+    {
+        scale = hbEnv("tcS", scale * 1.1f); if (scale <= 0.f) return;
+        const float v[][2] = { { 0.f, 0.f }, { 0.10f, 0.02f }, { 0.18f, 0.08f }, { 0.24f, 0.18f }, { 0.30f, 0.27f }, { 0.36f, 0.42f }, { 0.42f, 0.78f }, { 0.50f, 0.75f }, { 0.60f, 0.62f }, { 0.67f, 0.68f }, { 0.73f, 0.42f }, { 0.84f, 0.26f }, { 1.0f, 0.1f }, { 1.3f, 0.f } };
+        std::vector<std::pair<float, float>> pts; for (auto& q : v) pts.push_back({ q[0], juce::jlimit(0.f, 1.f, q[1] * scale) });
+        hbCurveLfo(pr, 3, pts);
+    }
+    // EQ de dos bandas (campana) para esculpir los armonicos graves del cuerpo ya saturado (ver el analisis del kick de referencia: los armonicos 3, 5 y 7 estan 6-12 dB por debajo de los de una onda cuadrada)
+    void hbEq(HardKickProcessor& pr, float f1, float g1, float q1, float f2 = 0.f, float g2 = 0.f, float q2 = 1.f)
+    {
+        auto e = pr.fx.add(hk::FX_EQ); e->set(14, hbEnv("eqF", f1)); e->set(15, hbEnv("eqG", g1)); e->set(16, hbEnv("eqQ", q1));
+        if (hbEnv("eq2G", g2) != 0.f) { e->set(20, hbEnv("eq2F", f2)); e->set(21, hbEnv("eq2G", g2)); e->set(22, hbEnv("eq2Q", q2)); }
+    }
+    // valores base de los presets "crudos" (receta medida sobre el kick de referencia): seno suave bajo la cabeza, cabeza tonal + click + ruido limpios y tono de cola
+    HB rawHB() { HB h; h.subLv = 0.35f; h.hAmt = 0.6f; h.hFm = 0.2f; h.click = 0.6f; h.noise = 0.6f; h.eoLevel = 0.9f; h.tnLevel = 0.9f; h.pwmBase = 0.f; h.pwmDepth = 0.25f; h.pwmRate = 6.f; return h; }
+    // cuerpo: clipper(s) SOLO sobre el Osc 1 (sin sobremuestreo = el "hash" de aliasing del kick de referencia); drive 36 dB x2 = cuadrada, drive bajo + soft 1 = tanh redondo
+    void hbBody(HardKickProcessor& pr, float drive = 36.f, float soft = 0.f, int os = 0, int passes = 2, float mix = 1.f)
+    {
+        if (drive >= 30.f && gRoundDrv > 0.f) { drive = gRoundDrv; soft = std::max(soft, gRoundSoft); }
+        else if (drive >= 30.f) drive *= 0.78f;   // un poco menos de clip en el cuerpo (36 -> 28 dB por pasada): bordes algo menos afilados, el crunch alto baja 1-2 dB
+        mix = hbEnv("clipMix", mix); if (mix < 0.999f) passes = 1;   // con mezcla seco/clip solo un clipper (otro lo volveria a aplastar a cuadrada)
+        const float bias = hbEnv("asym", 0.f);   // (opcional) asimetria antes del clip: los armonicos pares ya salen de la intermodulacion del oscilador +3 st; el DC del Dist dejaria una cola tras las puertas
+        if (bias > 0.f && passes > 0) { auto d = pr.fx.add(hk::FX_Dist); d->set(0, 0.f); d->set(1, 0.f); d->set(2, bias); d->set(4, 0.f); d->set(5, 1.f); d->set(6, 0.f); d->srcMask.store(gEnrich ? 1 | 4 : 1); }
+        for (int i = 0; i < passes; ++i) hbClip(pr, drive, soft, -1.f, os, mix, passes >= 2 ? (i == 0 ? 1 : i == 1 ? 2 : 0) : (gUcSingle ? 1 : 0));
+    }
 }
 
 void HardKickProcessor::applyFactoryPreset(int idx)
 {
-    if (idx >= kNumBasePresets && idx < kNumBasePresets + (int) std::size(kPresetVariants))
-    {
-        const auto& v = kPresetVariants[idx - kNumBasePresets];
-        applyFactoryPreset(v.base);
-        const float r0 = *apvts.getRawParameterValue("g_root"), r1 = r0 + v.rootDelta;
-        const float f0 = 440.f * std::exp2((r0 - 69.f) / 12.f), f1 = 440.f * std::exp2((r1 - 69.f) / 12.f);
-        setParamReal("g_root", r1);
-        setParamReal("a_dec", *apvts.getRawParameterValue("a_dec") * v.decScale);
-        setParamReal("pe_time", *apvts.getRawParameterValue("pe_time") * v.peTimeScale);
-        setParamReal("pe_amt", *apvts.getRawParameterValue("pe_amt") * v.peAmtScale);
-        if (v.rootDelta != 0.f)   // reafinar los picos de EQ de la etapa de tono a la nueva nota
-            for (auto& u : fx.snapshot())
-                if (u->type == hk::FX_EQ && std::abs(u->get(8) - f0) < 0.5f && std::abs(u->get(14) - 3.f * f0) < 1.5f)
-                { u->set(8, f1); u->set(14, f1 * 3.f); u->set(20, f1 * 5.f); }
-        currentProgram = idx;
-        presetName = factoryPresetNames()[idx];
-        presetInfo = { juce::String(v.desc), "Any (set Root)", "150-160", "Factory" };
-        levelMatchPreset();
-        return;
-    }
+    idx = juce::jlimit(0, (int) std::size(kPublicPresets) - 1, idx);
+    applyInternalPreset(kPublicPresets[idx]);
+    currentProgram = idx;
+    presetName = factoryPresetNames()[idx];
+}
+
+void HardKickProcessor::applyInternalPreset(int idx)
+{
     resetToDefaults();
     if (idx >= 1) setParamReal("t_on", 1.f);   // los presets de fabrica llevan transient (el Init arranca solo con Osc 1)
     currentProgram = idx;
-    presetName = factoryPresetNames()[juce::jlimit(0, factoryPresetNames().size() - 1, idx)];
-    presetInfo = { factoryPresetDesc(idx), idx == 0 ? juce::String() : "Any (set Root)", idx == 0 ? juce::String() : "150-160", "Factory" };
+    presetName = allPresetNames()[juce::jlimit(0, allPresetNames().size() - 1, idx)];
+    presetInfo = { internalPresetDesc(idx), idx == 0 ? juce::String() : "Any (set Root)", idx == 0 ? juce::String() : "150-160", "Factory" };
     auto S = [this](const char* id, float v) { setParamReal(id, v); };
     auto add = [this](int type, std::initializer_list<std::pair<int, float>> ps)
     { auto u = fx.add(type); for (auto& pr : ps) u->set(type == hk::FX_Punch ? hk::fxPunchToReverbIndex(pr.first) : type == hk::FX_OTT ? hk::fxOttToCompIndex(pr.first) : pr.first, pr.second); return u; };
@@ -518,11 +852,143 @@ void HardKickProcessor::applyFactoryPreset(int idx)
         case 32: // Tape Warm Kick
             S("g_root", 31); S("pe_amt", 42); S("pe_time", 100); S("a_dec", 600); S("a_curve", -0.3f); S("o1_level", 0.85f); S("t_level", 0.15f);
             P(hk::FX_Sat, 2); P(hk::FX_Comp, 4); P(hk::FX_Clip, 3); break;
+        case 33: // Clipped Raw Kick: modelado sobre un kick de referencia de hardstyle: cuerpo casi cuadrado (clipping simetrico muy fuerte, armonicos impares), pitch rapido,
+                 // caida de amplitud plana y corte, segunda onda con muchos armonicos y un transient en dos partes (chasquido de banda ancha + golpe tonal de 300-1000 Hz)
+            S("g_root", 29); S("pe_amt", 48); S("pe_time", 75); S("a_dec", 560); S("a_curve", 0.1f); S("a_att", 0.3f);
+            S("o1_level", 0.62f); S("o2_on", 1); S("o2_level", 0.33f); S("o2_pos", 0.63f);
+            S("t_type", 16); S("t_freq", 480); S("t_dec", 70); S("t_level", 0.32f);
+            S("n_on", 1); S("n_level", 0.06f); S("n_dec", 60); S("n_hp", 2500);
+            add(hk::FX_Dist, { { 0, 1 }, { 1, 30 }, { 3, 12500 }, { 5, 1 }, { 6, 1 }, { 7, -0.12f } });
+            add(hk::FX_Dist, { { 0, 0 }, { 1, 14 }, { 3, 14000 }, { 5, 1 }, { 6, 1 } });
+            add(hk::FX_Clip, { { 0, 20 }, { 1, -1.0f }, { 2, 0.f } });
+            break;
+
+        // ====================================================================================================== presets nuevos (cabeza + cuerpo, ver applyHeadBody)
+        case 34: // Rawstyle Reference Tail: la estructura del kick de referencia: cabeza de ~600 Hz, cuerpo en F1 con clipping duro que entra de golpe, tono a 440 Hz que crece en la cola
+        {
+            HB h = rawHB(); h.tnLevel = 1.1f; applyHeadBody(*this, h); gFinDrv = 3.f; gFinCeil = -1.5f; hbToneCurve(*this); hbRound(*this, 8.f, 0.3f, 0.f, 0.3f, 0.f, 0.25f, 0.3f, 0.55f); hbTailNoise(*this, 0.8f); hbBody(*this); hbFundCut(*this, h.root, 22.f); hbEq(*this, 300.f, -3.f, 0.7f); hbMove(*this, h.bDelay * 0.001f);
+            break;
+        }
+        case 35: // Rawstyle Screech Sweep: cabeza aguda con sync que se abre y un filtro screech que barre la cabeza (movimiento)
+        {
+            HB h = rawHB(); h.eoRate = 6; h.root = 30; h.hSemi = 52; h.hAmt = 0.5f; h.hHold = 70; h.hDec = 25; h.hFm = 0.03f; h.noise = 0.7f; h.nHp = 3000;
+            applyHeadBody(*this, h);
+            S("o2_w2m", hk::W_Sync); S("o2_w2a", 0.15f); hbMod(*this, 5, hk::S_Env1, hk::D_OscBase + hk::OD_N * 1 + hk::OD_W2, 0.45f);
+            if (hbEnv("noF1", 0.f) < 0.5f) { S("f1_on", 1); S("f1_type", hk::FT_ScreechBP); S("f1_cut", hbEnv("f1cut", 1400)); S("f1_res", hbEnv("f1res", 0.3f)); S("f1_mix", hbEnv("f1mix", 0.6f)); S("f1_src_o1", 0); S("f1_src_o2", 1); hbMod(*this, 6, hk::S_Env1, hk::D_F1Cut, hbEnv("f1mod", -0.1f)); }
+            hbToneCurve(*this, 0.95f); hbRound(*this, 7.5f, 0.3f, 0.15f, 0.25f, 0.f, 1.f); hbTailNoise(*this, 0.9f); hbBody(*this); hbFundCut(*this, h.root, 20.f); hbEq(*this, 300.f, -3.f, 0.7f); hbMove(*this, h.bDelay * 0.001f); P(hk::FX_EQ, 6);
+            break;
+        }
+        case 36: // Rawstyle Growl Head: cabeza larga con formante y FM que "gruñen" (LFO libre), cuerpo del kick de referencia
+        {
+            HB h = rawHB(); h.pwmDepth = 0.4f; h.pwmRate = 11; h.eoRate = 7.5f; h.root = 30; h.hSemi = 41; h.hAmt = 0.9f; h.hHold = 85; h.hDec = 25; h.hFm = 0.12f; h.noise = 0.4f; h.nHp = 2000;
+            applyHeadBody(*this, h);
+            S("l1_shape", 0); S("l1_rate", 11); S("l2_shape", 0); S("l2_rate", 6.5f);
+            hbMod(*this, 5, hk::S_Lfo1 + 1, hk::D_OscBase + hk::OD_N * 1 + hk::OD_W1, 0.05f);
+            S("f1_on", 1); S("f1_type", hk::FT_Formant); S("f1_cut", 700); S("f1_res", 0.6f); S("f1_mix", 0.7f); S("f1_src_o1", 0); S("f1_src_o2", 1); hbMod(*this, 6, hk::S_Lfo1, hk::D_F1Cut, 0.22f);
+            hbToneCurve(*this, 0.95f); hbRound(*this, 7.5f, 0.3f, 0.15f, 0.25f, 0.f, 1.f); hbTailNoise(*this, 0.9f); hbBody(*this); hbFundCut(*this, h.root, 20.f); hbEq(*this, 300.f, -3.f, 0.7f); hbMove(*this, h.bDelay * 0.001f);
+            break;
+        }
+        case 37: // Euphoric Punch Drop: gran caida de pitch (punch 150-300 Hz), saturacion tanh redondeada, cabeza corta, reverb al inicio y compresion
+        {
+            HB h = rawHB(); h.pwmDepth = 0.12f; h.eoSemi = 7; h.eoLevel = 0.6f; h.eoRate = 3; h.eoFade = 150; h.root = 31; h.bLevel = 0.9f; h.bPe = 30; h.bPeTime = 55; h.aDec = 800; h.aCurve = -0.2f; h.bDelay = 0; h.subLv = 0;
+            h.hSemi = 36; h.hAmt = 0.3f; h.hHold = 15; h.hDec = 40; h.hFm = 0.05f; h.click = 0.3f; h.clickF = 2600; h.noise = 0.1f; h.nHold = 25; h.nDec = 25; h.nHp = 1000; h.tnLevel = 0.4f; h.tnHarm = 8;
+            applyHeadBody(*this, h); hbRound(*this, 7.5f, 0.3f, 0.f, 0.f); hbTailNoise(*this, 0.5f); hbBody(*this); hbEq(*this, 300.f, -3.f, 0.7f); P(hk::FX_Reverb, 4);   // sin compresor "Punch Glue": su ataque de 20 ms deja pasar los primeros ms y baja la cola ~9 dB = un "golpe" entre el punch y el tail
+            break;
+        }
+        case 38: // Euphoric Lead Tail: cola larga y ancha con octava arriba (unison), convolver de cola de kick y dimension
+        {
+            HB h = rawHB(); h.pwmDepth = 0.1f; h.eoLevel = 0; h.root = 32; h.bLevel = 0.85f; h.bPe = 26; h.bPeTime = 70; h.aDec = 1200; h.aCurve = -0.15f; h.bDelay = 0; h.subLv = 0; h.tnLevel = 0;
+            h.hSemi = 36; h.hAmt = 0.4f; h.hHold = 25; h.hDec = 50; h.click = 0.45f; h.clickF = 2800; h.noise = 0.08f; h.nHold = 30; h.nDec = 30; h.nHp = 1000;
+            applyHeadBody(*this, h); gFinDrv = 0.01f; gFinCeil = -1.5f;   // el techo del clip final (-1,5 dB) recorta las agujas que dejan el convolver y el crunch en paralelo
+            S("o1_uni", 4); S("o1_det", 0.1f); S("o1_blend", 0.5f); S("o3_on", 1); S("o3_level", 0.16f); S("o3_oct", 1); S("o3_pe", 0.3f);
+            hbBody(*this, 30.f, 0.2f, 0, 1); hbEq(*this, 300.f, -3.f, 0.7f); P(hk::FX_Conv, 1); P(hk::FX_Hyper, 1); hbCrunch(*this, 0.4f, 36.f);
+            break;
+        }
+        case 39: // Hardcore Gabber Slam: caida de pitch muy rapida y profunda, hard clip + wavefold en el cuerpo, cuerpo corto
+        {
+            HB h = rawHB(); h.pwmDepth = 0.15f; h.pwmRate = 8; h.eoLevel = 0.5f; h.eoRate = 8; h.eoFade = 100; h.root = 34; h.bLevel = 0.95f; h.bPe = 40; h.bPeTime = 45; h.aDec = 420; h.aCurve = -0.35f; h.bDelay = 0; h.subLv = 0; h.hAmt = 0; h.click = 0.7f; h.clickF = 4500; h.clickDec = 3; h.noise = 0.15f; h.nHold = 20; h.nDec = 20; h.nHp = 1500; h.tnLevel = 0.12f;
+            applyHeadBody(*this, h);
+            { auto w = add(hk::FX_Dist, { { 0, 2 }, { 1, 14 }, { 5, 0.5f }, { 6, 1 } }); w->srcMask.store(1); }
+            hbRound(*this, 20.f, 0.2f, 0.f, 0.f); hbTailNoise(*this, 0.4f); hbBody(*this); hbEq(*this, 300.f, -3.f, 0.7f);
+            break;
+        }
+        case 40: // Frenchcore Crusher: caida larga, bitcrush y saturacion extrema en el cuerpo
+        {
+            HB h = rawHB(); h.pwmDepth = 0.35f; h.pwmRate = 9; h.eoSemi = 1; h.eoRate = 6; h.eoFade = 150; h.root = 31; h.bPe = 34; h.bPeTime = 90; h.aDec = 520; h.aCurve = -0.25f; h.bDelay = 0; h.subLv = 0; h.hSemi = 40; h.hAmt = 0.5f; h.hHold = 30; h.hDec = 30; h.click = 0.6f; h.noise = 0.2f; h.nHold = 40; h.nDec = 25; h.nHp = 1500; h.tnLevel = 0.5f;
+            applyHeadBody(*this, h);
+            { auto c = P(hk::FX_Crush, 2); c->srcMask.store(1); }
+            hbRound(*this, 20.f, 0.2f, 0.f, 0.f); hbTailNoise(*this, 0.4f); hbBody(*this); hbEq(*this, 300.f, -3.f, 0.7f);
+            break;
+        }
+        case 41: // Uptempo Industrial Clang: cabeza metalica (FM inarmonica), mucho ruido, cuerpo duro
+        {
+            HB h = rawHB(); h.pwmDepth = 0.3f; h.pwmRate = 12; h.eoSemi = 6; h.eoRate = 9; h.eoFade = 200; h.root = 31; h.bPe = 8; h.bPeTime = 50; h.aDec = 800; h.aCurve = 0.05f; h.hSemi = 50; h.hAmt = 0.6f; h.hFm = 0.14f; h.noise = 0.9f; h.nHp = 3000; h.nHold = 100;
+            applyHeadBody(*this, h); S("o2_fmratio", 1.41f);
+            hbToneCurve(*this, 1.45f); hbRound(*this, 7.5f, 0.3f, 0.15f, 0.25f, 0.4f, 1.f, 0.28f); hbTailNoise(*this, 0.9f); hbBody(*this); hbFundCut(*this, h.root, 20.f); hbEq(*this, 300.f, -3.f, 0.7f); hbMove(*this, h.bDelay * 0.001f, 1300.f, 0.27f, 10.f); P(hk::FX_EQ, 6);
+            break;
+        }
+        case 42: // Gated Rawstyle Chop: cuerpo que se corta en seco (hold + caida rapida)
+        {
+            HB h = rawHB(); h.root = 30; h.aDec = 40; h.aHold = 190; h.aCurve = -0.5f; h.hSemi = 46; h.hAmt = 0.5f; h.noise = 0.5f; h.tnLevel = 0.6f;
+            applyHeadBody(*this, h); hbBody(*this); hbEq(*this, 300.f, -3.f, 0.7f);
+            break;
+        }
+        case 43: // Hybrid Reverb Raw: reverb punch con cola cruda solo al inicio
+        {
+            HB h = rawHB(); h.root = 31; h.bPe = 12; h.bPeTime = 60; h.aDec = 900; h.aCurve = -0.05f; h.bDelay = 60; h.hHold = 35; h.nHold = 55; h.hSemi = 44; h.hAmt = 0.4f; h.noise = 0.4f;
+            applyHeadBody(*this, h); hbToneCurve(*this, 1.45f); hbRound(*this, 7.5f, 0.3f, 0.15f, 0.25f, 0.4f, 1.f, 0.28f); hbTailNoise(*this, 0.9f); hbBody(*this); hbFundCut(*this, h.root, 20.f); hbEq(*this, 300.f, -3.f, 0.7f); hbMove(*this, h.bDelay * 0.001f, 1300.f, 0.27f, 10.f); P(hk::FX_Reverb, 6);
+            break;
+        }
+        case 44: // Old School Hardstyle: caida de pitch lenta y audible, Zero Square, click brillante
+        {
+            HB h = rawHB(); h.pwmDepth = 0.15f; h.eoLevel = 0.5f; h.eoFade = 150; h.root = 33; h.bLevel = 0.95f; h.bPe = 42; h.bPeTime = 120; h.aDec = 560; h.aCurve = -0.35f; h.bDelay = 0; h.subLv = 0; h.hAmt = 0; h.click = 0.7f; h.clickF = 4200; h.noise = 0.12f; h.nHold = 20; h.nDec = 20; h.nHp = 1500; h.tnLevel = 0.12f;
+            applyHeadBody(*this, h);
+            S("o2_on", 1); S("o2_level", 0.22f); S("o2_w1m", hk::W_Fold); S("o2_w1a", 0.3f); S("o2_pos", 0.5f);
+            { auto z = add(hk::FX_Dist, { { 0, 22 }, { 1, 18 }, { 5, 1 }, { 6, 1 } }); z->srcMask.store(1 | 2); }
+            hbBody(*this, 14.f, 0.6f, 0, 1); hbEq(*this, 300.f, -3.f, 0.7f); P(hk::FX_EQ, 5);
+            break;
+        }
+        case 45: // Modern Raw Mid Scoop: cabeza fuerte, hueco en 400 Hz y aire
+        {
+            HB h = rawHB(); h.root = 30; h.bDelay = 85; h.hSemi = 50; h.hAmt = 0.55f; h.hHold = 60; h.noise = 0.6f; h.nHp = 3000; h.nHold = 80;
+            applyHeadBody(*this, h); hbToneCurve(*this, 1.45f); hbRound(*this, 7.5f, 0.3f, 0.15f, 0.25f, 0.f, 1.f); hbTailNoise(*this, 0.9f); hbBody(*this); hbFundCut(*this, h.root, 20.f); hbEq(*this, 300.f, -3.f, 0.7f, 420.f, -6.f, 1.2f); hbMove(*this, h.bDelay * 0.001f, 1300.f, 0.27f, 10.f); P(hk::FX_EQ, 6);
+            break;
+        }
+        case 46: // Asym Crunch Raw: distorsiones asimetricas en serie (armonicos pares e impares) antes del clip
+        {
+            HB h = rawHB(); h.pwmDepth = 0.5f; h.pwmRate = 4; h.eoSemi = 4; h.eoRate = 5; h.root = 30; h.bPe = 14; h.bPeTime = 60; h.aDec = 900; h.aCurve = 0.f; h.bDelay = 70; h.hHold = 45; h.nHold = 65; h.hSemi = 43; h.hAmt = 0.5f; h.hFm = 0.2f; h.noise = 0.5f;
+            applyHeadBody(*this, h); hbTailNoise(*this, 0.3f);
+            { auto a = add(hk::FX_Dist, { { 0, 15 }, { 1, 26 }, { 5, 1 }, { 6, 1 }, { 7, 0.4f } }); a->srcMask.store(1); if (gNoiseIn) hbGateIn(a, 8);
+              const float uc = hbEnv("ucEnd", 0.45f), ucA = hbEnv("ucT0", 0.3f), ucB = hbEnv("ucT1", 0.5f); gUcEnd = uc; gUcT0 = ucA; gUcT1 = ucB; gUcSingle = uc < 0.999f; if (uc < 0.999f) hbUcCurve(a, uc, ucA, ucB, gNoiseIn);   // la cola se redondea: las distorsiones y el clip final se van desactivando   // el ruido de la cola entra aqui (antes de que la cuadrada ya este formada)   // las distorsiones asimetricas solo muerden el cuerpo (osc 1)
+              auto b = add(hk::FX_Dist, { { 0, 6 }, { 1, 14 }, { 5, 0.7f }, { 6, 1 }, { 7, -0.3f } }); b->srcMask.store(1); if (gUcSingle) hbUcCurve(b, gUcEnd, gUcT0, gUcT1, false); }
+            { auto g = add(hk::FX_Gate, { { 0, -7 }, { 1, 0.05f }, { 2, 0 }, { 3, 8 }, { 4, -80 } }); g->srcMask.store(1 | 4); }   // puerta antes del clip: cuando el oscilador termina, el bloqueador de DC de las distorsiones asimetricas deja una cola de DC (-20 dB) que el clip x16 convertia en un "thump" de 0,2 s; con el umbral en -7 dB (la cuadrada saturada va a ~-2 dB) se cierra en cuanto la nota acaba
+            hbBody(*this, 24.f, 0.f, 0, 1); hbEq(*this, 300.f, -3.f, 0.7f); hbMove(*this, h.bDelay * 0.001f);
+            break;
+        }
+        case 47: // Clean Tight Punch: poca distorsion (tanh redondo), pegada y cuerpo limpio con un toque de cinta
+        {
+            HB h = rawHB(); h.pwmDepth = 0.08f; h.eoSemi = 7; h.eoLevel = 0.3f; h.eoRate = 2; h.eoFade = 200; h.root = 31; h.bLevel = 0.9f; h.bPe = 28; h.bPeTime = 60; h.aDec = 420; h.aCurve = -0.4f; h.bDelay = 0; h.subLv = 0; h.hSemi = 38; h.hAmt = 0.4f; h.hHold = 15; h.hDec = 25; h.hFm = 0.f; h.click = 0.5f; h.clickF = 3600; h.noise = 0.06f; h.nHold = 15; h.nDec = 15; h.nHp = 1000; h.tnLevel = 0.1f;
+            applyHeadBody(*this, h); hbBody(*this, 36.f, 0.7f, 0, 1); hbEq(*this, 300.f, -3.f, 0.7f); P(hk::FX_Sat, 3);
+            break;
+        }
+        case 48: // Long Tail Harmonic: cola larga con un tono armonico muy presente que sigue sonando y convolver armonico
+        {
+            HB h = rawHB(); h.pwmDepth = 0.3f; h.pwmRate = 3; h.eoLevel = 1.f; h.eoRate = 3; h.eoFade = 150; h.root = 29; h.aDec = 1300; h.aCurve = -0.15f; h.hAmt = 0.3f; h.noise = 0.35f; 
+            applyHeadBody(*this, h); hbRound(*this, 7.5f, 0.3f, 0.f, 0.f, 0.f, 1.f); hbTailNoise(*this, 0.5f); hbBody(*this); hbEq(*this, 300.f, -3.f, 0.7f); P(hk::FX_Sat, 4); P(hk::FX_Conv, 2);
+            break;
+        }
+        case 49: // Punch Shaper Raw: shaper que resalta el golpe y compresion fuerte
+        {
+            HB h = rawHB(); h.root = 30; h.bDelay = 45; h.hHold = 20; h.nHold = 40; h.bPe = 20; h.bPeTime = 50; h.hAmt = 0.3f; h.noise = 0.4f; h.click = 0.4f;
+            applyHeadBody(*this, h); hbToneCurve(*this, 1.45f); hbRound(*this, 7.5f, 0.3f, 0.15f, 0.25f, 0.f, 1.f); hbTailNoise(*this, 0.9f); hbBody(*this); hbFundCut(*this, h.root, 20.f); hbEq(*this, 300.f, -3.f, 0.7f); hbMove(*this, h.bDelay * 0.001f, 1300.f, 0.27f, 10.f); { auto sh = P(hk::FX_Shaper, 2); sh->set(0, 3.f); sh->set(1, 0.f); }
+            break;
+        }
         default: break;
     }
+    if (idx >= 34) hbFinal(*this, 0.01f);   // los presets nuevos terminan con un clipper duro sobre todo (techo -1 dB)
 
     // ---- Tono marcado: EQ con picos ANTES de la distorsion (para que genere armonicos de la nota) y EQ de limpieza DESPUES
-    if (idx >= 1)
+    if (idx >= 1 && idx != 33 && idx < 34)   // (los presets nuevos y el Clipped Raw Kick ya vienen ajustados: sin EQ automatico)
     {
         static const int strong[] = { 1, 3, 4, 6, 9, 12, 13, 14, 15, 17, 24, 25, 26, 28, 29, 30 };
         bool isStrong = false; for (int k : strong) isStrong |= (k == idx);
@@ -547,6 +1013,7 @@ void HardKickProcessor::applyFactoryPreset(int idx)
         }
     }
 
+    if (idx < kNumBasePresets) applyReferenceRefine(*this, idx);
     if (idx >= 1) levelMatchPreset();
 }
 
@@ -595,9 +1062,13 @@ void HardKickProcessor::levelMatchPreset()
     }
 }
 
-juce::String HardKickProcessor::factoryPresetDesc(int idx)
+juce::String HardKickProcessor::factoryPresetDesc(int pub)
 {
-    if (idx >= kNumBasePresets && idx < kNumBasePresets + (int) std::size(kPresetVariants)) return kPresetVariants[idx - kNumBasePresets].desc;
+    return internalPresetDesc(kPublicPresets[juce::jlimit(0, (int) std::size(kPublicPresets) - 1, pub)]);
+}
+
+juce::String HardKickProcessor::internalPresetDesc(int idx)
+{
     switch (idx)
     {
         case 0: return "Roland TR-909 style kick: sine body with a fast pitch drop. Only Osc 1 is on, a clean starting point: add layers, distortion and FX.";
@@ -633,6 +1104,23 @@ juce::String HardKickProcessor::factoryPresetDesc(int idx)
         case 30: return "Modern raw kick with scooped mids and multiband distortion.";
         case 31: return "Atmospheric kick with phaser and a big reverb.";
         case 32: return "Warm tape-saturated kick, glued and smooth.";
+        case 33: return "Heavily clipped raw kick modelled on a reference hardstyle kick: square-ish body, odd harmonics, two-part click.";
+        case 34: return "Rawstyle kick built like a real tutorial kick: a ~600 Hz head for the first 100 ms, then a fixed-pitch F1 body hard-clipped with a +3 semitone oscillator that an LFO fades in and out (enriches the tail), plus a swelling ~440 Hz tail tone. Tune Root to your key.";
+        case 35: return "Rawstyle screech: sync head with a resonant band-pass that sweeps open over the head (movement), then a clipped body.";
+        case 36: return "Rawstyle growl: long head with formant filter and FM moved by free LFOs, so the growl keeps changing; clipped tail with an LFO-gated +3 semitone layer.";
+        case 37: return "Euphoric punch: big pitch drop for a punchy 150-300 Hz hit, a fifth-up layer that breathes with an LFO, compression and a reverb that only lives at the start.";
+        case 38: return "Euphoric kick with a wide, long, melodic tail (octave layer + kick-tail convolver).";
+        case 39: return "Hardcore gabber: very fast deep pitch drop, hard clip plus wavefold, short and brutal.";
+        case 40: return "Frenchcore: long pitch glide, extreme multi-stage saturation and bit crush.";
+        case 41: return "Uptempo industrial: metallic head (inharmonic FM) with lots of noise on top of a hard, clipped body with a tritone layer.";
+        case 42: return "Gated rawstyle: the body is chopped dry after a held plateau, for fast rolling rhythms.";
+        case 43: return "Raw kick with a reverb punch that only lives at the start, so the body stays tight.";
+        case 44: return "Old school hardstyle: slow audible pitch drop, Zero Square distortion and a bright click.";
+        case 45: return "Modern raw kick: strong head, scooped 400 Hz mids and added air.";
+        case 46: return "Asymmetric distortions in series: both even and odd harmonics, a crunchy raw kick.";
+        case 47: return "Tight punchy kick: moderate clipping, a quiet fifth-up layer, strong punch and a touch of tape.";
+        case 48: return "Long harmonic tail: the +3 semitone layer is at full level so the clipped tail keeps changing, with tube saturation and a harmonic kick-tail convolver. Needs space in the mix.";
+        case 49: return "Transient shaper before the saturation and heavy compression for a snappy raw kick.";
     }
     return {};
 }
@@ -687,10 +1175,8 @@ juce::StringArray HardKickProcessor::wizardStyles()
 
 void HardKickProcessor::applyWizard(int style, int punch, int dirt, int tail, int pitchClass)
 {
-    static const char* base[] = { "Raw Hardstyle Kick", "Euphoric Kick", "Rawstyle Screech Kick", "Hardcore Gabber", "Frenchcore Distorted", "Uptempo Industrial", "Reverse Bass Kick", "Clean Tight Kick" };
-    const auto names = factoryPresetNames();
-    const int idx = std::max(0, names.indexOf(base[juce::jlimit(0, 7, style)]));
-    applyFactoryPreset(idx);
+    static const int base[] = { 34, 37, 35, 39, 40, 41, 48, 47 };   // ids internos: Raw, Euphoric, Screech, Gabber, Frenchcore, Uptempo, Long Tail Harmonic (reverse bass), Clean Tight
+    applyInternalPreset(base[juce::jlimit(0, 7, style)]);
     presetName = "Wizard - " + wizardStyles()[juce::jlimit(0, 7, style)];
     presetInfo.folder = {};
     static const float tl[] = { 0.12f, 0.3f, 0.5f }, dr[] = { 4.f, 10.f, 17.f, 27.f }, dc[] = { 280.f, 480.f, 800.f, 1400.f };
@@ -698,6 +1184,12 @@ void HardKickProcessor::applyWizard(int style, int punch, int dirt, int tail, in
     setParamReal("a_dec", dc[juce::jlimit(0, 3, tail)]);
     bool done = false;
     for (auto& u : fx.snapshot()) if (u->type == hk::FX_Dist && !done) { u->set(1, dr[juce::jlimit(0, 3, dirt)]); done = true; }
+    if (!done) for (auto& u : fx.snapshot()) if (u->type == hk::FX_MbDist && !done) { u->set(2, juce::jlimit(0.f, 40.f, dr[juce::jlimit(0, 3, dirt)] * 1.4f)); done = true; }   // presets nuevos: la saturacion principal es la multibanda (graves)
+    if (!done)
+    {   // presets nuevos: la suciedad es el drive de los clippers del cuerpo (los que solo procesan el Osc 1); asi la cabeza, el click y el tono siguen limpios
+        static const float body[] = { 9.f, 18.f, 27.f, 36.f };
+        for (auto& u : fx.snapshot()) if (u->type == hk::FX_Clip && (u->srcMask.load() & 1) && !(u->srcMask.load() & 2)) { u->set(0, body[juce::jlimit(0, 3, dirt)]); done = true; }
+    }
     if (!done && dirt > 0) { auto u = fx.add(hk::FX_Dist, 0); u->set(1, dr[juce::jlimit(0, 3, dirt)]); }
     pitchClass = juce::jlimit(0, 11, pitchClass);
     setParamReal("g_root", (float) (28 + ((pitchClass - 4 + 12) % 12)));

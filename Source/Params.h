@@ -15,12 +15,12 @@ inline const juce::StringArray& warpNames()
 inline const juce::StringArray& waveNames()
 { static const juce::StringArray s { "Sine", "Triangle", "Saw", "Square", "Clip Sine", "Half Sine", "Pulse 25", "FM 1:1" }; return s; }
 
-enum FilterType { FT_LP12, FT_LP24, FT_HP12, FT_HP24, FT_BP, FT_Notch, FT_Peak, FT_CombP, FT_CombN, FT_Formant, FT_Ladder, FT_LP6, FT_HP6, FT_Phaser, FT_Ring, FT_LP36, FT_LP48, FT_HP36, FT_HP48, FT_BP24, FT_Notch24, FT_LowShelf, FT_HighShelf, FT_AllPass, FT_Diode, FT_SallenKey, FT_Count };
+enum FilterType { FT_LP12, FT_LP24, FT_HP12, FT_HP24, FT_BP, FT_Notch, FT_Peak, FT_CombP, FT_CombN, FT_Formant, FT_Ladder, FT_LP6, FT_HP6, FT_Phaser, FT_Ring, FT_LP36, FT_LP48, FT_HP36, FT_HP48, FT_BP24, FT_Notch24, FT_LowShelf, FT_HighShelf, FT_AllPass, FT_Diode, FT_SallenKey, FT_Acid303, FT_MS20, FT_ScreechBP, FT_Count };
 inline const juce::StringArray& filterNames()
-{ static const juce::StringArray s { "LP 12", "LP 24", "HP 12", "HP 24", "Band", "Notch", "Peak", "Comb +", "Comb -", "Formant", "Ladder Drive", "LP 6", "HP 6", "Phaser", "Ring Mod", "LP 36", "LP 48", "HP 36", "HP 48", "Band 24", "Notch 24", "Low Shelf", "High Shelf", "All-pass", "Diode Ladder", "Sallen-Key" }; return s; }
+{ static const juce::StringArray s { "LP 12", "LP 24", "HP 12", "HP 24", "Band", "Notch", "Peak", "Comb +", "Comb -", "Formant", "Ladder Drive", "LP 6", "HP 6", "Phaser", "Ring Mod", "LP 36", "LP 48", "HP 36", "HP 48", "Band 24", "Notch 24", "Low Shelf", "High Shelf", "All-pass", "Diode Ladder", "Sallen-Key", "Acid 303", "MS-20", "Screech BP" }; return s; }
 
 inline const juce::StringArray& noiseNames() { static const juce::StringArray s { "White", "Pink", "Brown", "Blue", "Violet", "Crackle", "Digital", "Gritty", "Rumble", "Hiss" }; return s; }
-inline const juce::StringArray& transNames() { static const juce::StringArray s { "Click", "Impulse", "Noise Burst", "Tri Burst", "Sample", "Saw Burst", "Square Burst", "FM Ping", "Clap", "Hat Tick", "Knock", "Metallic", "Pop", "Rim", "Snap", "Zap" }; return s; }
+inline const juce::StringArray& transNames() { static const juce::StringArray s { "Click", "Impulse", "Noise Burst", "Tri Burst", "Sample", "Saw Burst", "Square Burst", "FM Ping", "Clap", "Hat Tick", "Knock", "Metallic", "Pop", "Rim", "Snap", "Zap", "Punch Click" }; return s; }
 inline const juce::StringArray& subNames()   { static const juce::StringArray s { "Sine", "Triangle", "Soft Square" }; return s; }
 inline const juce::StringArray& lfoShapeNames() { static const juce::StringArray s { "Sine", "Triangle", "Saw Up", "Saw Down", "Square", "Sample&Hold", "Custom" }; return s; }
 inline const juce::StringArray& lfoRateModeNames() { static const juce::StringArray s { "Hz", "Milliseconds", "Sync", "Triplet", "Dotted" }; return s; }
@@ -195,7 +195,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     F("t_drop", "Transient Pitch Drop", 0.f, 48.f, 0.f);
     F("t_drive", "Transient Drive", 0.f, 1.f, 0.f);
     F("t_lc", "Transient Low Cut", 20.f, 8000.f, 20.f, 500.f);
-    B("t_mono", "Transient Mono", false);
+    B("t_mono", "Transient Mono", true);   // el click va al centro por defecto (mejor mono-compatibilidad y pegada)
     F("t_att", "Transient Attack", 0.f, 5.f, 0.f);
     F("t_delay", "Transient Delay", 0.f, 100.f, 0.f);
     F("s_delay", "Sub Start Delay", 0.f, 100.f, 0.f);
@@ -281,7 +281,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     F("m_mono", "Master Mono Below", 0.f, 500.f, 0.f, 120.f);
     B("m_infl_on", "Inflator On", false);
     F("m_infl_in", "Inflator Input", 0.f, 12.f, 0.f);
-    F("m_infl_eff", "Inflator Effect", 0.f, 100.f, 100.f);
+    F("m_infl_eff", "Inflator Effect", 0.f, 100.f, 0.f);
     F("m_infl_curve", "Inflator Curve", -50.f, 50.f, 0.f);
     B("m_infl_clip", "Inflator Clip 0dB", true);
     F("m_infl_out", "Inflator Output", -12.f, 0.f, 0.f);

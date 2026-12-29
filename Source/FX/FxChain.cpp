@@ -16,7 +16,7 @@ FxParamInfo T(const char* n, bool d)
 { FxParamInfo i; i.name = n; i.mn = 0; i.mx = 1; i.def = d ? 1.f : 0.f; i.kind = 2; return i; }
 
 const juce::StringArray osNames { "Off", "2x", "4x", "8x" };
-const juce::StringArray eqTypes { "Bell", "Low Shelf", "High Shelf", "High Pass", "Low Pass", "Notch", "Band" };
+const juce::StringArray eqTypes { "Bell", "Low Shelf", "High Shelf", "High Pass", "Low Pass", "Notch", "Band", "High Pass 24", "Low Pass 24", "High Pass 48", "Low Pass 48" };
 
 const juce::StringArray& chromaNames()
 {
@@ -304,7 +304,8 @@ public:
             case 13: { const float y = std::max(-1.f, std::min(1.f, x)); return 1.5f * y - 0.5f * y * y * y; }
             case 14: { const float t = fastTanh(x); return t + 0.25f * t * t - 0.125f; }
             case 15: return std::max(-0.5f, std::min(1.f, x));
-            case 16: { float y = x; for (int k = 0; k < 6 && std::abs(y) > 1.f; ++k) y = (y > 1.f ? 2.f - y : -2.f - y); return y; }
+            case 16: { if (x < 0.f) return -fastTanh(-x * 0.9f) * 1.05f;                                // Foldback: pliega solo el semiciclo positivo, el negativo se redondea (armonicos pares)
+                       float y = x; for (int k = 0; k < 6 && y > 1.f; ++k) y = (y > 1.f ? 2.f - y : -2.f - y); return y; }
             case 17: return 0.63661977f * std::atan(x * 1.5707963f);
             case 18: return x / std::sqrt(1.f + x * x);
             case 19: return x / (1.f + std::abs(x));
@@ -337,10 +338,10 @@ public:
         const float ceil = clip ? dbToGain(get(1)) : 1.f;
         const float soft = clip ? get(2) : 0.f;
         const float outG = clip ? 1.f : dbToGain(get(4));
-        const float crushLv = std::exp2(std::max(1.f, 12.f - get(1) * 0.2f));
+        const float crushLv = std::exp2(juce::jlimit(1.f, 8.f, 8.5f - get(1) * 0.3f));   // 12 dB (por defecto) = ~5 bits; mas drive = menos bits
         const float bOff = (mode != 5 && !clip) ? shape(mode, bias) : 0.f;
         const float asym = clip ? 0.f : juce::jlimit(-0.95f, 0.95f, get(7));
-        const bool needDc = !clip && (asym != 0.f || bias != 0.f || mode == 6 || mode == 7 || mode == 8 || mode == 9 || mode == 14 || mode == 15);
+        const bool needDc = !clip && (asym != 0.f || bias != 0.f || mode == 3 || mode == 6 || mode == 7 || mode == 8 || mode == 9 || mode == 14 || mode == 15 || mode == 16 || mode == 21 || mode == 25 || mode == 27);
 
         auto run = [&](float* d, int cnt)
         {
@@ -349,7 +350,7 @@ public:
                 const float x = d[i];
                 float y;
                 if (clip) { const float xs = x * drive / ceil; y = ceil * lerpf(std::max(-1.f, std::min(1.f, xs)), fastTanh(xs), soft); }
-                else if (mode == 5) y = std::round(x * crushLv) / crushLv;
+                else if (mode == 5) y = std::round(juce::jlimit(-1.f, 1.f, x) * crushLv) / crushLv;
                 else { float xd = x * drive + bias; if (asym != 0.f) xd *= (xd >= 0.f ? 1.f + asym : 1.f - asym); y = shape(mode, xd) - bOff; }
                 d[i] = y;
             }
@@ -377,7 +378,7 @@ public:
             {
                 lp[0] += a * (L[i] - lp[0]); lp[1] += a * (R[i] - lp[1]);
                 float a0 = lp[0], a1 = lp[1];
-                if (needDc) { const float y0 = a0 - dcX[0] + 0.9985f * dcY[0], y1 = a1 - dcX[1] + 0.9985f * dcY[1]; dcX[0] = a0; dcX[1] = a1; dcY[0] = y0; dcY[1] = y1; a0 = y0; a1 = y1; }
+                if (needDc) { const float y0 = a0 - dcX[0] + 0.9994f * dcY[0], y1 = a1 - dcX[1] + 0.9994f * dcY[1]; dcX[0] = a0; dcX[1] = a1; dcY[0] = y0; dcY[1] = y1; a0 = y0; a1 = y1; }
                 L[i] = a0 * outG; R[i] = a1 * outG;
             }
         }
@@ -1170,7 +1171,7 @@ class EqUnit : public FxUnit
 public:
     explicit EqUnit(int t) : FxUnit(t) {}
     void prepare(double s, int) override { sr = s; reset(); }
-    void reset() override { for (auto& b : bq) for (auto& x : b) x.reset(); }
+    void reset() override { for (auto& b : bq) for (auto& x : b) x.reset(); for (auto& b : bqx) for (auto& x : b) for (auto& y : x) y.reset(); }
     void process(float* L, float* R, int n, const FxContext&) override
     {
         int mid[kEqBands];
@@ -1182,8 +1183,10 @@ public:
             active[b] = on;
             mid[b] = (int) std::lround(get(o + 5));
             if (!on) continue;
-            const auto c = BiquadCoef::make(ty, sr, get(o + 2), get(o + 3), get(o + 4));
-            bq[b][0].c = c; bq[b][1].c = c;
+            BiquadCoef cs[4]; eqCoefs(ty, sr, get(o + 2), get(o + 3), get(o + 4), cs);
+            nst[b] = eqStages(ty);
+            bq[b][0].c = cs[0]; bq[b][1].c = cs[0];
+            for (int k = 1; k < nst[b]; ++k) { bqx[b][0][k - 1].c = cs[k]; bqx[b][1][k - 1].c = cs[k]; }
         }
         const float og = dbToGain(get(kEqOutIdx));
         for (int i = 0; i < n; ++i)
@@ -1192,11 +1195,12 @@ public:
             for (int b = 0; b < kEqBands; ++b)
             {
                 if (!active[b]) continue;
-                if (mid[b] == 0) { l = bq[b][0].process(l); r = bq[b][1].process(r); }
+                auto run = [this, b](int ch, float v) { v = bq[b][ch].process(v); for (int k = 1; k < nst[b]; ++k) v = bqx[b][ch][k - 1].process(v); return v; };
+                if (mid[b] == 0) { l = run(0, l); r = run(1, r); }
                 else
                 {
                     float m = 0.5f * (l + r), s = 0.5f * (l - r);
-                    if (mid[b] == 1) m = bq[b][0].process(m); else s = bq[b][1].process(s);
+                    if (mid[b] == 1) m = run(0, m); else s = run(1, s);
                     l = m + s; r = m - s;
                 }
             }
@@ -1206,7 +1210,8 @@ public:
 private:
     double sr = 44100.0;
     bool active[kEqBands] {};
-    Biquad bq[kEqBands][2];
+    int nst[kEqBands] {};
+    Biquad bq[kEqBands][2], bqx[kEqBands][2][3];
 };
 
 class UtilUnit : public FxUnit
@@ -1417,10 +1422,11 @@ class SatUnit : public FxUnit
 public:
     explicit SatUnit(int t) : FxUnit(t) {}
     void prepare(double s, int) override { sr = (float) s; reset(); }
-    void reset() override { lp[0] = lp[1] = dc[0] = dc[1] = 0.f; }
+    void reset() override { lp[0] = lp[1] = dc[0] = dc[1] = tl[0] = tl[1] = 0.f; }
     void process(float* L, float* R, int n, const FxContext&) override
     {
         const int type = (int) std::lround(get(0));
+        const float tlA = 1.f - std::exp(-6.2831853f * 150.f / sr);
         const float drive = dbToGain(get(1)), bias = get(2) * 0.5f, out = dbToGain(get(4)), mix = get(5);
         const float a = 1.f - std::exp(-6.2831853f * std::min(get(3), 0.45f * sr) / sr), dcA = 1.f - std::exp(-6.2831853f * 6.f / sr);
         float* io[2] = { L, R };
@@ -1431,11 +1437,11 @@ public:
                 switch (type)
                 {
                     case 1: y = x / (1.f + std::abs(x * 0.8f)) + 0.12f * x * x / (1.f + x * x); break;                // cinta: curva suave + algo de armonicos pares
-                    case 2: y = x / std::sqrt(1.f + x * x); break;                                                    // transistor
+                    case 2: y = x >= 0.f ? fastTanh(x) : -0.9f * fastTanh(-x * 1.4f); break;                          // transistor: semiciclos desiguales (armonicos pares + impares)
                     case 4: y = fastTanh(x + 0.25f) - fastTanh(0.25f); break;                                         // triodo
-                    case 5: y = x / std::cbrt(1.f + std::abs(x * x * x)); break;                                      // pentodo
-                    case 6: y = x / std::sqrt(std::sqrt(1.f + x * x * x * x)); break;                                 // op-amp
-                    case 7: { const float t2 = fastTanh(x); y = t2 - 0.12f * t2 * t2 * t2; break; }                   // transformador
+                    case 5: y = x >= 0.f ? x / std::cbrt(1.f + x * x * x) : 0.95f * x / std::sqrt(1.f + x * x); break;  // pentodo: rodilla distinta en cada semiciclo
+                    case 6: { const float ax = std::abs(x); const float v = ax < 0.7f ? ax : 0.7f + 0.3f * fastTanh((ax - 0.7f) / 0.3f); y = x < 0.f ? -v : v; break; }   // op-amp: lineal hasta el carril y recorte duro
+                    case 7: { tl[c] += tlA * (x - tl[c]); const float hi = x - tl[c]; y = fastTanh(tl[c] * 1.6f) / 1.6f + 0.9f * hi; break; }   // transformador: satura sobre todo los graves
                     case 8: y = fastTanh(0.8f * x) * 1.1f + 0.06f * fastTanh(3.f * x); break;                         // cinta hi-fi
                     case 9: y = x >= 0.f ? 1.f - std::exp(-1.5f * x) : -(1.f - std::exp(1.5f * x)); break;            // overdrive
                     case 10: y = fastTanh(4.f * x); break;                                                            // fuzz
@@ -1452,7 +1458,7 @@ public:
             }
     }
 private:
-    float sr = 44100.f, lp[2] {}, dc[2] {};
+    float sr = 44100.f, lp[2] {}, dc[2] {}, tl[2] {};
 };
 
 // ---------------------------------------------------------------- bitcrusher
@@ -1857,8 +1863,9 @@ const std::vector<PresetDef>& presetDefs(int type)
         { "Resonant Peak 60 (sub)", "0:6 1:60 2:0.7" }, { "Ring Mod Metal", "0:14 1:300 2:0.5" }, { "Riser - HP Resonant (automate Cutoff)", "0:3 1:300 2:0.7" }, { "Rumble Cleaner HP 30 (steep)", "0:18 1:30 2:0.05" },
         { "Sallen-Key Smooth", "0:25 1:2200 2:0.45" }, { "Sub Only LP 120", "0:15 1:120 2:0.1" }, { "Underwater", "0:15 1:500 2:0.35" }, { "Vowel Formant", "0:9 1:1000 2:0.6" },
         { "Riser - LP Resonant (automate Cutoff)", "0:1 1:400 2:0.75" } };
-    static const std::vector<PresetDef> eq { { "Air Shelf", "42:3 43:3" }, { "Kick Mid Scoop", "18:0 20:400 21:-5 22:1.2" }, { "Kick Sub Boost", "6:0 8:55 9:3 10:0.8 18:0 20:350 21:-3" },
-        { "Low Cut 30", "1:3 2:30" }, { "Telephone", "1:3 2:500 43:4 44:3500" }, { "Tilt Bright", "3:-2 45:2" }, { "Top Click Boost", "36:0 38:5000 39:4 43:2 45:2" } };
+    // (cada banda = 6 parametros: On, Type, Freq, Gain, Q, Mode -> B2 empieza en 6, B4 en 18, B7 en 36, B8 en 42; antes estos presets usaban indices viejos y no hacian nada o apagaban el audio)
+    static const std::vector<PresetDef> eq { { "Air Shelf", "44:10000 45:3" }, { "Kick Mid Scoop", "20:400 21:-5 22:1.2" }, { "Kick Sub Boost", "8:55 9:3 10:0.8 20:350 21:-3" },
+        { "Low Cut 30", "1:3 2:30" }, { "Telephone", "1:3 2:500 43:4 44:3500" }, { "Tilt Bright", "3:-2 45:2" }, { "Top Click Boost", "38:5000 39:4 45:2" } };
     static const std::vector<PresetDef> util { { "-6 dB", "0:-6" }, { "Mono", "9:1" }, { "Mono Bass", "5:120" }, { "Wide", "2:1.4 5:120" } };
     static const std::vector<PresetDef> conv { { "Big Hall", "2:0 0:0.3" }, { "Kick Tail - Euphoric", "2:5 0:0.35" }, { "Kick Tail - Harmonic", "2:7 0:0.35" }, { "Kick Tail - Old School", "2:8 0:0.35" },
         { "Kick Tail - Raw", "2:6 0:0.35" }, { "Kick Tail - Reverse Swell", "2:9 0:0.4" } };
@@ -2156,8 +2163,7 @@ double eqBandResponseDb(const FxUnit& eq, int b, double f, double sr)
 {
     const int o = b * 6;
     if (eq.get(o) < 0.5f) return 0.0;
-    const auto c = BiquadCoef::make((int) std::lround(eq.get(o + 1)), sr, eq.get(o + 2), eq.get(o + 3), eq.get(o + 4));
-    return 20.0 * std::log10(std::max(1.0e-9, c.magnitude(f, sr)));
+    return 20.0 * std::log10(std::max(1.0e-9, eqMagnitude((int) std::lround(eq.get(o + 1)), sr, eq.get(o + 2), eq.get(o + 3), eq.get(o + 4), f)));
 }
 
 double eqResponseDb(const FxUnit& eq, double f, double sr)

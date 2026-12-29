@@ -384,7 +384,14 @@ inline std::vector<int> sortedOrder(const StringArray& names)
     });
     return o;
 }
-inline void fillSorted(ComboBox& c, const StringArray& names) { for (int i : sortedOrder(names)) c.addItem(names[i], i + 1); }
+// Tipos que siguen existiendo en el motor (para no romper proyectos antiguos) pero ya no se ofrecen: eran variantes de "quitar agudos/graves".
+inline bool isHiddenChoice(const String& n) { return n == "LP 6" || n == "LP 36" || n == "LP 48" || n == "HP 36" || n == "HP 48"; }
+inline void fillSorted(ComboBox& c, const StringArray& names) { for (int i : sortedOrder(names)) if (! isHiddenChoice(names[i])) c.addItem(names[i], i + 1); }
+inline void selectChoiceId(ComboBox& c, const StringArray& names, int idx)
+{
+    if (c.indexOfItemId(idx + 1) < 0 && idx >= 0 && idx < names.size()) c.addItem(names[idx], idx + 1);   // valor oculto de un proyecto antiguo: se muestra igualmente
+    c.setSelectedId(idx + 1, dontSendNotification);
+}
 
 struct Combo : ComboBox
 {
@@ -393,7 +400,8 @@ struct Combo : ComboBox
     {
         auto* par = a.getParameter(id);
         if (auto* p = dynamic_cast<AudioParameterChoice*>(par)) fillSorted(*this, p->choices);
-        att = std::make_unique<ParameterAttachment>(*par, [this](float v) { setSelectedId((int) std::lround(v) + 1, dontSendNotification); });
+        StringArray ch; if (auto* p = dynamic_cast<AudioParameterChoice*>(par)) ch = p->choices;
+        att = std::make_unique<ParameterAttachment>(*par, [this, ch](float v) { selectChoiceId(*this, ch, (int) std::lround(v)); });
         att->sendInitialUpdate();
         onChange = [this] { att->setValueAsCompleteGesture((float) (getSelectedId() - 1)); };
     }
