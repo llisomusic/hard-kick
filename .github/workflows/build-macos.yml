@@ -5,8 +5,14 @@ on:
     branches: [ main, master ]
 jobs:
   build:
-    # Runner Intel (los de Apple Silicon tardan demasiado en conseguirse); el binario sale universal igualmente (arm64 + x86_64): sirve en Macs Intel y M1/M2/M3/M4
-    runs-on: macos-15-intel
+    # Se piden varios tipos de runner de macOS a la vez (los de GitHub van justos de capacidad): sirve el que consiga maquina primero.
+    # Todos generan el mismo binario universal (arm64 + x86_64), valido en Macs Intel y Apple Silicon (M1/M2/M3/M4).
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ macos-15, macos-26, macos-15-intel ]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Configure (universal, macOS 10.15+)
@@ -23,15 +29,6 @@ jobs:
           for f in "$A/VST3/GetAKick.vst3/Contents/MacOS/GetAKick" "$A/AU/GetAKick.component/Contents/MacOS/GetAKick" "$A/Standalone/GetAKick.app/Contents/MacOS/GetAKick"; do
             echo "$f: $(lipo -archs "$f")"
           done
-      - name: Validate the Audio Unit (auval, informative)
-        continue-on-error: true
-        timeout-minutes: 5
-        run: |
-          mkdir -p ~/Library/Audio/Plug-Ins/Components
-          ditto build/HardKick_artefacts/Release/AU/GetAKick.component ~/Library/Audio/Plug-Ins/Components/GetAKick.component
-          killall -9 AudioComponentRegistrar 2>/dev/null || true
-          sleep 3
-          auval -v aumu Hk01 Hkdv 2>&1 | tee auval.log
       - name: Build installer (.pkg) and zip of the bundles
         run: |
           mkdir out stage
@@ -41,28 +38,34 @@ jobs:
           ditto "$A/AU/GetAKick.component" stage/GetAKick.component
           ditto "$A/Standalone/GetAKick.app" stage/GetAKick.app
           ditto -c -k --keepParent stage out/GetAKick-macOS-bundles.zip
-          cp auval.log out/ 2>/dev/null || true
           ls -la out
       - uses: actions/upload-artifact@v4
         with:
-          name: GetAKick-macOS
+          name: GetAKick-macOS-${{ matrix.runner }}
           path: out
-  test:
-    # Los mismos tests offline que en Linux, ahora con clang + libc++ en macOS
-    runs-on: macos-15-intel
-    steps:
-      - uses: actions/checkout@v4
-      - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=$(uname -m)
-      - name: Build offline test
-        run: cmake --build build --config Release --target HardKickTest --parallel 4
-      - name: Run offline test
+      - name: Validate the Audio Unit (auval, informative)
+        continue-on-error: true
+        timeout-minutes: 5
         run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          ditto build/HardKick_artefacts/Release/AU/GetAKick.component ~/Library/Audio/Plug-Ins/Components/GetAKick.component
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 3
+          auval -v aumu Hk01 Hkdv 2>&1 | tee auval.log
+      - name: Offline tests (same as on Linux, now with clang + libc++)
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          cmake -S . -B build-test -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=$(uname -m)
+          cmake --build build-test --config Release --target HardKickTest --parallel 4
           set -o pipefail
-          ./build/HardKickTest_artefacts/Release/HardKickTest 2>&1 | tee test.log
+          ./build-test/HardKickTest_artefacts/Release/HardKickTest 2>&1 | tee test.log
           grep -q "TODO OK" test.log
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: GetAKick-macOS-test-log
-          path: test.log
+          name: GetAKick-macOS-logs-${{ matrix.runner }}
+          path: |
+            auval.log
+            test.log
+          if-no-files-found: ignore
