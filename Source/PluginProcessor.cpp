@@ -707,6 +707,7 @@ namespace
         float monoBelow = 120.f;                               // graves en mono por debajo de esta frecuencia
         float eqF = 300.f, eqG = -3.f, eqQ = 0.7f; float eq2F = 0.f, eq2G = 0.f, eq2Q = 1.f;
         float nWidth = 0.9f; float asym = 0.f;
+        juce::String volAuto;                                   // automatizacion de volumen del final (como se hace a mano): "segundos:dB segundos:dB ..."; vacio = nada
         float hGap = 0.f, hCut = 0.f, hCutF = 3000.f;           // hueco al inicio de la cabeza para que respire el transient (ms) y recorte de agudos de la cabeza hacia su final (dB desde hCutF) para dejar sitio a la cola
     };
     void buildNewKick(HardKickProcessor& pr, NK k)
@@ -754,6 +755,26 @@ namespace
         hbEq(pr, hbEnv("eqF", k.eqF), hbEnv("eqG", k.eqG), hbEnv("eqQ", k.eqQ), hbEnv("eq2F", k.eq2F), hbEnv("eq2G", k.eq2G), hbEnv("eq2Q", k.eq2Q));
         const float mb = hbEnv("monoBelow", k.monoBelow);
         if (mb > 1.f) { auto u = pr.fx.add(hk::FX_Util); u->set(5, mb); u->srcMask.store(63); }
+        // automatizacion de volumen: una ganancia que va bajando segun los puntos (segundos:dB); se implementa como un Utility a -60 dB cuyo "activo" (curva de actividad del efecto) sube de 0 a 1
+        {
+            juce::String va = k.volAuto; if (const char* e = std::getenv("HK_VOL")) va = juce::String(e) == "off" ? juce::String() : juce::String(e);
+            auto toks = juce::StringArray::fromTokens(va, " ", "");
+            if (toks.size() >= 2)
+            {
+                auto u = pr.fx.add(hk::FX_Util); u->set(0, -60.f); u->srcMask.store(63);
+                float tEnd = 0.f; for (auto& t : toks) tEnd = std::max(tEnd, t.upToFirstOccurrenceOf(":", false, false).getFloatValue());
+                tEnd = std::max(tEnd, 0.5f) + 0.5f;
+                u->envOn.store(true); u->envTime.store(tEnd * 1000.f);
+                juce::String cs = "0 0 0;"; float lastAct = 0.f;
+                for (auto& t : toks)
+                {
+                    const float ts = t.upToFirstOccurrenceOf(":", false, false).getFloatValue(), db = juce::jmax(-60.f, t.fromFirstOccurrenceOf(":", false, false).getFloatValue());
+                    const float g = std::pow(10.f, db / 20.f), act = juce::jlimit(0.f, 1.f, (1.f - g) / 0.999f);
+                    cs << juce::String(ts / tEnd, 5) << " " << juce::String(act, 4) << " 0;"; lastAct = act;
+                }
+                u->envCurve.fromString(cs + "1 " + juce::String(lastAct, 4) + " 0");
+            }
+        }
     }
 }
 
@@ -1096,85 +1117,89 @@ void HardKickProcessor::applyInternalPreset(int idx)
         case 50: // Raw Reverb Tail: raw clasico con cola larga de reverb (kick de tutorial, E)
         {
             NK k; k.h = rawHB(); k.h.root = 28.f;
-            k.h.aCurve = 0.5f; k.h.aDec = 1181.2f; k.h.bDelay = 95.f; k.h.bPe = 15.75f; k.h.bPeTime = 92.5f; k.h.click = 0.7125f; k.h.clickDec = 3.5f; k.h.clickF = 5150.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.7125f; k.h.hCurve = -0.675f; k.h.hDec = 28.25f; k.h.hFm = 0.05f; k.h.hHold = 43.75f; k.h.hSemi = 47.f; k.h.nDec = 4.625f; k.h.nHold = 8.75f; k.h.nHp = 1900.f; k.h.noise = 0.6375f; k.h.pwmDepth = 0.05f; k.h.subLv = 0.3625f; k.h.tnLevel = 0.f;
-            k.asym = 0.2f; k.det1 = 0.f; k.det2 = 0.04f; k.drv = 35.f; k.eqG = 3.f; k.hCut = 3.f; k.hCutF = 6000.f; k.hGap = 1.f; k.hyDim = 0.1f; k.hyMix = 0.0375f; k.nWidth = 0.95f; k.rvDamp = 0.f; k.rvMix = 0.62f; k.rvSize = 0.7375f; k.soft = 0.f; k.uni1 = 1; k.rvType = 3.f;
+            k.h.aCurve = 0.4625f; k.h.aDec = 1681.2f; k.h.bDelay = 100.f; k.h.bPe = 18.f; k.h.bPeTime = 92.5f; k.h.click = 0.8375f; k.h.clickDec = 4.f; k.h.clickF = 5850.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.7375f; k.h.hCurve = -0.85f; k.h.hDec = 29.75f; k.h.hFm = 0.2f; k.h.hHold = 46.25f; k.h.hPos = 0.125f; k.h.hSemi = 41.f; k.h.nDec = 9.875f; k.h.nHold = 19.25f; k.h.nHp = 850.f; k.h.noise = 0.8125f; k.h.pwmDepth = 0.1f; k.h.subLv = 0.5375f; k.h.tnLevel = 0.f;
+            k.asym = 0.375f; k.det1 = 0.f; k.det2 = 0.055f; k.drv = 33.f; k.eqG = 1.875f; k.hCut = 3.f; k.hCutF = 6000.f; k.hGap = 3.f; k.hyDim = 0.15f; k.hyMix = 0.0625f; k.nWidth = 0.6f; k.rvDamp = 0.075f; k.rvHigh = 12500.f; k.rvLow = 195.f; k.rvMix = 0.76f; k.rvSize = 0.5625f; k.soft = 0.35f; k.uni1 = 1; k.rvType = 3.f;
+            k.volAuto = "0.20:0.0 1.05:-5.7 1.15:-7.5 2.88:-1.3 3.62:-60.0 3.88:-60.0";
             buildNewKick(*this, k); break;
         }
         case 51: // Raw Classic: raw F# con cola de reverb media (RJCT)
         {
             NK k; k.h = rawHB(); k.h.root = 30.f;
-            k.h.aCurve = 0.2875f; k.h.aDec = 887.5f; k.h.bDelay = 47.5f; k.h.bPe = 10.75f; k.h.bPeTime = 94.375f; k.h.click = 1.f; k.h.clickDec = 4.5f; k.h.clickF = 5850.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.8625f; k.h.hCurve = -0.575f; k.h.hDec = 6.25f; k.h.hFm = 0.f; k.h.hHold = 48.75f; k.h.hSemi = 53.75f; k.h.nDec = 20.625f; k.h.nHold = 43.25f; k.h.nHp = 800.f; k.h.noise = 0.825f; k.h.pwmDepth = 0.025f; k.h.subLv = 0.7125f; k.h.tnLevel = 0.f;
-            k.asym = 0.2125f; k.det1 = 0.07f; k.det2 = 0.1825f; k.drv = 18.f; k.eqG = -3.75f; k.hCut = 3.75f; k.hCutF = 3812.5f; k.hGap = 2.5f; k.hyDim = 0.625f; k.hyMix = 0.05f; k.nWidth = 0.2f; k.rvDamp = 0.18125f; k.rvMix = 0.34f; k.rvSize = 0.55f; k.soft = 0.925f; k.uni1 = 4;
+            k.h.aCurve = 0.25f; k.h.aDec = 1512.5f; k.h.bDelay = 47.5f; k.h.bPe = 10.75f; k.h.bPeTime = 94.375f; k.h.click = 1.f; k.h.clickDec = 4.f; k.h.clickF = 5850.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.8125f; k.h.hCurve = -0.625f; k.h.hDec = 10.75f; k.h.hFm = 0.f; k.h.hHold = 46.25f; k.h.hPos = 0.f; k.h.hSemi = 47.f; k.h.nDec = 25.875f; k.h.nHold = 53.75f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.f; k.h.subLv = 0.7625f; k.h.tnLevel = 0.f;
+            k.asym = 0.1875f; k.det1 = 0.115f; k.det2 = 0.2125f; k.drv = 15.f; k.eqG = -3.75f; k.hCut = 8.25f; k.hCutF = 2687.5f; k.hGap = 6.f; k.hyDim = 0.775f; k.hyMix = 0.05f; k.nWidth = 0.2f; k.rvDamp = 0.06875f; k.rvHigh = 10500.f; k.rvLow = 150.f; k.rvMix = 0.42f; k.rvSize = 0.575f; k.soft = 0.95f; k.uni1 = 3;
+            k.volAuto = "0.60:0.0 1.40:-18.0 2.40:-60.0 2.60:-60.0";
             buildNewKick(*this, k); break;
         }
         case 52: // Generic Hard Gated: cola corta cortada con puerta (Wiqtory, G)
         {
             NK k; k.h = rawHB(); k.h.root = 31.f;
-            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 75.f; k.h.bPe = 4.75f; k.h.bPeTime = 70.f; k.h.click = 0.7125f; k.h.clickDec = 3.5f; k.h.clickF = 5150.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.675f; k.h.hCurve = -0.675f; k.h.hDec = 4.f; k.h.hFm = 0.025f; k.h.hHold = 50.f; k.h.hSemi = 47.f; k.h.nDec = 24.375f; k.h.nHold = 43.25f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.025f; k.h.subLv = 0.3125f; k.h.tnLevel = 0.f;
-            k.asym = 0.f; k.det1 = 0.1525f; k.det2 = 0.385f; k.drv = 36.f; k.eqG = -7.125f; k.gateS = 0.3f; k.hCut = 4.5f; k.hCutF = 2500.f; k.hGap = 2.5f; k.hyDim = 0.125f; k.hyMix = 0.05f; k.nWidth = 0.55f; k.soft = 0.f; k.uni1 = 3;
+            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 65.f; k.h.bPe = 10.75f; k.h.bPeTime = 107.5f; k.h.click = 0.7125f; k.h.clickDec = 3.5f; k.h.clickF = 5150.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.6f; k.h.hCurve = -0.725f; k.h.hDec = 5.5f; k.h.hFm = 0.f; k.h.hHold = 52.5f; k.h.hPos = 0.f; k.h.hSemi = 46.25f; k.h.nDec = 29.625f; k.h.nHold = 53.75f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.025f; k.h.subLv = 0.1375f; k.h.tnLevel = 0.f;
+            k.asym = 0.f; k.det1 = 0.1525f; k.det2 = 0.4f; k.drv = 35.f; k.eqG = -8.25f; k.gateS = 0.3875f; k.hCut = 3.f; k.hCutF = 3625.f; k.hGap = 2.5f; k.hyDim = 0.475f; k.hyMix = 0.025f; k.nWidth = 0.5f; k.soft = 0.f; k.uni1 = 2;
             buildNewKick(*this, k); break;
         }
         case 53: // Short Punch: cabeza corta y armonicos pares (PVC, G#)
         {
             NK k; k.h = rawHB(); k.h.root = 32.f;
-            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 30.f; k.h.bPe = 10.125f; k.h.bPeTime = 30.f; k.h.click = 1.f; k.h.clickDec = 4.f; k.h.clickF = 4100.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.875f; k.h.hCurve = 0.5f; k.h.hDec = 46.25f; k.h.hFm = 0.0375f; k.h.hHold = 98.75f; k.h.hSemi = 53.f; k.h.nDec = 2.f; k.h.nHold = 23.75f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.2125f; k.h.subLv = 0.125f; k.h.tnLevel = 0.f;
-            k.asym = 0.f; k.det1 = 0.16f; k.det2 = 0.385f; k.drv = 36.f; k.eqG = 1.5f; k.gateS = 0.35625f; k.hCut = 3.f; k.hCutF = 4937.5f; k.hGap = 1.5f; k.hyDim = 1.f; k.hyMix = 0.025f; k.nWidth = 0.475f; k.soft = 0.f; k.uni1 = 2;
+            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 30.f; k.h.bPe = 10.125f; k.h.bPeTime = 45.f; k.h.click = 1.f; k.h.clickDec = 3.5f; k.h.clickF = 4275.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.7f; k.h.hCurve = 0.5f; k.h.hDec = 43.25f; k.h.hFm = 0.0375f; k.h.hHold = 88.75f; k.h.hPos = 0.f; k.h.hSemi = 53.f; k.h.nDec = 2.f; k.h.nHold = 23.75f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.1625f; k.h.subLv = 0.3f; k.h.tnLevel = 0.f;
+            k.asym = 0.f; k.det1 = 0.22f; k.det2 = 0.385f; k.drv = 30.f; k.eqG = 2.625f; k.gateS = 0.38125f; k.hCut = 3.f; k.hCutF = 6000.f; k.hGap = 1.5f; k.hyDim = 1.f; k.hyMix = 0.1f; k.nWidth = 0.725f; k.soft = 0.35f; k.uni1 = 2;
             buildNewKick(*this, k); break;
         }
         case 54: // Epic Long Tail: cola de reverb muy larga (RAPTVRE, F#)
         {
             NK k; k.h = rawHB(); k.h.root = 30.f;
-            k.h.aCurve = 0.25f; k.h.aDec = 2837.5f; k.h.bDelay = 100.f; k.h.bPe = 18.75f; k.h.bPeTime = 118.75f; k.h.click = 0.6875f; k.h.clickDec = 3.5f; k.h.clickF = 5150.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.6f; k.h.hCurve = -0.825f; k.h.hDec = 4.f; k.h.hFm = 0.05f; k.h.hHold = 42.5f; k.h.hSemi = 44.75f; k.h.nDec = 6.375f; k.h.nHold = 14.f; k.h.nHp = 2425.f; k.h.noise = 0.6625f; k.h.pwmDepth = 0.f; k.h.subLv = 0.275f; k.h.tnLevel = 0.f;
-            k.asym = 0.05f; k.det1 = 0.f; k.det2 = 0.04f; k.drv = 31.f; k.eqG = -3.5625f; k.hCut = 6.f; k.hCutF = 5312.5f; k.hGap = 1.5f; k.hyDim = 0.5f; k.hyMix = 0.f; k.nWidth = 0.975f; k.rvDamp = 0.48125f; k.rvMix = 0.32f; k.rvSize = 0.7625f; k.soft = 0.5f; k.uni1 = 1; k.rvType = 3.f;
+            k.h.aCurve = 0.5f; k.h.aDec = 1962.5f; k.h.bDelay = 75.f; k.h.bPe = 20.25f; k.h.bPeTime = 96.25f; k.h.click = 0.6125f; k.h.clickDec = 2.5f; k.h.clickF = 5150.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.675f; k.h.hCurve = -0.725f; k.h.hDec = 5.5f; k.h.hFm = 0.05f; k.h.hHold = 35.f; k.h.hPos = 0.25f; k.h.hSemi = 38.75f; k.h.nDec = 11.625f; k.h.nHold = 24.5f; k.h.nHp = 1825.f; k.h.noise = 0.8375f; k.h.pwmDepth = 0.025f; k.h.subLv = 0.025f; k.h.tnLevel = 0.f;
+            k.asym = 0.125f; k.det1 = 0.f; k.det2 = 0.025f; k.drv = 23.f; k.eqG = -2.4375f; k.hCut = 7.5f; k.hCutF = 6000.f; k.hGap = 4.f; k.hyDim = 0.5f; k.hyMix = 0.f; k.nWidth = 0.95f; k.rvDamp = 0.74375f; k.rvHigh = 5500.f; k.rvLow = 75.f; k.rvMix = 0.32f; k.rvSize = 0.7625f; k.soft = 0.85f; k.uni1 = 1; k.rvType = 3.f;
+            k.volAuto = "0.20:0.0 0.55:-4.2 0.85:-1.8 1.25:-3.1 1.45:-6.0 1.62:-6.5 2.38:0.0 3.38:-0.5 3.62:-3.4 4.12:-15.1 4.38:-18.3 5.12:-60.0 5.38:-60.0";
             buildNewKick(*this, k); break;
         }
         case 55: // Kortex Chop: click largo y cola corta, armonicos pares (RY KORTEX, B)
         {
             NK k; k.h = rawHB(); k.h.root = 35.f;
-            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 72.5f; k.h.bPe = 8.25f; k.h.bPeTime = 70.f; k.h.click = 0.9375f; k.h.clickDec = 7.f; k.h.clickF = 5850.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.525f; k.h.hCurve = 0.5f; k.h.hDec = 22.75f; k.h.hFm = 0.2f; k.h.hHold = 78.75f; k.h.hSemi = 49.25f; k.h.nDec = 19.125f; k.h.nHold = 50.75f; k.h.nHp = 1025.f; k.h.noise = 0.9625f; k.h.pwmDepth = 0.4125f; k.h.subLv = 0.4375f; k.h.tnLevel = 0.f;
-            k.asym = 0.f; k.det1 = 0.175f; k.det2 = 0.115f; k.drv = 36.f; k.eqG = -5.8125f; k.gateS = 0.475f; k.hCut = 5.25f; k.hCutF = 1500.f; k.hGap = 1.5f; k.hyDim = 1.f; k.hyMix = 0.125f; k.nWidth = 0.325f; k.soft = 0.f; k.uni1 = 3;
+            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 72.5f; k.h.bPe = 9.75f; k.h.bPeTime = 55.f; k.h.click = 1.f; k.h.clickDec = 9.5f; k.h.clickF = 5850.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.575f; k.h.hCurve = 0.15f; k.h.hDec = 18.25f; k.h.hFm = 0.2f; k.h.hHold = 81.25f; k.h.hPos = 0.5f; k.h.hSemi = 46.25f; k.h.nDec = 24.375f; k.h.nHold = 61.25f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.5125f; k.h.subLv = 0.4125f; k.h.tnLevel = 0.f;
+            k.asym = 0.f; k.det1 = 0.235f; k.det2 = 0.115f; k.drv = 36.f; k.eqG = -8.0625f; k.gateS = 0.475f; k.hCut = 15.75f; k.hCutF = 1500.f; k.hGap = 1.f; k.hyDim = 1.f; k.hyMix = 0.175f; k.nWidth = 0.2f; k.soft = 0.f; k.uni1 = 3;
             buildNewKick(*this, k); break;
         }
         case 56: // Rumble Sub: grave limpio, sin crunch (LLISO Rumble, F)
         {
             NK k; k.h = rawHB(); k.h.root = 29.f;
-            k.h.aCurve = -0.05f; k.h.aDec = 1050.f; k.h.bDelay = 52.5f; k.h.bPe = 16.75f; k.h.bPeTime = 130.f; k.h.click = 1.f; k.h.clickDec = 4.f; k.h.clickF = 5150.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.575f; k.h.hCurve = -0.8f; k.h.hDec = 8.5f; k.h.hFm = 0.025f; k.h.hHold = 17.5f; k.h.hSemi = 46.25f; k.h.nDec = 2.f; k.h.nHold = 18.5f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.f; k.h.subLv = 0.7f; k.h.tnLevel = 0.f;
-            k.asym = 0.55f; k.det1 = 0.25f; k.det2 = 0.19f; k.drv = 8.f; k.eqG = -3.375f; k.hCut = 3.f; k.hCutF = 1500.f; k.hGap = 1.5f; k.hyDim = 0.25f; k.hyMix = 0.f; k.nWidth = 0.2f; k.soft = 0.85f; k.uni1 = 2;
+            k.h.aCurve = -0.125f; k.h.aDec = 1175.f; k.h.bDelay = 42.5f; k.h.bPe = 16.75f; k.h.bPeTime = 107.5f; k.h.click = 1.f; k.h.clickDec = 4.f; k.h.clickF = 3400.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.725f; k.h.hCurve = -0.7f; k.h.hDec = 7.f; k.h.hFm = 0.025f; k.h.hHold = 10.f; k.h.hPos = 0.f; k.h.hSemi = 43.25f; k.h.nDec = 3.5f; k.h.nHold = 18.5f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.f; k.h.subLv = 0.8f; k.h.tnLevel = 0.f;
+            k.asym = 0.6f; k.det1 = 0.19f; k.det2 = 0.28f; k.drv = 8.f; k.eqG = -1.875f; k.hCut = 13.5f; k.hCutF = 1500.f; k.hGap = 3.5f; k.hyDim = 0.25f; k.hyMix = 0.f; k.nWidth = 0.2f; k.soft = 0.85f; k.uni1 = 2;
             buildNewKick(*this, k); break;
         }
         case 57: // Wide Even Punch: cabeza larga, medios anchos (kicks 2, C)
         {
             NK k; k.h = rawHB(); k.h.root = 24.f;
-            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 45.f; k.h.bPe = 14.25f; k.h.bPeTime = 47.5f; k.h.click = 1.f; k.h.clickDec = 10.f; k.h.clickF = 4100.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.775f; k.h.hCurve = 0.325f; k.h.hDec = 26.75f; k.h.hFm = 0.175f; k.h.hHold = 116.25f; k.h.hSemi = 51.5f; k.h.nDec = 14.f; k.h.nHold = 29.f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.2f; k.h.subLv = 0.525f; k.h.tnLevel = 0.f;
-            k.asym = 0.f; k.det1 = 0.1525f; k.det2 = 0.0075f; k.drv = 36.f; k.eqG = 2.0625f; k.gateS = 0.475f; k.hCut = 3.f; k.hCutF = 1750.f; k.hGap = 1.5f; k.hyDim = 0.45f; k.hyMix = 0.1f; k.nWidth = 0.2f; k.soft = 0.f; k.uni1 = 2;
+            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 35.f; k.h.bPe = 11.25f; k.h.bPeTime = 70.f; k.h.click = 0.975f; k.h.clickDec = 10.5f; k.h.clickF = 3400.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.75f; k.h.hCurve = 0.45f; k.h.hDec = 17.75f; k.h.hFm = 0.1375f; k.h.hHold = 108.75f; k.h.hPos = 0.5f; k.h.hSemi = 48.5f; k.h.nDec = 19.25f; k.h.nHold = 45.5f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.2f; k.h.subLv = 0.6f; k.h.tnLevel = 0.f;
+            k.asym = 0.f; k.det1 = 0.2125f; k.det2 = 0.0675f; k.drv = 30.f; k.eqG = 0.5625f; k.gateS = 0.475f; k.hCut = 9.f; k.hCutF = 1500.f; k.hGap = 1.5f; k.hyDim = 0.45f; k.hyMix = 0.f; k.nWidth = 0.2f; k.soft = 0.15f; k.uni1 = 2;
             buildNewKick(*this, k); break;
         }
         case 58: // Noise Head: cabeza de ruido con caida de tono fuerte (Vertile, F#)
         {
             NK k; k.h = rawHB(); k.h.root = 30.f;
-            k.h.aCurve = 0.5f; k.h.aDec = 300.f; k.h.bDelay = 70.f; k.h.bPe = 16.5f; k.h.bPeTime = 103.75f; k.h.click = 0.5625f; k.h.clickDec = 15.25f; k.h.clickF = 5850.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.75f; k.h.hCurve = 0.5f; k.h.hDec = 47.75f; k.h.hFm = 0.175f; k.h.hHold = 120.f; k.h.hSemi = 47.f; k.h.nDec = 4.875f; k.h.nHold = 4.25f; k.h.nHp = 3325.f; k.h.noise = 0.85f; k.h.pwmDepth = 0.f; k.h.subLv = 0.075f; k.h.tnLevel = 0.f;
-            k.asym = 0.f; k.det1 = 0.19f; k.det2 = 0.4f; k.drv = 24.f; k.eqG = -9.f; k.hCut = 5.25f; k.hCutF = 2687.5f; k.hGap = 2.25f; k.hyDim = 0.95f; k.hyMix = 0.175f; k.nWidth = 1.f; k.soft = 0.275f; k.uni1 = 2;
+            k.h.aCurve = 0.5f; k.h.aDec = 362.5f; k.h.bDelay = 80.f; k.h.bPe = 17.25f; k.h.bPeTime = 130.f; k.h.click = 0.5875f; k.h.clickDec = 15.75f; k.h.clickF = 5850.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.775f; k.h.hCurve = 0.2f; k.h.hDec = 43.25f; k.h.hFm = 0.175f; k.h.hHold = 112.5f; k.h.hPos = 0.375f; k.h.hSemi = 47.f; k.h.nDec = 2.625f; k.h.nHold = 7.25f; k.h.nHp = 4075.f; k.h.noise = 0.8f; k.h.pwmDepth = 0.075f; k.h.subLv = 0.f; k.h.tnLevel = 0.f;
+            k.asym = 0.f; k.det1 = 0.205f; k.det2 = 0.46f; k.drv = 28.f; k.eqG = -8.25f; k.hCut = 15.75f; k.hCutF = 1500.f; k.hGap = 1.75f; k.hyDim = 1.f; k.hyMix = 0.25f; k.nWidth = 0.85f; k.soft = 0.f; k.uni1 = 3;
             buildNewKick(*this, k); break;
         }
         case 59: // Euphoric Long: cola larguisima y suave (Untitled, F#)
         {
             NK k; k.h = rawHB(); k.h.root = 30.f;
-            k.h.aCurve = 0.025f; k.h.aDec = 2050.f; k.h.bDelay = 72.5f; k.h.bPe = 11.25f; k.h.bPeTime = 75.625f; k.h.click = 0.85f; k.h.clickDec = 4.f; k.h.clickF = 5150.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.675f; k.h.hCurve = -0.9f; k.h.hDec = 4.f; k.h.hFm = 0.05f; k.h.hHold = 35.f; k.h.hSemi = 44.75f; k.h.nDec = 28.5f; k.h.nHold = 51.5f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.0125f; k.h.subLv = 0.4375f; k.h.tnLevel = 0.f;
-            k.asym = 0.0625f; k.det1 = 0.f; k.det2 = 0.13f; k.drv = 15.25f; k.eqG = 0.1875f; k.hCut = 18.f; k.hCutF = 1500.f; k.hGap = 4.f; k.hyDim = 0.375f; k.hyMix = 0.0125f; k.nWidth = 0.35f; k.rvDamp = 0.71875f; k.rvMix = 0.28f; k.rvSize = 1.f; k.soft = 0.625f; k.uni1 = 1; k.rvType = 3.f;
+            k.h.aCurve = 0.25f; k.h.aDec = 3300.f; k.h.bDelay = 72.5f; k.h.bPe = 11.25f; k.h.bPeTime = 79.375f; k.h.click = 0.85f; k.h.clickDec = 3.f; k.h.clickF = 5150.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.65f; k.h.hCurve = -0.85f; k.h.hDec = 4.f; k.h.hFm = 0.05f; k.h.hHold = 32.5f; k.h.hPos = 0.f; k.h.hSemi = 44.f; k.h.nDec = 33.75f; k.h.nHold = 62.f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.f; k.h.subLv = 0.2625f; k.h.tnLevel = 0.f;
+            k.asym = 0.075f; k.det1 = 0.f; k.det2 = 0.085f; k.drv = 19.25f; k.eqG = -2.4375f; k.hCut = 18.f; k.hCutF = 1500.f; k.hGap = 4.5f; k.hyDim = 0.425f; k.hyMix = 0.0125f; k.nWidth = 0.3f; k.rvDamp = 0.75625f; k.rvHigh = 12500.f; k.rvLow = 165.f; k.rvMix = 0.34f; k.rvSize = 0.825f; k.soft = 0.525f; k.uni1 = 1; k.rvType = 3.f;
+            k.volAuto = "0.20:0.0 0.35:-0.4 0.65:-8.0 0.95:-5.7 1.62:-11.5 2.88:-16.8 3.38:-10.1 3.62:-5.5 3.88:-2.5 4.38:0.0 5.88:0.0 6.38:-60.0";
             buildNewKick(*this, k); break;
         }
         case 60: // Color Kick (Chroma): resonador de acorde Sus4 agudo (LLISO Color Kick, A)
         {
             NK k; k.h = rawHB(); k.h.root = 33.f;
-            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 67.5f; k.h.bPe = 9.f; k.h.bPeTime = 47.5f; k.h.click = 0.975f; k.h.clickDec = 10.75f; k.h.clickF = 5150.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.6f; k.h.hCurve = -0.125f; k.h.hDec = 10.25f; k.h.hFm = 0.15f; k.h.hHold = 78.75f; k.h.hSemi = 53.f; k.h.nDec = 7.625f; k.h.nHold = 46.25f; k.h.nHp = 800.f; k.h.noise = 0.9125f; k.h.pwmDepth = 0.05f; k.h.subLv = 0.8f; k.h.tnLevel = 0.f;
-            k.asym = 0.f; k.det1 = 0.1375f; k.det2 = 0.0025f; k.drv = 36.f; k.eqG = -9.f; k.gateS = 0.3375f; k.hCut = 3.f; k.hCutF = 2500.f; k.hGap = 1.f; k.hyDim = 0.5f; k.hyMix = 0.f; k.nWidth = 0.225f; k.soft = 0.f; k.uni1 = 2; k.chord = 7; k.key = 4.f; k.oct = 4.f; k.ring = 0.8f;
+            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 47.5f; k.h.bPe = 10.5f; k.h.bPeTime = 40.f; k.h.click = 1.f; k.h.clickDec = 13.75f; k.h.clickF = 4275.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.525f; k.h.hCurve = 0.125f; k.h.hDec = 7.25f; k.h.hFm = 0.15f; k.h.hHold = 66.25f; k.h.hPos = 0.f; k.h.hSemi = 53.f; k.h.nDec = 11.375f; k.h.nHold = 41.75f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.175f; k.h.subLv = 0.8f; k.h.tnLevel = 0.f;
+            k.asym = 0.1f; k.det1 = 0.1525f; k.det2 = 0.f; k.drv = 32.f; k.eqG = -9.f; k.gateS = 0.25f; k.hCut = 4.5f; k.hCutF = 4375.f; k.hGap = 1.f; k.hyDim = 0.5f; k.hyMix = 0.f; k.nWidth = 0.2f; k.soft = 0.2f; k.uni1 = 3; k.chord = 7; k.key = 4.f; k.oct = 4.f; k.ring = 0.8f;
             buildNewKick(*this, k); break;
         }
         case 61: // Zaag: grave tipo diente de sierra, cabeza corta, cortado (E)
         {
             NK k; k.h = rawHB(); k.h.root = 28.f;
-            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 37.5f; k.h.bPe = 5.5f; k.h.bPeTime = 70.f; k.h.click = 1.f; k.h.clickDec = 3.5f; k.h.clickF = 4100.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.475f; k.h.hCurve = -0.9f; k.h.hDec = 4.f; k.h.hFm = 0.05f; k.h.hHold = 41.25f; k.h.hSemi = 47.75f; k.h.nDec = 20.625f; k.h.nHold = 37.25f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.175f; k.h.subLv = 0.6875f; k.h.tnLevel = 0.f;
-            k.asym = 0.f; k.det1 = 0.145f; k.det2 = 0.1975f; k.drv = 28.5f; k.eqG = -8.25f; k.gateS = 0.4125f; k.hCut = 3.f; k.hCutF = 4937.5f; k.hGap = 1.5f; k.hyDim = 0.65f; k.hyMix = 0.0125f; k.nWidth = 0.2f; k.soft = 0.f; k.uni1 = 4;
+            k.h.aCurve = 0.1f; k.h.aDec = 1100.f; k.h.bDelay = 47.5f; k.h.bPe = 4.f; k.h.bPeTime = 70.f; k.h.click = 1.f; k.h.clickDec = 3.5f; k.h.clickF = 4100.f; k.h.eoLevel = 0.f; k.h.hAmt = 0.65f; k.h.hCurve = -0.75f; k.h.hDec = 13.f; k.h.hFm = 0.05f; k.h.hHold = 38.75f; k.h.hPos = 0.25f; k.h.hSemi = 47.75f; k.h.nDec = 25.875f; k.h.nHold = 47.75f; k.h.nHp = 800.f; k.h.noise = 1.f; k.h.pwmDepth = 0.125f; k.h.subLv = 0.6125f; k.h.tnLevel = 0.f;
+            k.asym = 0.f; k.det1 = 0.16f; k.det2 = 0.1975f; k.drv = 36.f; k.eqG = -7.875f; k.gateS = 0.3875f; k.hCut = 3.f; k.hCutF = 6000.f; k.hGap = 1.5f; k.hyDim = 0.65f; k.hyMix = 0.0125f; k.nWidth = 0.2f; k.soft = 0.f; k.uni1 = 4;
             buildNewKick(*this, k); break;
         }
         default: break;

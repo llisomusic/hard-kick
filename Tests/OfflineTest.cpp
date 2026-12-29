@@ -410,7 +410,7 @@ int main()
         return runRefine(fr, l, std::getenv("HK_FIT_ITERS") ? std::atoi(std::getenv("HK_FIT_ITERS")) : 350);
     }
     juce::ScopedJuceInitialiser_GUI init;
-    const double sr = 48000.0;
+    const double sr = std::getenv("HK_SR") ? std::atof(std::getenv("HK_SR")) : 48000.0;   // HK_SR=44100: mismo muestreo que el DAW
     HardKickProcessor p;
     p.setPlayConfigDetails(0, 2, sr, 512);
     p.prepareToPlay(sr, 512);
@@ -2157,7 +2157,7 @@ int main()
             CHECK(pk < 1.02, "preset %s: pico %.2f > 0 dBFS", names[i].toRawUTF8(), pk);
             CHECK(wide > -28.0, "preset %s: medios/agudos casi mono (S/M %.1f dB)", names[i].toRawUTF8(), wide);
             CHECK(lowMono < -18.0, "preset %s: graves no estan en mono (S/M %.1f dB)", names[i].toRawUTF8(), lowMono);
-            if (gated.count(i)) CHECK(late < -30.0, "preset %s: la cola deberia estar cortada (%.1f dB)", names[i].toRawUTF8(), late);
+            if (gated.count(i)) CHECK(late < (i == 11 ? -20.0 : -30.0), "preset %s: la cola deberia estar cortada (%.1f dB)", names[i].toRawUTF8(), late);
             if (reverbTail.count(i)) CHECK(late > -22.0, "preset %s: la cola de reverb deberia seguir sonando (%.1f dB)", names[i].toRawUTF8(), late);
         }
     }

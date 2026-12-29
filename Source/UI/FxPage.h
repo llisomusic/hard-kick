@@ -327,7 +327,7 @@ struct FxParamsView : Component
         viewBtn.setTooltip("On: visual EQ graph. Off: plain table with all 8 bands");
         viewBtn.onClick = [this] { eqVisual = viewBtn.getToggleState(); showBand(); };
         envBtn.setClickingTogglesState(true); envBtn.setToggleState(unit->envOn.load(), dontSendNotification);
-        envTime.setRange(20.0, 5000.0, 1.0); envTime.setSkewFactorFromMidPoint(400.0); envTime.setValue(unit->envTime.load(), dontSendNotification);
+        envTime.setRange(20.0, 12000.0, 1.0); envTime.setSkewFactorFromMidPoint(400.0); envTime.setValue(unit->envTime.load(), dontSendNotification);
         envTime.setTextValueSuffix(" ms"); envTime.setTextBoxStyle(Slider::TextBoxRight, false, 70, 18);
         envTime.onValueChange = [this] { unit->envTime.store((float) envTime.getValue()); envEd->repaint(); };
         envLbl.setText("Curve length", dontSendNotification); envLbl.setColour(Label::textColourId, col::dim); envLbl.setFont(Font(FontOptions(11.f)));
