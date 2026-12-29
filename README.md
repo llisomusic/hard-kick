@@ -99,3 +99,14 @@ Opción más fácil: doble clic en `build_windows.bat` (necesita VS 2022 + CMake
 
 ## Cambio de nombre
 El plugin se llama ahora **GetAKick**. Archivos: `GetAKick.vst3` / `GetAKick.exe`. La carpeta de datos `Documents/HardKick` (presets, wavetables, cadenas de FX, favoritos) se migra sola a `Documents/GetAKick`. El instalador borra el `HardKick.vst3` antiguo. El identificador interno del plugin no cambia, asi que tus proyectos antiguos siguen cargando.
+
+## Pestaña TAIL (v0.5)
+Una etapa nueva que va **después de los FX y antes del master** y hace evolucionar la cola del kick con el tiempo, como en un kick de referencia. Empieza apagada, así que ningún preset cambia hasta que la enciendes.
+- **Gráfica** con las curvas en el tiempo (0-1,6 s). Arrastra **START** (cuándo empieza el cambio) y **LENGTH END** (cuándo termina); doble clic = valores por defecto. Cada curva muestra su cantidad en la leyenda.
+- **Round** (0-100 %): la onda se va mezclando con su fundamental suavizada, así la cuadrada pasa a redonda sin perder el nivel.
+- **Fundamental dip** (0-30 dB): baja la fundamental de la nota tocada un rato (el hueco que deja respirar al tono de medios).
+- **Mid tone** (0-18 dB) y **Mid tone freq** (150-1500 Hz, 450 por defecto): sube un tono de medios que aparece y se mantiene.
+- **Brightness** (0-12 dB): abre los agudos.
+- **Grain** (0-100 %): ruido solo en los flancos de la onda (flancos sucios).
+- Debajo, el osciloscopio del kick (con la forma de onda de la referencia cargada en MASTER) para ver el efecto.
+- Los controles son parámetros normales (se guardan en los presets, se automatizan y entran en A/B y deshacer). Hay un test automático: apagado = idéntico, el hueco baja la fundamental, el redondeo redondea y todo al máximo no da NaN.

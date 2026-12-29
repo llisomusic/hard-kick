@@ -5,6 +5,7 @@
 #include "DSP/Engine.h"
 #include "FX/FxChain.h"
 #include "DSP/Meters.h"
+#include "DSP/TailShaper.h"
 
 namespace hk
 {
@@ -192,6 +193,8 @@ private:
     Limiter limiter;
     float dcX[2] {}, dcY[2] {};
     hk::Ptr mGain, mPan, mWidth, mMid, mSide, mMono, mLimit, mCeil, iOn, iIn, iEff, iCurve, iClip, iOut;
+    hk::Ptr tsOn, tsStart, tsLen, tsRound, tsDip, tsSwell, tsSwHz, tsBright, tsGrain;
+    hk::TailShaper tailShaper;   // etapa TAIL (despues de los FX)
     hk::FxContext fxCtx;
     juce::AudioFormatManager formats;
 

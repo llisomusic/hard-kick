@@ -285,6 +285,16 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createLayout()
     F("m_infl_curve", "Inflator Curve", -50.f, 50.f, 0.f);
     B("m_infl_clip", "Inflator Clip 0dB", true);
     F("m_infl_out", "Inflator Output", -12.f, 0.f, 0.f);
+    // Tail Shaper (la cola del kick evoluciona con el tiempo; apagado por defecto)
+    B("ts_on", "Tail Shaper On", false);
+    F("ts_start", "Tail Start", 0.05f, 1.5f, 0.30f);
+    F("ts_len", "Tail Length", 0.05f, 1.5f, 0.40f);
+    F("ts_round", "Tail Round", 0.f, 100.f, 0.f);
+    F("ts_dip", "Tail Fundamental Dip", 0.f, 30.f, 0.f);
+    F("ts_swell", "Tail Mid Tone", 0.f, 18.f, 0.f);
+    F("ts_swhz", "Tail Mid Tone Freq", 150.f, 1500.f, 450.f, 450.f);
+    F("ts_bright", "Tail Brightness", 0.f, 12.f, 0.f);
+    F("ts_grain", "Tail Grain", 0.f, 100.f, 0.f);
     B("m_limit", "Master Limiter", false);
     F("m_ceil", "Master Ceiling", -12.f, 0.f, -0.3f);
     return L;

@@ -427,7 +427,13 @@ int main()
         for (int i = 0; i < HardKickProcessor::factoryPresetNames().size(); ++i)
         {
             if (std::getenv("HK_DUMP_ONLY") && std::atoi(std::getenv("HK_DUMP_ONLY")) != i) continue;
-            p.applyFactoryPreset(i); p.doReset(); const int note = (int) p.apvts.getRawParameterValue("g_root")->load();
+            p.applyFactoryPreset(i);
+            if (const char* ts = std::getenv("HK_TS"))   // p. ej. HK_TS="on=1,round=100,dip=22,swell=10": ajustes de la etapa TAIL para ver su efecto en el volcado
+            {
+                p.setParamReal("ts_on", 1.f);
+                for (auto& kv : juce::StringArray::fromTokens(ts, ",", "")) { const auto k = kv.upToFirstOccurrenceOf("=", false, false).trim(); if (k.isNotEmpty() && k != "on") p.setParamReal("ts_" + k, kv.fromFirstOccurrenceOf("=", false, false).getFloatValue()); }
+            }
+            p.doReset(); const int note = (int) p.apvts.getRawParameterValue("g_root")->load();
             auto y = renderKick(p, sr, note, 1.2);
             juce::String nm = HardKickProcessor::factoryPresetNames()[i].retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
             juce::File f = dir.getChildFile(juce::String(i).paddedLeft('0', 2) + "_" + nm + ".wav"); f.deleteFile();
@@ -872,6 +878,30 @@ int main()
         const auto a0 = rms(false), a1 = rms(true);
         std::printf("Inflator: RMS %.3f -> %.3f, pico %.3f -> %.3f\n", a0.first, a1.first, a0.second, a1.second);
         CHECK(a1.first > a0.first * 1.2 && a1.second <= 1.0001, "Inflator no sube el nivel o pasa de 0 dBFS");
+        // Tail Shaper: apagado = identico; el hueco baja la fundamental, el redondeo reduce lo cuadrado y todo es finito
+        {
+            auto goertzel = [&](const std::vector<float>& x, double f, double a, double b) { double re = 0, im = 0; const int i0 = (int) (a * sr), i1 = (int) (b * sr); for (int i = i0; i < i1; ++i) { const double w = 6.283185307179586 * f * i / sr; re += x[(size_t) i] * std::cos(w); im += x[(size_t) i] * std::sin(w); } return std::sqrt(re * re + im * im) / (double) (i1 - i0); };
+            auto transFrac = [&](const std::vector<float>& x, double a, double b) { float pk = 0.f; const int i0 = (int) (a * sr), i1 = (int) (b * sr); for (int i = i0; i < i1; ++i) pk = std::max(pk, std::abs(x[(size_t) i])); int c = 0; for (int i = i0; i < i1; ++i) c += std::abs(x[(size_t) i]) < 0.6f * pk; return (double) c / (double) (i1 - i0); };
+            auto kick = [&](auto setup) { p.resetToDefaults(); p.applyInternalPreset(34); setup(); return renderKick(p, sr, 29, 1.0); };
+            const auto base = kick([] {});
+            const auto offSame = kick([&] { p.setParamReal("ts_on", 0.f); p.setParamReal("ts_round", 100.f); p.setParamReal("ts_dip", 20.f); p.setParamReal("ts_swell", 12.f); p.setParamReal("ts_grain", 80.f); });
+            CHECK(base == offSame, "Tail Shaper apagado cambia el sonido");
+            const auto dip = kick([&] { p.setParamReal("ts_on", 1.f); p.setParamReal("ts_dip", 24.f); p.setParamReal("ts_start", 0.3f); p.setParamReal("ts_len", 0.4f); });
+            const double f0 = 440.0 * std::pow(2.0, (29 - 69) / 12.0), g0 = goertzel(base, f0, 0.42, 0.52), g1 = goertzel(dip, f0, 0.42, 0.52);
+            std::printf("Tail Shaper hueco: fundamental %.4f -> %.4f (%.1f dB)\n", g0, g1, 20.0 * std::log10(std::max(1e-9, g1) / std::max(1e-9, g0)));
+            CHECK(g1 < g0 * 0.4, "el hueco del Tail Shaper no baja la fundamental (>8 dB)");
+            std::vector<float> sq((size_t) sr), sqR((size_t) sr);   // onda cuadrada de 40 Hz pasada directamente por la etapa
+            for (size_t i = 0; i < sq.size(); ++i) sq[i] = sqR[i] = std::sin(6.283185307179586 * 40.0 * (double) i / sr) >= 0.0 ? 0.5f : -0.5f;
+            { hk::TailShaper ts; ts.prepare(sr); hk::TailShaper::Settings st; st.round = 1.f; st.start = 0.05f; st.len = 0.05f;
+              for (int pos = 0; pos + 512 <= (int) sqR.size(); pos += 512) ts.process(sqR.data() + pos, sqR.data() + pos, 512, (double) pos / sr, 40.f, st); }
+            const double t0 = transFrac(sq, 0.3, 0.4), t1 = transFrac(sqR, 0.3, 0.4);
+            CHECK(t1 > t0 + 0.05, "el redondeo del Tail Shaper no redondea la onda");
+            const auto all = kick([&] { p.setParamReal("ts_on", 1.f); p.setParamReal("ts_round", 100.f); p.setParamReal("ts_dip", 30.f); p.setParamReal("ts_swell", 18.f); p.setParamReal("ts_bright", 12.f); p.setParamReal("ts_grain", 100.f); p.setParamReal("ts_start", 0.05f); p.setParamReal("ts_len", 0.05f); });
+            bool fin = true; double pk = 0; for (float v : all) { fin &= std::isfinite(v); pk = std::max(pk, (double) std::abs(v)); }
+            std::printf("Tail Shaper todo al maximo: finito %d, pico %.2f\n", (int) fin, pk);
+            CHECK(fin && pk < 20.0, "Tail Shaper al maximo da NaN o nivel excesivo");
+            p.resetToDefaults();
+        }
         // Export con opciones
         HardKickProcessor::ExportOptions o; o.bits = 16; o.mono = true; o.normalize = true; o.normDb = -1.f;
         const auto f = outDir.getChildFile("export_v16.wav"); p.resetToDefaults();
