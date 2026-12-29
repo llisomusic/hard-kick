@@ -4,6 +4,8 @@
 #include "../Source/DSP/TailShaper.h"
 #include "../Source/UI/Widgets.h"
 #include <chrono>
+#include <thread>
+#include <atomic>
 #include <cstdio>
 
 static int failures = 0;
@@ -17,10 +19,10 @@ static double zeroCrossFreq(const std::vector<float>& x, double sr, double t0, d
     return zc * 0.5 / len;
 }
 
-static std::vector<float> renderKick(HardKickProcessor& p, double sr, int note, double seconds)
+static std::vector<float> renderKick(HardKickProcessor& p, double sr, int note, double seconds, std::vector<float>* right = nullptr)
 {
     const int block = 512, total = (int) (seconds * sr);
-    std::vector<float> mono((size_t) total, 0.f);
+    std::vector<float> mono((size_t) total, 0.f); if (right != nullptr) right->assign((size_t) total, 0.f);
     juce::AudioBuffer<float> buf(2, block);
     for (int pos = 0; pos < total; pos += block)
     {
@@ -29,7 +31,7 @@ static std::vector<float> renderKick(HardKickProcessor& p, double sr, int note, 
         juce::MidiBuffer midi;
         if (pos == 0) midi.addEvent(juce::MidiMessage::noteOn(1, note, 1.0f), 0);
         p.processBlock(buf, midi);
-        for (int i = 0; i < n; ++i) mono[(size_t) (pos + i)] = 0.5f * (buf.getSample(0, i) + buf.getSample(1, i));
+        for (int i = 0; i < n; ++i) { mono[(size_t) (pos + i)] = 0.5f * (buf.getSample(0, i) + buf.getSample(1, i)); if (right != nullptr) (*right)[(size_t) (pos + i)] = buf.getSample(1, i); }
     }
     return mono;
 }
@@ -422,24 +424,49 @@ int main()
         }
         return 0;
     }
+    if (std::getenv("HK_FXAUDIT"))   // cuanto cambia cada efecto con sus valores por defecto (todas las fuentes enlazadas) sobre el kick init: diferencia relativa en dB, total y por bandas
+    {
+        auto dft = [&](const std::vector<float>& x, double f) { double re = 0, im = 0; const int i0 = (int) (0.05 * sr), i1 = (int) (0.45 * sr); for (int i = i0; i < i1; ++i) { const double w = 6.283185307179586 * f * i / sr; re += x[(size_t) i] * std::cos(w); im += x[(size_t) i] * std::sin(w); } return std::sqrt(re * re + im * im) / (double) (i1 - i0); };
+        p.resetToDefaults(); p.fx.clear(); p.setParamReal("m_limit", 0.f); p.doReset(); auto dry = renderKick(p, sr, 36, 0.6);
+        double ed = 0; for (float v : dry) ed += (double) v * v;
+        std::printf("%-34s %8s | harmonicos nuevos (dB vs fundamental)  H2   H3   H5   H8(1.5k)  H16(3k)\n", "efecto (defecto, todas las fuentes)", "cambio");
+        for (int t = 0; t < hk::FX_Count; ++t)
+        {
+            p.resetToDefaults(); p.fx.clear(); p.setParamReal("m_limit", 0.f);
+            auto u = p.fx.add(t); u->srcMask.store(63); p.doReset(); auto wet = renderKick(p, sr, 36, 0.6);
+            double dd = 0, ew = 0; for (size_t i = 0; i < wet.size() && i < dry.size(); ++i) { const double e = (double) wet[i] - dry[i]; dd += e * e; ew += (double) wet[i] * wet[i]; }
+            const double f0 = 65.406; const double g0 = dft(dry, f0) + 1e-12;
+            std::printf("%-34s %7.1f dB | wet/dry nivel %5.1f dB | dif en armonicos: ", hk::fxName(t).toRawUTF8(), 10.0 * std::log10(dd / ed + 1e-12), 10.0 * std::log10(ew / ed + 1e-12));
+            for (double h : { 2.0, 3.0, 5.0, 23.0, 46.0 }) std::printf(" %+5.1f", 20.0 * std::log10((dft(wet, f0 * h) + 1e-12) / (dft(dry, f0 * h) + 1e-12)));
+            std::printf("\n");
+        }
+        return 0;
+    }
     if (const char* dd = std::getenv("HK_DUMP"))   // escribe cada preset publico como WAV float (1,2 s, sin normalizar) para analizarlos fuera
     {
         juce::File dir(dd); dir.createDirectory();
         for (int i = 0; i < HardKickProcessor::factoryPresetNames().size(); ++i)
         {
             if (std::getenv("HK_DUMP_ONLY") && std::atoi(std::getenv("HK_DUMP_ONLY")) != i) continue;
-            p.applyFactoryPreset(i);
+            p.applyFactoryPreset(i); p.fx.legacyRouting.store(std::getenv("HK_LEGACY") != nullptr);   // HK_LEGACY=1: ruteo antiguo, para comparar
             if (const char* ts = std::getenv("HK_TS"))   // p. ej. HK_TS="round=1,dip=12,swell=9": anade un Tail Shaper al final de la cadena del preset para ver su efecto en el volcado
             {
                 auto u = p.fx.add(hk::FX_Tail); static const char* keys[] = { "start", "len", "round", "dip", "swell", "swhz", "bright", "grain", "mix" };
                 for (auto& kv : juce::StringArray::fromTokens(ts, ",", "")) { const auto k = kv.upToFirstOccurrenceOf("=", false, false).trim(); for (int j = 0; j < 9; ++j) if (k == keys[j]) u->set(j, kv.fromFirstOccurrenceOf("=", false, false).getFloatValue()); }
             }
-            p.doReset(); const int note = (int) p.apvts.getRawParameterValue("g_root")->load();
-            auto y = renderKick(p, sr, note, 1.2);
+            if (std::getenv("HK_CHAIN")) { std::printf("CADENA %d %s:", i, HardKickProcessor::factoryPresetNames()[i].toRawUTF8()); for (auto& u : p.fx.snapshot()) std::printf("  %s%s[%s]", hk::fxName(u->type).toRawUTF8(), u->bypass.load() ? "(byp)" : "", [&]{ static char b[16]; int m = u->srcMask.load(); std::snprintf(b, sizeof b, "%d%d%d%d%d%d", m & 1, (m >> 1) & 1, (m >> 2) & 1, (m >> 3) & 1, (m >> 4) & 1, (m >> 5) & 1); return b; }()); std::printf("\n"); }
+            p.doReset(); int note = (int) p.apvts.getRawParameterValue("g_root")->load(); if (const char* hn = std::getenv("HK_NOTE")) note = std::atoi(hn);   // HK_NOTE=41 toca otra nota (p. ej. la numeracion de octavas de otro DAW)
+            std::vector<float> yR; auto y = renderKick(p, sr, note, 1.2, &yR);   // yR = canal derecho (para analizar el mid/side)
             juce::String nm = HardKickProcessor::factoryPresetNames()[i].retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
             juce::File f = dir.getChildFile(juce::String(i).paddedLeft('0', 2) + "_" + nm + ".wav"); f.deleteFile();
             juce::AudioBuffer<float> ab(1, (int) y.size()); std::copy(y.begin(), y.end(), ab.getWritePointer(0));
             juce::WavAudioFormat wav; if (auto* fos = f.createOutputStream().release()) if (std::unique_ptr<juce::AudioFormatWriter> w { wav.createWriterFor(fos, sr, 1, 32, {}, 0) }) w->writeFromAudioSampleBuffer(ab, 0, (int) y.size());
+            if (std::getenv("HK_DUMP_STEREO"))   // ademas <nombre>_st.wav con L/R reales
+            {
+                juce::AudioBuffer<float> st(2, (int) y.size()); for (size_t k = 0; k < y.size(); ++k) { st.setSample(0, (int) k, y[k] * 2.f - yR[k]); st.setSample(1, (int) k, yR[k]); }
+                juce::File f2 = dir.getChildFile(juce::String(i).paddedLeft('0', 2) + "_" + nm + "_st.wav"); f2.deleteFile();
+                if (auto* fos = f2.createOutputStream().release()) if (std::unique_ptr<juce::AudioFormatWriter> w { wav.createWriterFor(fos, sr, 2, 32, {}, 0) }) w->writeFromAudioSampleBuffer(st, 0, (int) y.size());
+            }
             std::printf("DUMP %2d %-28s nota %d\n", i, HardKickProcessor::factoryPresetNames()[i].toRawUTF8(), note);
         }
         return 0;
@@ -704,6 +731,64 @@ int main()
             CHECK(dmax < 1e-4, "un efecto sin fuentes enlazadas cambia el sonido (dif %.5f)", dmax);
             p.fx.clear();
         }
+        {   // cada oscilador por separado: con el efecto (silencio) solo en Osc N, el resultado = el kick sin ese oscilador; el resto pasa intacto
+            auto setup = [&](bool o1, bool o2, bool o3) {
+                p.resetToDefaults(); p.fx.clear(); p.setParamReal("m_limit", 0.f);
+                p.setParamReal("o1_on", o1 ? 1.f : 0.f); p.setParamReal("o2_on", o2 ? 1.f : 0.f); p.setParamReal("o3_on", o3 ? 1.f : 0.f);
+                p.setParamReal("o1_level", 0.7f); p.setParamReal("o2_level", 0.6f); p.setParamReal("o2_semi", 7.f); p.setParamReal("o3_level", 0.5f); p.setParamReal("o3_semi", 12.f); };
+            for (int which = 0; which < 3; ++which)
+            {
+                setup(which != 0, which != 1, which != 2); p.doReset(); auto without = renderKick(p, sr, 36, 0.3);
+                setup(true, true, true); auto um = p.fx.add(hk::FX_Util); um->assign[0].store(1); p.setParamReal("fxa1", 0.f); um->srcMask.store(1 << which); p.doReset(); auto muted = renderKick(p, sr, 36, 0.3);
+                double ew = 0, dm = 0, dEarly = 0; const size_t i0 = (size_t) (0.06 * sr);   // el silencio del Util tiene un fundido de unos ms: se mide despues
+                for (size_t i = i0; i < without.size(); ++i) { ew += without[i] * without[i]; dm += (without[i] - muted[i]) * (without[i] - muted[i]); }
+                for (size_t i = 0; i < i0; ++i) dEarly += (without[i] - muted[i]) * (without[i] - muted[i]);
+                if (std::getenv("HK_ROUTE_DBG") && which == 0) { for (int w = 0; w < 12; ++w) { double e = 0, e0 = 0; for (int i = w * 220; i < (w + 1) * 220; ++i) { e += (without[(size_t) i] - muted[(size_t) i]) * (without[(size_t) i] - muted[(size_t) i]); e0 += without[(size_t) i] * without[(size_t) i]; } std::printf("  ruteo dbg %2d-%2d ms: resto %.5f (sin osc1 %.4f)\n", w * 5, (w + 1) * 5, e, e0); } }
+                std::printf("Ruteo Osc %d: energia sin ese osc %.4f, dif con efecto solo en ese osc %.6f (primeros 60 ms: %.4f)\n", which + 1, ew, dm, dEarly);
+                CHECK(dm < ew * 1e-3, "efecto solo en Osc %d: el resto de osciladores no pasa intacto (dif %.5f de %.5f)", which + 1, dm, ew);
+            }
+            p.fx.clear(); p.setParamReal("fxa1", 0.f); p.resetToDefaults();
+        }
+        {   // TODOS los tipos de efecto respetan el selector de fuentes: render(Osc1+Osc2, efecto solo en Osc1) = render(solo Osc1, efecto) + render(solo Osc2, efecto)
+            int bad = 0;
+            for (int t = 0; t < hk::FX_Count; ++t)
+            {
+                if (t == hk::FX_Util) continue;
+                auto run = [&](bool o1, bool o2, bool withPreset) {
+                    p.resetToDefaults(); p.fx.clear(); p.setParamReal("m_limit", 0.f);
+                    p.setParamReal("o1_on", o1 ? 1.f : 0.f); p.setParamReal("o2_on", o2 ? 1.f : 0.f); p.setParamReal("o3_on", 0.f);
+                    p.setParamReal("o1_level", 0.7f); p.setParamReal("o2_level", 0.6f); p.setParamReal("o2_semi", 7.f);
+                    auto u = p.fx.add(t); u->srcMask.store(1); if (withPreset && hk::fxPresetNames(t).size() > 0) hk::fxApplyPreset(*u, 0); u->srcMask.store(1);
+                    p.doReset(); return renderKick(p, sr, 36, 0.35); };
+                for (int pr = 0; pr < 2; ++pr)
+                {
+                    auto both = run(true, true, pr == 1), a1 = run(true, false, pr == 1), a2 = run(false, true, pr == 1);
+                    double eb = 0, d = 0; for (size_t i = 0; i < both.size(); ++i) { const double e = (double) both[i] - ((double) a1[i] + (double) a2[i]); d += e * e; eb += (double) both[i] * both[i]; }
+                    if (d > eb * 2e-3 + 1e-9) { ++bad; std::printf("  [ruteo] %s%s: Osc 2 no pasa intacto con el efecto solo en Osc 1 (dif %.5f de %.4f)\n", hk::fxName(t).toRawUTF8(), pr ? " (preset 0)" : "", d, eb); }
+                }
+            }
+            CHECK(bad == 0, "%d tipos de efecto no respetan el selector de fuentes", bad);
+            p.fx.clear(); p.resetToDefaults();
+        }
+        {   // CADENAS: varios efectos con fuentes distintas. Cada fuente debe pasar SOLO por los efectos que la tienen marcada.
+            // A = ganancia -12 dB solo en Osc 1; B = -12 dB solo en Osc 2; C = -6 dB en Osc 2 y Osc 3. Esperado: Osc1 -12, Osc2 -18, Osc3 -6.
+            auto only = [&](int which) {
+                p.resetToDefaults(); p.fx.clear(); p.setParamReal("m_limit", 0.f);
+                p.setParamReal("o1_on", which == 0 ? 1.f : 0.f); p.setParamReal("o2_on", which == 1 ? 1.f : 0.f); p.setParamReal("o3_on", which == 2 ? 1.f : 0.f);
+                p.setParamReal("o1_level", 0.7f); p.setParamReal("o2_level", 0.6f); p.setParamReal("o2_semi", 7.f); p.setParamReal("o3_level", 0.5f); p.setParamReal("o3_semi", 12.f); };
+            std::vector<float> st[3];
+            for (int w = 0; w < 3; ++w) { only(w); p.doReset(); st[w] = renderKick(p, sr, 36, 0.3); }
+            only(0); p.setParamReal("o2_on", 1.f); p.setParamReal("o3_on", 1.f);
+            auto mk = [&](float g, int mask) { auto u = p.fx.add(hk::FX_Util); u->set(0, g); u->srcMask.store(mask); return u; };
+            mk(-12.f, 1); mk(-12.f, 2); mk(-6.f, 4 | 2);
+            p.fx.ensureShadows(); p.doReset(); auto got = renderKick(p, sr, 36, 0.3);
+            const double g1 = std::pow(10.0, -12.0 / 20), g2 = std::pow(10.0, -18.0 / 20), g3 = std::pow(10.0, -6.0 / 20);
+            double ee = 0, de = 0;
+            for (size_t i = (size_t) (0.02 * sr); i < got.size(); ++i) { const double e = g1 * st[0][i] + g2 * st[1][i] + g3 * st[2][i]; ee += e * e; de += (got[i] - e) * (got[i] - e); }
+            std::printf("Cadena de efectos con fuentes distintas: energia esperada %.4f, error %.6f\n", ee, de);
+            CHECK(de < ee * 2e-3, "cadena con fuentes distintas: cada fuente deberia pasar solo por sus efectos (error %.5f de %.5f)", de, ee);
+            p.fx.clear(); p.resetToDefaults();
+        }
         auto v = p.fx.add(hk::FX_Dist); v->srcMask.store(0x1B);
         juce::MemoryBlock mb; p.getStateInformation(mb); p.fx.clear(); p.setStateInformation(mb.getData(), (int) mb.getSize());
         auto sn = p.fx.snapshot(); CHECK(sn.size() == 1 && sn[0]->srcMask.load() == 0x1B, "srcMask no se restaura");
@@ -902,6 +987,14 @@ int main()
             bool fin = true; double pk = 0; for (float v : all) { fin &= std::isfinite(v); pk = std::max(pk, (double) std::abs(v)); }
             std::printf("Tail Shaper todo al maximo: finito %d, pico %.2f\n", (int) fin, pk);
             CHECK(fin && pk < 20.0, "Tail Shaper al maximo da NaN o nivel excesivo");
+            // los presets de cola larga llevan un Tail Shaper (antes del clip final) y el de referencia no
+            for (int idx : { 35, 36, 37, 38, 41, 43, 45, 46, 48, 49 })
+            {
+                p.resetToDefaults(); p.applyInternalPreset(idx); auto sn = p.fx.snapshot(); int nt = 0, posTail = -1, posClip = -1;
+                for (size_t i = 0; i < sn.size(); ++i) { if (sn[i]->type == hk::FX_Tail) { ++nt; posTail = (int) i; } if (sn[i]->type == hk::FX_Clip) posClip = (int) i; }
+                CHECK(nt == 1 && posTail < posClip, "preset %d: debe tener un Tail Shaper antes del clip final", idx);
+            }
+            { p.resetToDefaults(); p.applyInternalPreset(34); auto sn = p.fx.snapshot(); int nt = 0; for (auto& u : sn) nt += u->type == hk::FX_Tail; CHECK(nt == 0, "el preset de referencia no debe llevar Tail Shaper"); }
             p.resetToDefaults(); p.fx.clear();
         }
         // Export con opciones
@@ -1982,6 +2075,108 @@ int main()
             std::printf("Fuzz 40 parches aleatorios: %d malos, pico maximo %.2f\n", bad, maxPeak);
             CHECK(bad == 0, "fuzz: %d parches con NaN/inf o nivel excesivo", bad);
         }
+    }
+    {   // Chroma como resonador: Key = F -> el anillo suena a F (174,6 Hz) y no a G (196 Hz); un acorde mayor suma A y C; Ring alarga la nota
+        auto run = [&](int chord, int key, float ring, float mixv)
+        {
+            HardKickProcessor q; q.prepareToPlay(sr, 512); q.resetToDefaults(); q.fx.clear();
+            auto u = q.fx.add(hk::FX_Chroma); u->srcMask.store(63); u->set(9, (float) chord); u->set(10, (float) key); u->set(11, 1.f); u->set(12, 0.f); u->set(13, ring); u->set(8, mixv); q.fx.ensureShadows(); q.doReset();
+            return renderKick(q, sr, 36, 1.2);
+        };
+        auto gz = [&](const std::vector<float>& y, double f, double t0, double t1)
+        {
+            double re = 0, im = 0; const int a = (int) (t0 * sr), b = (int) (t1 * sr); for (int i = a; i < b; ++i) { const double w = 6.283185307 * f * (double) i / sr; re += y[(size_t) i] * std::cos(w); im += y[(size_t) i] * std::sin(w); }
+            return 20.0 * std::log10(std::sqrt(re * re + im * im) / (double) (b - a) + 1.0e-9);
+        };
+        const auto dry = run(1, 5, 0.8f, 0.f), fR = run(1, 5, 0.8f, 1.f), gR = run(1, 7, 0.8f, 1.f), fMaj = run(4, 5, 0.8f, 1.f), fShort = run(1, 5, 0.1f, 1.f);
+        const double F = 174.614, G = 195.998, A = 220.0, C4 = 261.626;
+        const double dF = gz(fR, F, 0.15, 0.6) - gz(dry, F, 0.15, 0.6), dG_atF = gz(gR, F, 0.15, 0.6) - gz(dry, F, 0.15, 0.6), dG_atG = gz(gR, G, 0.15, 0.6) - gz(dry, G, 0.15, 0.6), dF_atG = gz(fR, G, 0.15, 0.6) - gz(dry, G, 0.15, 0.6);
+        const double dA = gz(fMaj, A, 0.15, 0.6) - gz(dry, A, 0.15, 0.6), dRootA = gz(fR, A, 0.15, 0.6) - gz(dry, A, 0.15, 0.6), longF = gz(fR, F, 0.5, 1.0), shortF = gz(fShort, F, 0.5, 1.0), dryF = gz(dry, F, 0.5, 1.0);
+        (void) C4;
+        { auto rmsT = [&](const std::vector<float>& y, double t0, double t1) { double e = 0; int n = 0; for (int i = (int) (t0 * sr); i < (int) (t1 * sr); ++i, ++n) e += (double) y[(size_t) i] * y[(size_t) i]; return 20.0 * std::log10(std::sqrt(e / n) + 1.0e-9); };
+          auto pk = [&](const std::vector<float>& y) { float m = 0; for (float v : y) m = std::max(m, std::abs(v)); return m; };
+          for (float rs : { 0.2f, 0.5f }) { const auto y = run(1, 5, 0.8f, 1.f); (void) rs; std::printf("   niveles (Resonate por defecto): seco pico %.2f rms 0,1-0,3 s %.1f dB, 0,5-1 s %.1f dB | Chroma F pico %.2f rms 0,1-0,3 s %.1f dB, 0,5-1 s %.1f dB\n", pk(dry), rmsT(dry, .1, .3), rmsT(dry, .5, 1.), pk(y), rmsT(y, .1, .3), rmsT(y, .5, 1.)); break; } }
+        std::printf("Chroma resonador: Key F sube F %+.1f dB (G %+.1f) | Key G sube G %+.1f dB (F %+.1f) | acorde mayor sube A %+.1f dB (solo raiz %+.1f) | cola 0,5-1 s en F: Ring 0,8 s %+.1f dB, Ring 0,1 s %+.1f dB sobre el seco\n", dF, dF_atG, dG_atG, dG_atF, dA, dRootA, longF - dryF, shortF - dryF);
+        CHECK(dF > 8.0 && dG_atG > 8.0, "Chroma: la resonancia en la nota de Key no se oye (F %+.1f dB, G %+.1f dB)", dF, dG_atG);
+        CHECK(dF - dF_atG > 4.0 && dG_atG - dG_atF > 4.0, "Chroma: la resonancia no distingue entre notas (F-vs-G %.1f / %.1f dB)", dF - dF_atG, dG_atG - dG_atF);
+        CHECK(dA - dRootA > 6.0, "Chroma: el acorde mayor no anade la tercera (diferencia %.1f dB)", dA - dRootA);
+        CHECK(longF - shortF > 6.0, "Chroma: Ring no alarga la nota (%.1f dB)", longF - shortF);
+    }
+    {   // arrastrar y soltar un audio (misma secuencia que el menu de la ventana): como Transient (sample) y como Sampler de un oscilador
+        const juce::File wf = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("hk_drop_test.wav"); wf.deleteFile();
+        { juce::AudioBuffer<float> ab(1, 4410); for (int i = 0; i < 4410; ++i) ab.setSample(0, i, 0.8f * std::sin(6.2831853f * 1500.f * (float) i / 44100.f) * std::exp(-(float) i / 700.f));
+          juce::WavAudioFormat wav; if (auto* fos = wf.createOutputStream().release()) if (std::unique_ptr<juce::AudioFormatWriter> w { wav.createWriterFor(fos, 44100.0, 1, 24, {}, 0) }) w->writeFromAudioSampleBuffer(ab, 0, 4410); }
+        auto energy = [&](const std::vector<float>& y, double t0, double t1) { double e = 0; for (int i = (int) (t0 * sr); i < (int) (t1 * sr) && i < (int) y.size(); ++i) e += (double) y[(size_t) i] * y[(size_t) i]; return e; };
+        HardKickProcessor q; q.prepareToPlay(sr, 512); q.resetToDefaults(); q.setParamReal("o1_on", 0.f); q.setParamReal("n_on", 0.f); q.setParamReal("s_on", 0.f); q.setParamReal("t_on", 0.f); q.doReset();
+        const double silent = energy(renderKick(q, sr, 36, 0.2), 0.0, 0.05);
+        q.resetToDefaults(); q.setParamReal("o1_on", 0.f); q.setParamReal("n_on", 0.f); q.setParamReal("s_on", 0.f);
+        const bool ok = q.loadSample(3, wf); q.setParamReal("t_on", 1.f); q.setParamReal("t_type", 4.f); q.doReset();
+        const double withT = energy(renderKick(q, sr, 36, 0.2), 0.0, 0.05);
+        std::printf("Drop como Transient (sample): carga %s, energia sin transient %.5f / con sample %.3f\n", ok ? "ok" : "FALLA", silent, withT);
+        CHECK(ok && silent < 1.0e-6 && withT > 0.01, "arrastrar un audio como Transient no suena (energia %.5f)", withT);
+        q.resetToDefaults(); q.setParamReal("n_on", 0.f); q.setParamReal("s_on", 0.f); q.setParamReal("t_on", 0.f);
+        const bool ok2 = q.loadSample(1, wf); q.setParamReal("o2_on", 1.f); q.setParamReal("o2_mode", 1.f); q.audibleOsc(1); q.setParamReal("o1_on", 0.f); q.doReset();
+        const double withS = energy(renderKick(q, sr, 36, 0.2), 0.0, 0.1);
+        std::printf("Drop como Sampler del Osc 2: carga %s, energia %.3f\n", ok2 ? "ok" : "FALLA", withS);
+        CHECK(ok2 && withS > 0.01, "arrastrar un audio como Sampler del Osc 2 no suena (energia %.5f)", withS);
+        q.resetToDefaults(); q.setParamReal("n_on", 0.f); q.setParamReal("s_on", 0.f); q.setParamReal("t_on", 0.f);
+        const bool ok3 = q.loadWavetable(2, wf); q.setParamReal("o3_on", 1.f); q.setParamReal("o3_mode", 0.f); q.audibleOsc(2); q.setParamReal("o1_on", 0.f); q.doReset();
+        const double withW = energy(renderKick(q, sr, 36, 0.2), 0.0, 0.1);
+        std::printf("Drop como Wavetable del Osc 3: carga %s, energia %.3f\n", ok3 ? "ok" : "FALLA", withW);
+        CHECK(ok3 && withW > 0.01, "arrastrar un audio como Wavetable del Osc 3 no suena (energia %.5f)", withW);
+        wf.deleteFile();
+    }
+    {   // one-shot: una nota CORTA (en FL lo normal) debe sonar igual que una nota mantenida: ni la envolvente de amplitud ni las envolventes de modulacion entran en Release
+        auto render = [&](int preset, bool oneShot, double offAt)
+        {
+            HardKickProcessor q; q.prepareToPlay(sr, 256); q.applyInternalPreset(preset); q.setParamReal("g_oneshot", oneShot ? 1.f : 0.f);
+            { juce::AudioBuffer<float> wb(2, 256); juce::MidiBuffer wm; for (int b = 0; b < 8; ++b) q.processBlock(wb, wm); juce::Thread::sleep(600); }   // calentamiento: el convolver prepara su IR en otro hilo
+            q.doReset();
+            const int total = (int) (0.6 * sr), blk = 256; std::vector<float> y((size_t) total, 0.f); juce::AudioBuffer<float> buf(2, blk); bool off = false;
+            for (int pos = 0; pos + blk <= total; pos += blk)
+            {
+                juce::MidiBuffer midi; if (pos == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 36, 1.0f), 0);
+                if (!off && offAt >= 0 && pos >= (int) (offAt * sr)) { midi.addEvent(juce::MidiMessage::noteOff(1, 36), 0); off = true; }
+                q.processBlock(buf, midi); for (int i = 0; i < blk; ++i) y[(size_t) (pos + i)] = buf.getSample(0, i);
+            }
+            return y;
+        };
+        for (int preset : { 36, 38 })
+        {
+            const auto held = render(preset, true, -1.0), shortNote = render(preset, true, 0.03), shortNoOne = render(preset, false, 0.03);
+            double e = 0, d = 0, dn = 0; for (size_t i = 0; i < held.size(); ++i) { e += (double) held[i] * held[i]; d += std::pow((double) held[i] - shortNote[i], 2.0); dn += std::pow((double) held[i] - shortNoOne[i], 2.0); }
+            std::printf("One-shot (preset %d): nota corta vs mantenida, error %.4f (sin one-shot %.2f) de energia %.1f\n", preset, d, dn, e);
+            CHECK(d < 1.0e-3 * e, "one-shot: una nota corta suena distinto de una mantenida (preset %d, error %.3f de %.1f)", preset, d, e);
+        }
+    }
+    {   // estres de hilos: el audio sigue procesando mientras "la interfaz" cambia fuentes, anade/quita efectos y carga presets (como hace un DAW)
+        HardKickProcessor q; q.prepareToPlay(sr, 256); q.applyInternalPreset(36);
+        std::atomic<bool> stop { false };
+        std::thread ui([&]
+        {
+            juce::Random r(99); int it = 0;
+            while (!stop.load())
+            {
+                auto v = q.fx.snapshot(); const int k = r.nextInt(8);
+                if (k <= 2 && !v.empty()) { auto& u = v[(size_t) r.nextInt((int) v.size())]; u->srcMask.store(r.nextInt(64)); q.fx.ensureShadows(); }
+                else if (k == 3 && v.size() < 12) { auto u = q.fx.add(r.nextInt((int) hk::FX_Count)); u->srcMask.store(r.nextInt(64)); q.fx.ensureShadows(); }
+                else if (k == 4 && v.size() > 2) { q.fx.remove(r.nextInt((int) v.size())); q.fx.ensureShadows(); }
+                else if (k == 5 && v.size() > 2) { q.fx.move(r.nextInt((int) v.size()), r.nextInt((int) v.size())); q.fx.ensureShadows(); }
+                else if (k == 6 && !v.empty()) { v[(size_t) r.nextInt((int) v.size())]->bypass.store(r.nextBool()); q.fx.ensureShadows(); }
+                else if (k == 7 && (it++ % 6) == 0) { q.applyInternalPreset(34 + r.nextInt(16)); }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        });
+        juce::AudioBuffer<float> buf(2, 256); juce::Random rnd(7); bool fin = true; double pk = 0;
+        for (int b = 0; b < 1500; ++b)
+        {
+            juce::MidiBuffer midi; if (b % 40 == 0) midi.addEvent(juce::MidiMessage::noteOn(1, 30 + rnd.nextInt(12), 1.0f), 0);
+            q.processBlock(buf, midi);
+            for (int c = 0; c < 2; ++c) for (int i = 0; i < 256; ++i) { const float v = buf.getSample(c, i); fin &= std::isfinite(v); pk = std::max(pk, (double) std::abs(v)); }
+        }
+        stop.store(true); ui.join();
+        std::printf("Estres de hilos (1500 bloques mientras se cambian fuentes/efectos/presets): %s, pico %.2f\n", fin ? "finito" : "NaN/inf", pk);
+        CHECK(fin && pk < 200.0, "estres de hilos: NaN/inf o nivel excesivo (pico %.2f)", pk);
     }
     std::printf("\n%s (%d fallos)\n", failures == 0 ? "TODO OK" : "HAY FALLOS", failures);
     return failures == 0 ? 0 : 1;

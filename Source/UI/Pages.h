@@ -20,6 +20,8 @@ struct Expandable : Component
         };
     }
     void resized() override { inner->setBounds(getLocalBounds()); btn.setBounds(getWidth() - 20, 2, 18, 16); }
+    // el clic derecho sobre el visual lo gestiona el panel que lo contiene (p. ej. el menu del oscilador)
+    void mouseDown(const MouseEvent& e) override { if (e.mods.isPopupMenu()) if (auto* par = getParentComponent()) par->mouseDown(e.getEventRelativeTo(par)); }
 };
 
 // ====================================================================== OSC
@@ -103,6 +105,23 @@ struct OscPanel : Panel, Timer
 
     std::unique_ptr<NameSub> nameSub;
     void mouseDoubleClick(const MouseEvent& e) override { if (e.y < 22 && e.x < getWidth() - 30) renameOscDialog(proc, o); }
+    // clic derecho en el oscilador: editor de onda (antes pestana WAVE), cambiar nombre y volver al nombre por defecto
+    void mouseDown(const MouseEvent& e) override
+    {
+        if (!e.mods.isPopupMenu()) { Panel::mouseDown(e); return; }
+        PopupMenu m; m.addSectionHeader(proc.oscLabel(o));
+        m.addItem(1, "Wave editor...  (harmonics, draw, import, save)");
+        m.addItem(2, "Rename...");
+        m.addItem(3, "Reset name", proc.oscName[o].isNotEmpty());
+        SafePointer<OscPanel> sp(this);
+        m.showMenuAsync(PopupMenu::Options().withTargetScreenArea(Rectangle<int>(e.getScreenX(), e.getScreenY(), 1, 1)), [sp](int r)
+        {
+            if (sp == nullptr) return;
+            if (r == 1 && sp->proc.openWaveEditor) sp->proc.openWaveEditor(sp->o);
+            else if (r == 2) renameOscDialog(sp->proc, sp->o);
+            else if (r == 3) sp->proc.setOscName(sp->o, {});
+        });
+    }
     OscPanel(HardKickProcessor& p, int idx) : Panel(p.oscLabel(idx)), proc(p), o(idx)
     {
         nameSub = std::make_unique<NameSub>(p, [this] { title = proc.oscLabel(o); repaint(); });

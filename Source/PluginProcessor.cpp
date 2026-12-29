@@ -44,6 +44,7 @@ HardKickProcessor::HardKickProcessor()
     for (auto& s : scope) s.store(0.f);
     for (auto& s : scopeSide) s.store(0.f);
     formats.registerBasicFormats();
+    if (juce::MessageManager::getInstanceWithoutCreating() != nullptr) shadowTimer.start(&fx);
 }
 
 HardKickProcessor::~HardKickProcessor() = default;
@@ -173,7 +174,7 @@ void HardKickProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         const int evPos = std::min(n, std::max(pos, meta.samplePosition));
         if (evPos > pos) { stemPtrs(pos, useStems, sL, sR); engine.render(L + pos, R + pos, evPos - pos, useStems ? sL : nullptr, useStems ? sR : nullptr); pos = evPos; }
         const auto msg = meta.getMessage();
-        if (msg.isNoteOn()) { capRestart.store(true); lastNote.store(msg.getNoteNumber()); lastVel.store(msg.getFloatVelocity()); engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity()); fxCtx.note = msg.getNoteNumber(); noteSamples = -(juce::int64) evPos; }
+        if (msg.isNoteOn()) { capRestart.store(true); lastNote.store(msg.getNoteNumber()); lastVel.store(msg.getFloatVelocity()); engine.noteOn(msg.getNoteNumber(), msg.getFloatVelocity()); fxCtx.note = effNote(msg.getNoteNumber()); noteSamples = -(juce::int64) evPos; }
         else if (msg.isNoteOff()) engine.noteOff(msg.getNoteNumber());
         else if (msg.isAllNotesOff() || msg.isAllSoundOff()) engine.allNotesOff();
     }
@@ -198,6 +199,13 @@ juce::AudioProcessorEditor* HardKickProcessor::createEditor()
 }
 
 // ====================================================================== samples
+void HardKickProcessor::audibleOsc(int o)
+{
+    if (o < 0 || o > 2) return;
+    const juce::String id = "o" + juce::String(o + 1) + "_level";
+    if (apvts.getRawParameterValue(id)->load() < 0.05f) setParamReal(id.toRawUTF8(), 0.7f);
+}
+
 bool HardKickProcessor::loadSample(int slot, const juce::File& f)
 {
     if (slot < 0 || slot > 3 || !f.existsAsFile()) return false;
@@ -515,6 +523,34 @@ namespace
     // clipper final sobre TODO (cabeza, tono, ruido) con el techo en 0 dB (el cuerpo ya esta recortado a -1 dB): recorta solo las "agujas" que dejan los EQ que suben agudos justo despues de cada flanco (en el kick de referencia no hay ninguna, maximo = plataforma) y el tono que cabalga por encima; los techos planos siguen siendo el 16-28 % de la cola (32 % en el kick de referencia)
     void hbFinal(HardKickProcessor& pr, float drive = 6.f, float soft = 0.f)
     { float ce = 0.f; if (gFinDrv > 0.f) { drive = gFinDrv; ce = gFinCeil; } drive = hbEnv("finDrv", drive); if (drive <= 0.f) return; auto c = pr.fx.add(hk::FX_Clip); c->set(0, drive); c->set(1, hbEnv("finCeil", ce)); c->set(2, hbEnv("finSoft", soft)); c->set(3, 0.f); c->set(4, hbEnv("finMix", 1.f)); c->srcMask.store(63); }
+    // Tail Shaper (efecto de la cadena FX) justo antes del clip final: sube el tono de 440 Hz que en el kick de referencia llena la cola, baja el fundamental en el hueco y abre agudos; el clip final recorta
+    // el resultado al mismo techo que la cabeza, asi la cola gana cuerpo sin pasar del pico. Valores por preset (start, len, round, dip, swell, swHz, bright, grain); todo a 0 = sin efecto
+    void hbTail(HardKickProcessor& pr, float start, float len, float round, float dip, float swell, float swHz, float bright, float grain)
+    {
+        start = hbEnv("tsStart", start); len = hbEnv("tsLen", len); round = hbEnv("tsRound", round); dip = hbEnv("tsDip", dip); swell = hbEnv("tsSwell", swell); swHz = hbEnv("tsHz", swHz); bright = hbEnv("tsBright", bright); grain = hbEnv("tsGrain", grain);
+        if (round <= 0.001f && dip <= 0.05f && swell <= 0.05f && bright <= 0.05f && grain <= 0.001f) return;
+        auto u = pr.fx.add(hk::FX_Tail);
+        u->set(0, start); u->set(1, len); u->set(2, round); u->set(3, dip); u->set(4, swell); u->set(5, swHz); u->set(6, bright); u->set(7, grain); u->set(8, 1.f);
+        u->srcMask.store(63);
+    }
+    void hbTailPreset(HardKickProcessor& pr, int idx)
+    {
+        switch (idx)
+        {
+            // (start, len, round, dip dB, swell dB, swell Hz, bright dB, grain): valores ajustados con las mediciones contra el kick de referencia (banda a banda y nivel de la cola); el cambio empieza despues de la cabeza (>0,15 s)
+            case 35: case 36: case 45: hbTail(pr, 0.3f, 0.3f, 0.f, 0.f, 18.f, 540.f, 8.f, 0.f); break;   // Screech, Growl, Modern Raw
+            case 37: hbTail(pr, 0.3f, 0.3f, 0.f, 6.f, 18.f, 400.f, 12.f, 0.f); break;                    // Euphoric Punch Drop
+            case 38: hbTail(pr, 0.3f, 0.3f, 0.3f, 6.f, 18.f, 650.f, 12.f, 0.f); break;                   // Euphoric Lead Tail
+            case 40: hbTail(pr, 0.3f, 0.3f, 0.f, 6.f, 12.f, 650.f, 6.f, 0.f); break;                     // Frenchcore (tail corta: medio efecto)
+            case 41: hbTail(pr, 0.3f, 0.3f, 0.f, 0.f, 18.f, 460.f, 8.f, 0.f); break;                     // Uptempo Industrial
+            case 43: hbTail(pr, 0.3f, 0.3f, 0.f, 0.f, 18.f, 650.f, 12.f, 0.f); break;                    // Hybrid Reverb
+            case 44: hbTail(pr, 0.3f, 0.3f, 0.f, 6.f, 12.f, 650.f, 0.f, 0.f); break;                     // Old School (tail corta: medio efecto)
+            case 46: hbTail(pr, 0.5f, 0.6f, 0.f, 6.f, 12.f, 650.f, 12.f, 0.f); break;                    // Asym Crunch
+            case 48: hbTail(pr, 0.3f, 0.3f, 0.f, 6.f, 12.f, 540.f, 12.f, 0.f); break;                    // Long Tail Harmonic
+            case 49: hbTail(pr, 0.3f, 0.3f, 0.f, 0.f, 12.f, 540.f, 8.f, 0.f); break;                     // Punch Shaper
+            default: hbTail(pr, 0.3f, 0.4f, 0.f, 0.f, 0.f, 460.f, 0.f, 0.f); break;                      // Reference Tail (34), Gabber, Gated, Clean: sin Tail Shaper
+        }
+    }
     // clip paralelo sobre todo (despues del convolver): devuelve el "crunch" agudo que el convolver se come, sin aplastar la cola (mezcla baja)
     void hbCrunch(HardKickProcessor& pr, float mix, float drive = 30.f)
     { mix = hbEnv("crMix", mix); if (mix <= 0.f) return; auto c = pr.fx.add(hk::FX_Clip); c->set(0, hbEnv("crDrv", drive)); c->set(1, -3.f); c->set(2, 0.f); c->set(3, 0.f); c->set(4, mix); c->srcMask.store(63); }
@@ -674,6 +710,7 @@ void HardKickProcessor::applyInternalPreset(int idx)
     { auto u = fx.add(type); for (auto& pr : ps) u->set(type == hk::FX_Punch ? hk::fxPunchToReverbIndex(pr.first) : type == hk::FX_OTT ? hk::fxOttToCompIndex(pr.first) : pr.first, pr.second); return u; };
 
     auto P = [this](int type, int presetIdx) { auto u = fx.add(type); hk::fxApplyPreset(*u, presetIdx); return u; };
+    auto PT = [&P](int type, int presetIdx) { auto u = P(type, presetIdx); u->srcMask.store(63 & ~(2 | 16)); return u; };   // reverb / convolver: la cabeza (Osc 2) y el Transient (el click) pasan secos, sin cola que los emborrone: ahi vive el punch
 
     switch (idx)
     {
@@ -892,16 +929,16 @@ void HardKickProcessor::applyInternalPreset(int idx)
         {
             HB h = rawHB(); h.pwmDepth = 0.12f; h.eoSemi = 7; h.eoLevel = 0.6f; h.eoRate = 3; h.eoFade = 150; h.root = 31; h.bLevel = 0.9f; h.bPe = 30; h.bPeTime = 55; h.aDec = 800; h.aCurve = -0.2f; h.bDelay = 0; h.subLv = 0;
             h.hSemi = 36; h.hAmt = 0.3f; h.hHold = 15; h.hDec = 40; h.hFm = 0.05f; h.click = 0.3f; h.clickF = 2600; h.noise = 0.1f; h.nHold = 25; h.nDec = 25; h.nHp = 1000; h.tnLevel = 0.4f; h.tnHarm = 8;
-            applyHeadBody(*this, h); hbRound(*this, 7.5f, 0.3f, 0.f, 0.f); hbTailNoise(*this, 0.5f); hbBody(*this); hbEq(*this, 300.f, -3.f, 0.7f); P(hk::FX_Reverb, 4);   // sin compresor "Punch Glue": su ataque de 20 ms deja pasar los primeros ms y baja la cola ~9 dB = un "golpe" entre el punch y el tail
+            applyHeadBody(*this, h); hbRound(*this, 7.5f, 0.3f, 0.f, 0.f); hbTailNoise(*this, 0.5f); hbBody(*this); hbEq(*this, 300.f, -3.f, 0.7f); PT(hk::FX_Reverb, 4);   // sin compresor "Punch Glue": su ataque de 20 ms deja pasar los primeros ms y baja la cola ~9 dB = un "golpe" entre el punch y el tail
             break;
         }
         case 38: // Euphoric Lead Tail: cola larga y ancha con octava arriba (unison), convolver de cola de kick y dimension
         {
             HB h = rawHB(); h.pwmDepth = 0.1f; h.eoLevel = 0; h.root = 32; h.bLevel = 0.85f; h.bPe = 26; h.bPeTime = 70; h.aDec = 1200; h.aCurve = -0.15f; h.bDelay = 0; h.subLv = 0; h.tnLevel = 0;
-            h.hSemi = 36; h.hAmt = 0.4f; h.hHold = 25; h.hDec = 50; h.click = 0.45f; h.clickF = 2800; h.noise = 0.08f; h.nHold = 30; h.nDec = 30; h.nHp = 1000;
+            h.hSemi = 36; h.hAmt = 0.8f; h.hHold = 40; h.hDec = 50; h.click = 0.8f; h.clickF = 2800; h.noise = 0.08f; h.nHold = 30; h.nDec = 30; h.nHp = 1000; h.bDelay = 45; h.subLv = 0.2f;   // cabeza de 45 ms (click + tono medio) y el cuerpo entra de golpe detras = el punch (como el kick de referencia: la cabeza media va antes que el cuerpo grave)
             applyHeadBody(*this, h); gFinDrv = 0.01f; gFinCeil = -1.5f;   // el techo del clip final (-1,5 dB) recorta las agujas que dejan el convolver y el crunch en paralelo
             S("o1_uni", 4); S("o1_det", 0.1f); S("o1_blend", 0.5f); S("o3_on", 1); S("o3_level", 0.16f); S("o3_oct", 1); S("o3_pe", 0.3f);
-            hbBody(*this, 30.f, 0.2f, 0, 1); hbEq(*this, 300.f, -3.f, 0.7f); P(hk::FX_Conv, 1); P(hk::FX_Hyper, 1); hbCrunch(*this, 0.4f, 36.f);
+            hbBody(*this, 30.f, 0.2f, 0, 1); hbEq(*this, 300.f, -3.f, 0.7f); PT(hk::FX_Conv, 1); P(hk::FX_Hyper, 1); hbCrunch(*this, 0.4f, 36.f);
             break;
         }
         case 39: // Hardcore Gabber Slam: caida de pitch muy rapida y profunda, hard clip + wavefold en el cuerpo, cuerpo corto
@@ -936,7 +973,7 @@ void HardKickProcessor::applyInternalPreset(int idx)
         case 43: // Hybrid Reverb Raw: reverb punch con cola cruda solo al inicio
         {
             HB h = rawHB(); h.root = 31; h.bPe = 12; h.bPeTime = 60; h.aDec = 900; h.aCurve = -0.05f; h.bDelay = 60; h.hHold = 35; h.nHold = 55; h.hSemi = 44; h.hAmt = 0.4f; h.noise = 0.4f;
-            applyHeadBody(*this, h); hbToneCurve(*this, 1.45f); hbRound(*this, 7.5f, 0.3f, 0.15f, 0.25f, 0.4f, 1.f, 0.28f); hbTailNoise(*this, 0.9f); hbBody(*this); hbFundCut(*this, h.root, 20.f); hbEq(*this, 300.f, -3.f, 0.7f); hbMove(*this, h.bDelay * 0.001f, 1300.f, 0.27f, 10.f); P(hk::FX_Reverb, 6);
+            applyHeadBody(*this, h); hbToneCurve(*this, 1.45f); hbRound(*this, 7.5f, 0.3f, 0.15f, 0.25f, 0.4f, 1.f, 0.28f); hbTailNoise(*this, 0.9f); hbBody(*this); hbFundCut(*this, h.root, 20.f); hbEq(*this, 300.f, -3.f, 0.7f); hbMove(*this, h.bDelay * 0.001f, 1300.f, 0.27f, 10.f); PT(hk::FX_Reverb, 6);
             break;
         }
         case 44: // Old School Hardstyle: caida de pitch lenta y audible, Zero Square, click brillante
@@ -945,7 +982,11 @@ void HardKickProcessor::applyInternalPreset(int idx)
             applyHeadBody(*this, h);
             S("o2_on", 1); S("o2_level", 0.22f); S("o2_w1m", hk::W_Fold); S("o2_w1a", 0.3f); S("o2_pos", 0.5f);
             { auto z = add(hk::FX_Dist, { { 0, 22 }, { 1, 18 }, { 5, 1 }, { 6, 1 } }); z->srcMask.store(1 | 2); }
-            hbBody(*this, 14.f, 0.6f, 0, 1); hbEq(*this, 300.f, -3.f, 0.7f); P(hk::FX_EQ, 5);
+            {   // el clipper del cuerpo tambien recorta el Osc 2 (onda plegada) ya distorsionado: el Zero Square suma agujas y el clip las funde con el cuerpo en una sola onda
+                const size_t n0 = fx.snapshot().size(); hbBody(*this, 14.f, 0.6f, 0, 1);
+                auto v = fx.snapshot(); for (size_t i = n0; i < v.size(); ++i) if (v[i]->type == hk::FX_Clip) v[i]->srcMask.store(v[i]->srcMask.load() | 2);
+            }
+            hbEq(*this, 300.f, -3.f, 0.7f); P(hk::FX_EQ, 5);
             break;
         }
         case 45: // Modern Raw Mid Scoop: cabeza fuerte, hueco en 400 Hz y aire
@@ -968,13 +1009,13 @@ void HardKickProcessor::applyInternalPreset(int idx)
         case 47: // Clean Tight Punch: poca distorsion (tanh redondo), pegada y cuerpo limpio con un toque de cinta
         {
             HB h = rawHB(); h.pwmDepth = 0.08f; h.eoSemi = 7; h.eoLevel = 0.3f; h.eoRate = 2; h.eoFade = 200; h.root = 31; h.bLevel = 0.9f; h.bPe = 28; h.bPeTime = 60; h.aDec = 420; h.aCurve = -0.4f; h.bDelay = 0; h.subLv = 0; h.hSemi = 38; h.hAmt = 0.4f; h.hHold = 15; h.hDec = 25; h.hFm = 0.f; h.click = 0.5f; h.clickF = 3600; h.noise = 0.06f; h.nHold = 15; h.nDec = 15; h.nHp = 1000; h.tnLevel = 0.1f;
-            applyHeadBody(*this, h); hbBody(*this, 36.f, 0.7f, 0, 1); hbEq(*this, 300.f, -3.f, 0.7f); P(hk::FX_Sat, 3);
+            applyHeadBody(*this, h); hbBody(*this, 12.f, 0.8f, 0, 1); hbEq(*this, 300.f, -3.f, 0.7f); P(hk::FX_Sat, 3);   // clip moderado de verdad (12 dB, blando): cuadrada redondeada, no una cuadrada dura
             break;
         }
         case 48: // Long Tail Harmonic: cola larga con un tono armonico muy presente que sigue sonando y convolver armonico
         {
             HB h = rawHB(); h.pwmDepth = 0.3f; h.pwmRate = 3; h.eoLevel = 1.f; h.eoRate = 3; h.eoFade = 150; h.root = 29; h.aDec = 1300; h.aCurve = -0.15f; h.hAmt = 0.3f; h.noise = 0.35f; 
-            applyHeadBody(*this, h); hbRound(*this, 7.5f, 0.3f, 0.f, 0.f, 0.f, 1.f); hbTailNoise(*this, 0.5f); hbBody(*this); hbEq(*this, 300.f, -3.f, 0.7f); P(hk::FX_Sat, 4); P(hk::FX_Conv, 2);
+            applyHeadBody(*this, h); hbRound(*this, 7.5f, 0.3f, 0.f, 0.f, 0.f, 1.f); hbTailNoise(*this, 0.5f); hbBody(*this); hbEq(*this, 300.f, -3.f, 0.7f); P(hk::FX_Sat, 4); PT(hk::FX_Conv, 2);
             break;
         }
         case 49: // Punch Shaper Raw: shaper que resalta el golpe y compresion fuerte
@@ -985,6 +1026,8 @@ void HardKickProcessor::applyInternalPreset(int idx)
         }
         default: break;
     }
+    if (idx >= 34) S("g_keytrack", 0.f);   // los presets nuevos suenan igual con cualquier nota (la numeracion de octavas cambia entre DAWs); con KEY TRACK activado en GLOBAL la nota que toques transporta el kick
+    if (idx >= 34) hbTailPreset(*this, idx);
     if (idx >= 34) hbFinal(*this, 0.01f);   // los presets nuevos terminan con un clipper duro sobre todo (techo -1 dB)
 
     // ---- Tono marcado: EQ con picos ANTES de la distorsion (para que genere armonicos de la nota) y EQ de limpieza DESPUES
@@ -1014,6 +1057,7 @@ void HardKickProcessor::applyInternalPreset(int idx)
     }
 
     if (idx < kNumBasePresets) applyReferenceRefine(*this, idx);
+    fx.ensureShadows();   // las fuentes de cada efecto ya estan fijadas: prepara las copias del ruteo por fuentes
     if (idx >= 1) levelMatchPreset();
 }
 
@@ -1379,6 +1423,15 @@ void HardKickProcessor::removeMod(int slot)
     setParamReal(b + "src", 0.f); setParamReal(b + "dst", 0.f); setParamReal(b + "amt", 0.f);
 }
 
+void HardKickProcessor::debugFillCapture()
+{
+    ExportOptions o; o.normalize = false; juce::AudioBuffer<float> b; int total = 0;
+    if (!renderKickBuffer(o, b, total) || b.getNumChannels() < 2) return;
+    const int n = std::min<int>(total, (int) capMid.size());
+    for (int i = 0; i < n; ++i) { const float l = b.getSample(0, i), r = b.getSample(1, i); capMid[(size_t) i] = 0.5f * (l + r); capSide[(size_t) i] = 0.5f * (l - r); }
+    capLen.store(n); capDone.store(true); ++capGen;
+}
+
 bool HardKickProcessor::renderKickBuffer(const ExportOptions& o, juce::AudioBuffer<float>& out, int& total)
 {
     if (!o.hq) return renderKickCore(o, out, total, false);
@@ -1437,7 +1490,7 @@ bool HardKickProcessor::renderKickCore(const ExportOptions& o, juce::AudioBuffer
     while (pos < maxTotal)
     {
         const int c = std::min(256, maxTotal - pos);
-        if (!noteOn) { engine.noteOn(note, noteVel); fxCtx.note = note; noteSamples = 0; noteOn = true; }
+        if (!noteOn) { engine.noteOn(note, noteVel); fxCtx.note = effNote(note); noteSamples = 0; noteOn = true; }
         if (!noteOffDone && pos >= holdAt) { engine.noteOff(note); noteOffDone = true; }
         float* L = out.getWritePointer(0) + pos;
         float* R = out.getWritePointer(1) + pos;

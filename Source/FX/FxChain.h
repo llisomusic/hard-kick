@@ -78,6 +78,12 @@ private:
     float sr = 44100.f, gSm = 1.f, lastMb = -1.f, plS = 1.f, prS = 1.f, mgS = 1.f, sgS = 1.f, wS = 1.f; bool smInit = false; Biquad mb1, mb2;   // mb: pasa-bajos paso-alto Butterworth doble (24 dB/oct) del lado
 };
 
+// Ruteo por fuentes en cadena: cuando varios efectos tienen fuentes distintas, las fuentes que van a separarse mas adelante no pueden
+// procesarse juntas con una sola copia del efecto (se fusionarian y el siguiente efecto afectaria tambien a lo que no marcaste).
+// En ese caso el efecto usa una copia ("sombra") por grupo de fuentes, con los mismos parametros.
+struct ShadowEntry { const FxUnit* owner = nullptr; uint64_t extraHash = 0; std::vector<uint8_t> cls; std::vector<std::shared_ptr<FxUnit>> inst; };   // cls[c] = flujos (bits 0..6) que procesa la copia c; la copia 0 es el propio efecto, inst[c-1] las sombras
+struct ShadowTable { uint64_t quick = 0, full = 0; std::vector<ShadowEntry> e; };                 // una entrada por efecto de la cadena, en orden
+
 class FxChain
 {
 public:
@@ -87,6 +93,7 @@ public:
     void reset();
     void process(float* L, float* R, int n, const FxContext& cx, float* const* stemL = nullptr, float* const* stemR = nullptr); // audio thread
     int splitMask();   // fuentes excluidas de algun efecto activo (audio thread)
+    void ensureShadows();   // hilo de UI (o sin audio): recalcula el plan de ruteo y crea las copias necesarias si cambiaron fuentes, bypass o cadena
 
     // hilo de UI
     std::shared_ptr<FxUnit> add(int type, int index = -1);
@@ -97,17 +104,23 @@ public:
     void fromValueTree(const juce::ValueTree& t);
     void clear();
     std::atomic<int> revision { 0 };
+    std::atomic<bool> legacyRouting { false };   // solo pruebas: ruteo antiguo (fusiona flujos para siempre)
     const std::atomic<float>* autoSrc[8] {};
     std::vector<float> envDry[2], mixDry[2];
 
 private:
     void applyAutomation(FxUnit* u);
-    void runUnit(FxUnit* u, float* L, float* R, int c, int offset, const FxContext& cx);
-    void runUnitInner(FxUnit* u, float* L, float* R, int c, int offset, const FxContext& cx);
+    void runUnit(FxUnit* inst, FxUnit* u, float* L, float* R, int c, int offset, const FxContext& cx);   // inst = copia que procesa; u = efecto dueno de los parametros
+    void runUnitInner(FxUnit* inst, FxUnit* u, float* L, float* R, int c, int offset, const FxContext& cx);
+    static uint64_t quickSig(const Vec& v);
+    uint64_t fullSig(const Vec& v) const;
     void publish(std::shared_ptr<Vec> v);
     double sr = 44100.0; int maxBlock = 512;
     std::shared_ptr<const Vec> current;
     std::shared_ptr<const Vec> cached; // solo audio thread
+    std::shared_ptr<const ShadowTable> shCur, shCached;   // shCached: solo audio thread
+    std::vector<std::shared_ptr<const ShadowTable>> shGrave;
+    juce::CriticalSection shBuild;
     mutable juce::SpinLock lock;
     std::vector<std::shared_ptr<const Vec>> graveyard;
 };

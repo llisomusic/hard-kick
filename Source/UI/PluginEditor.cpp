@@ -221,8 +221,8 @@ struct MasterPage : Component
         util.setBounds(left.removeFromTop((int) (h * 0.32f)).reduced(3));
         infl.setBounds(left.removeFromTop((int) (h * 0.30f)).reduced(3));
         lim.setBounds(left.reduced(3));
-        info.setBounds(r.removeFromTop(86).reduced(3));
-        meters.setBounds(r.removeFromTop(134).reduced(3));
+        info.setBounds(r.removeFromTop(78).reduced(3));
+        meters.setBounds(r.removeFromTop(118).reduced(3));
         auto top = r.removeFromTop((int) (r.getHeight() * 0.5f)).reduced(3);
         scopeP.setBounds(top); scope.setBounds(top.reduced(6).withTrimmedTop(20));
         auto bot = r.reduced(3);
@@ -258,7 +258,7 @@ struct IntroOverlay : Component
             { "7. Matrix", "Everything you drag onto a knob also shows up here, where you can fine-tune sources, destinations and amounts. Done! Replay this tour with the ? button.", 4, { 0.f, 0.07f, 1.f, 0.9f } },
             { "8. Effects", "Unlimited FX chain, listed alphabetically in the Add menu: drag to reorder, B = bypass. Distortion (with Zero Square), OTT, compressors, reverbs, convolver with kick tails, delays, Hyper / Dimension, 8-band EQ and more. Turn on ENV in any FX to draw when it is active after the note starts.", 5, { 0.f, 0.07f, 0.26f, 0.9f } },
             { "9. Master", "Utility, Inflator (soft clipper to get louder), limiter (off by default), oscilloscope, Mid/Side spectrum and kick analysis: note, LUFS, peak and length.", 6, { 0.f, 0.07f, 1.f, 0.9f } } ,
-            { "10. Wave tab", "Like Serum: a 3D view of the wavetable and 24 harmonics you can raise, lower or remove. PHASE rotates each harmonic, DRAW WAVE lets you paint your own cycle (Ctrl+Z undoes), and you can import or save wavetables. The white line is the real spectrum of the sound.", 8, { 0.f, 0.07f, 1.f, 0.9f } } };
+            { "10. Wave editor", "Right-click any oscillator and choose Wave editor: a 3D view of the wavetable and 24 harmonics you can raise, lower or remove. PHASE rotates each harmonic, DRAW WAVE lets you paint your own cycle (Ctrl+Z undoes), and you can import or save wavetables. The white line is the real spectrum of the sound. In the same menu you can rename the oscillator (the name changes everywhere). You can also drop an audio file or a preset on the window.", 0, { 0.f, 0.07f, 1.f, 0.9f } } };
         for (auto* b : { &prev, &next, &skip }) addAndMakeVisible(*b);
         prev.onClick = [this] { go(cur - 1); };
         next.onClick = [this] { if (cur + 1 >= (int) steps.size()) setVisible(false); else go(cur + 1); };
@@ -313,11 +313,47 @@ struct IntroOverlay : Component
     }
 };
 
-class MainView : public Component, public Timer, public DragAndDropContainer
+
+// Editor de onda (antes pestana WAVE): se abre con clic derecho en un oscilador > "Wave editor...", encima de la ventana
+struct WaveOverlay : Component
+{
+    WavePage page; TextButton closeBtn { "CLOSE" }; Label title;
+    explicit WaveOverlay(HardKickProcessor& p) : page(p)
+    {
+        addAndMakeVisible(page); addAndMakeVisible(closeBtn); addAndMakeVisible(title);
+        title.setFont(Font(FontOptions(16.f, Font::bold))); title.setColour(Label::textColourId, col::text);
+        closeBtn.onClick = [this] { setVisible(false); };
+        setWantsKeyboardFocus(true);
+    }
+    Rectangle<int> card() const { return getLocalBounds().reduced(jmax(10, getWidth() / 16), jmax(8, getHeight() / 16)); }
+    void open(int osc, const String& name)
+    {
+        page.select(osc); for (int i = 0; i < 3; ++i) page.oscBtn[i].setToggleState(i == osc, dontSendNotification);
+        juce::ignoreUnused(name); title.setText("WAVE EDITOR   (pick the oscillator with the buttons below)", dontSendNotification);
+        setVisible(true); toFront(true); grabKeyboardFocus();
+    }
+    void paint(Graphics& g) override
+    {
+        g.fillAll(Colour(0xcc000000));
+        auto c = card().toFloat();
+        g.setColour(col::bg); g.fillRoundedRectangle(c, 10.f);
+        g.setColour(col::accent); g.drawRoundedRectangle(c, 10.f, 1.5f);
+    }
+    void resized() override
+    {
+        auto c = card().reduced(10, 8); auto top = c.removeFromTop(28);
+        closeBtn.setBounds(top.removeFromRight(80)); title.setBounds(top);
+        page.setBounds(c);
+    }
+    void mouseDown(const MouseEvent& e) override { if (!card().contains(e.getPosition())) setVisible(false); }
+    bool keyPressed(const KeyPress& k) override { if (k == KeyPress::escapeKey) { setVisible(false); return true; } return false; }
+};
+
+class MainView : public Component, public Timer, public DragAndDropContainer, public FileDragAndDropTarget
 {
 public:
     explicit MainView(HardKickProcessor& p)
-        : proc(p), sound(p), env(p), lfoPg(p), mod(p), fxPage(p), masterPg(p), mixPg(p), globalPg(p), strip(p), wavePg(p), keys(p.keyState, MidiKeyboardComponent::horizontalKeyboard)
+        : proc(p), sound(p), env(p), lfoPg(p), mod(p), fxPage(p), masterPg(p), mixPg(p), globalPg(p), strip(p), keys(p.keyState, MidiKeyboardComponent::horizontalKeyboard)
     {
         setLookAndFeel(&lnf);
         titleLbl.setText("GETAKICK", dontSendNotification);
@@ -361,9 +397,9 @@ public:
             else if (!kickBtn.isDown() && playing >= 0) { proc.keyState.noteOff(1, playing, 0.f); playing = -1; }
         };
 
-        const char* names[] = { "MAIN", "MIX", "ENV", "LFO", "MATRIX", "FX", "MASTER", "GLOBAL", "WAVE" };
-        Component* pg[] = { &sound, &mixPg, &env, &lfoPg, &mod, &fxPage, &masterPg, &globalPg, &wavePg };
-        for (int i = 0; i < 9; ++i)
+        const char* names[] = { "MAIN", "MIX", "ENV", "LFO", "MATRIX", "FX", "MASTER", "GLOBAL" };
+        Component* pg[] = { &sound, &mixPg, &env, &lfoPg, &mod, &fxPage, &masterPg, &globalPg };
+        for (int i = 0; i < 8; ++i)
         {
             tabs[i].setButtonText(names[i]); tabs[i].setClickingTogglesState(true); tabs[i].setRadioGroupId(4242);
             tabs[i].onClick = [this, i] { showTab(i); };
@@ -377,23 +413,30 @@ public:
         globalPg.onSize = [this](int k) { if (auto* ed = dynamic_cast<HardKickEditor*>(findParentComponentOfClass<juce::AudioProcessorEditor>())) { static const int pc[] = { 50, 75, 100, 125, 150, 200 }; ed->setZoomPercent(pc[k]); } };
         addChildComponent(strip);
         addAndMakeVisible(helpBtn); addChildComponent(intro);
+        waveOv = std::make_unique<WaveOverlay>(proc); addChildComponent(*waveOv);
+        proc.openWaveEditor = [this](int o) { waveOv->setBounds(getLocalBounds()); waveOv->open(o, proc.oscLabel(o)); };
         helpBtn.onClick = [this] { intro.start(); };
         intro.onTab = [this](int t) { tabs[t].setToggleState(true, dontSendNotification); showTab(t); };
         {
             auto flag = File::getSpecialLocation(File::userApplicationDataDirectory).getChildFile("GetAKick").getChildFile("intro_seen");
             if (!flag.existsAsFile()) { flag.getParentDirectory().createDirectory(); flag.replaceWithText("1"); MessageManager::callAsync([sp = SafePointer<MainView>(this)] { if (sp != nullptr) sp->intro.start(); }); }
         }
+        middleCOctave() = juce::PluginHostType().isFruityLoops() ? 5 : 3;   // FL Studio llama C5 a la nota MIDI 60 (Ableton / Logic: C3)
+        keys.setOctaveForMiddleC(middleCOctave());
         keys.setAvailableRange(24, 96); keys.setKeyWidth(18.f); keys.setScrollButtonsVisible(false);
         keys.setColour(MidiKeyboardComponent::keyDownOverlayColourId, col::accent.withAlpha(0.8f));
         addAndMakeVisible(keys);
         tabs[0].setToggleState(true, dontSendNotification);
         showTab(0);
+        if (std::getenv("HK_DEMO") != nullptr) MessageManager::callAsync([sp = SafePointer<MainView>(this)] { if (sp != nullptr) sp->proc.debugFillCapture(); });   // solo para capturas de pantalla
+        if (const char* fxs = std::getenv("HK_DEMO_FX")) { int last = -1; for (auto& tk : StringArray::fromTokens(fxs, ",", "")) { auto u = proc.fx.add(jlimit(0, (int) hk::FX_Count - 1, tk.getIntValue())); u->srcMask.store(std::getenv("HK_DEMO_NOSRC") != nullptr ? 0 : 63); ++last; } fxPage.refreshState(); fxPage.demoSelect(last); }
+        if (const char* tb = std::getenv("HK_DEMO_TAB")) { const int k = jlimit(0, 7, String(tb).getIntValue()); tabs[k].setToggleState(true, dontSendNotification); showTab(k); }
         startTimerHz(5);
     }
 
-    ~MainView() override { setLookAndFeel(nullptr); }
+    ~MainView() override { proc.openWaveEditor = nullptr; setLookAndFeel(nullptr); }
 
-    void showTab(int i) { for (int k = 0; k < 9; ++k) pages[k]->setVisible(k == i); strip.setVisible(i == 0); resized(); }
+    void showTab(int i) { for (int k = 0; k < 8; ++k) pages[k]->setVisible(k == i); strip.setVisible(i == 0); resized(); }
 
     void stepPreset(int d)
     {
@@ -467,7 +510,7 @@ public:
         w->addComboBox("dc", { "Remove DC offset", "Keep as is" }, "DC");
         {
             const int ln = proc.lastNote.load();
-            w->addComboBox("pn", { "Last note I played" + (ln >= 0 ? String(" (") + MidiMessage::getMidiNoteName(ln, true, true, 3) + ", vel " + String((int) std::lround(proc.lastVel.load() * 127.f)) + ")" : String(" (none yet - uses Fixed Note)")), "Fixed Note (" + MidiMessage::getMidiNoteName((int) *proc.apvts.getRawParameterValue("g_root"), true, true, 3) + ", max velocity)" },
+            w->addComboBox("pn", { "Last note I played" + (ln >= 0 ? String(" (") + noteName(ln) + ", vel " + String((int) std::lround(proc.lastVel.load() * 127.f)) + ")" : String(" (none yet - uses Fixed Note)")), "Fixed Note (" + noteName((int) *proc.apvts.getRawParameterValue("g_root")) + ", max velocity)" },
                            "Pitch and velocity  (what you hear when you play it vs a fixed reference)");
             w->getComboBoxComponent("pn")->setSelectedItemIndex(expOpts.useLast ? 0 : 1);
         }
@@ -526,6 +569,54 @@ public:
         for (int k = 0; k < 2; ++k) if (abBtn[k].getToggleState() != (proc.abCurrent() == k)) abBtn[k].setToggleState(proc.abCurrent() == k, dontSendNotification);
     }
     void refreshAfterState() { fxPage.refreshState(); repaint(); }
+
+    // ---- arrastrar y soltar archivos sobre la ventana: audio -> transient / oscilador, .hkp -> preset
+    static bool isAudioFile(const File& f) { static const StringArray ext { ".wav", ".aif", ".aiff", ".flac", ".ogg", ".mp3" }; return ext.contains(f.getFileExtension().toLowerCase()); }
+    bool isInterestedInFileDrag(const StringArray& files) override
+    {
+        for (auto& f : files) { const File ff(f); if (isAudioFile(ff) || ff.hasFileExtension("hkp")) return true; }
+        return false;
+    }
+    void fileDragEnter(const StringArray&, int, int) override { dropHover = true; repaint(); }
+    void fileDragExit(const StringArray&) override { dropHover = false; repaint(); }
+    void filesDropped(const StringArray& files, int x, int y) override
+    {
+        dropHover = false; repaint();
+        File f; for (auto& s : files) { const File ff(s); if (isAudioFile(ff) || ff.hasFileExtension("hkp")) { f = ff; break; } }
+        if (!f.existsAsFile()) return;
+        if (f.hasFileExtension("hkp"))
+        {
+            if (proc.loadPreset(f)) refreshAfterState();
+            else AlertWindow::showMessageBoxAsync(MessageBoxIconType::WarningIcon, "Preset", "That preset could not be loaded.");
+            return;
+        }
+        PopupMenu m; m.addSectionHeader(f.getFileName());
+        m.addItem(1, "Use as TRANSIENT  (sample)");
+        m.addSeparator(); m.addSectionHeader("As oscillator sample (Sampler)");
+        for (int i = 0; i < 3; ++i) m.addItem(10 + i, proc.oscLabel(i) + "  -  Sampler");
+        m.addSeparator(); m.addSectionHeader("As wavetable (one cycle or many)");
+        for (int i = 0; i < 3; ++i) m.addItem(20 + i, proc.oscLabel(i) + "  -  Wavetable");
+        SafePointer<MainView> sp(this);
+        m.showMenuAsync(PopupMenu::Options().withTargetScreenArea(Rectangle<int>(localPointToGlobal(Point<int>(x, y)).x, localPointToGlobal(Point<int>(x, y)).y, 1, 1)), [sp, f](int r)
+        {
+            if (sp == nullptr || r == 0) return;
+            auto& pr = sp->proc;
+            if (r == 1) { if (pr.loadSample(3, f)) { pr.setParamReal("t_on", 1.f); pr.setParamReal("t_type", 4.f); } }
+            else if (r >= 10 && r < 13) { const int o = r - 10; if (pr.loadSample(o, f)) { pr.setParamReal("o" + String(o + 1) + "_on", 1.f); pr.setParamReal("o" + String(o + 1) + "_mode", 1.f); pr.audibleOsc(o); } }
+            else if (r >= 20 && r < 23) { const int o = r - 20; if (pr.loadWavetable(o, f)) { pr.setParamReal("o" + String(o + 1) + "_on", 1.f); pr.setParamReal("o" + String(o + 1) + "_mode", 0.f); pr.audibleOsc(o); } }
+            sp->refreshAfterState();
+        });
+    }
+    void paintOverChildren(Graphics& g) override
+    {
+        if (!dropHover) return;
+        auto r = getLocalBounds().toFloat().reduced(6.f);
+        g.setColour(col::accent.withAlpha(0.16f)); g.fillRoundedRectangle(r, 10.f);
+        g.setColour(col::accent); g.drawRoundedRectangle(r, 10.f, 2.5f);
+        g.setColour(Colours::white); g.setFont(Font(FontOptions(22.f, Font::bold)));
+        g.drawText("Drop here: audio files become a Transient or an oscillator, .hkp files load as a preset", r.toNearestInt(), Justification::centred);
+    }
+    bool dropHover = false;
     bool keyPressed(const KeyPress& k) override
     {
         if (k.getModifiers().isCommandDown() && k.getKeyCode() == 'Z') { if (k.getModifiers().isShiftDown()) proc.redo(); else proc.undo(); refreshAfterState(); return true; }
@@ -561,31 +652,32 @@ public:
         kickBtn.setBounds(bar.removeFromRight(66).reduced(2, 0));
         bar.removeFromRight(10);
         auto tabArea = twoRows ? tabRow : bar;
-        const int tw = jmin(twoRows ? 110 : 84, tabArea.getWidth() / 9);
-        const int total = tw * 9;
+        const int tw = jmin(twoRows ? 110 : 84, tabArea.getWidth() / 8);
+        const int total = tw * 8;
         auto tb = tabArea.withSizeKeepingCentre(total, tabArea.getHeight());
-        for (int i = 0; i < 9; ++i) tabs[i].setBounds(tb.removeFromLeft(tw).reduced(2, 0));
+        for (int i = 0; i < 8; ++i) tabs[i].setBounds(tb.removeFromLeft(tw).reduced(2, 0));
 
         keys.setBounds(r.removeFromBottom(40));
         if (strip.isVisible()) strip.setBounds(r.removeFromBottom(200).reduced(4, 2));
         for (auto* p : pages) p->setBounds(r);
-        intro.setBounds(getLocalBounds());
+        intro.setBounds(getLocalBounds()); if (waveOv != nullptr) waveOv->setBounds(getLocalBounds());
     }
 
     std::function<void(int)> onSkin;
 private:
     Look lnf;
     IntroOverlay intro; TextButton helpBtn { "?" };
+    std::unique_ptr<WaveOverlay> waveOv;
     HardKickProcessor& proc;
     Label titleLbl;
     ComboBox presetBox; std::vector<int> presetOrder;
     TextButton prevBtn { "<" }, nextBtn { ">" }, saveBtn { "Save" }, loadBtn { "Presets" }, exportBtn { "Export WAV" }, kickBtn { "KICK" }, regenBtn { "REGEN" }, undoBtn { "UNDO" }, redoBtn { "REDO" }, abBtn[2] { TextButton("A"), TextButton("B") }, abCopyBtn { ">" };
     int histTick = 0;
-    TextButton tabs[9];
-    SoundPage sound; EnvPage env; LfoPage lfoPg; ModPage mod; FxPage fxPage; MasterPage masterPg; MixPage mixPg; GlobalPage globalPg; MiniStrip strip; WavePage wavePg;
+    TextButton tabs[8];
+    SoundPage sound; EnvPage env; LfoPage lfoPg; ModPage mod; FxPage fxPage; MasterPage masterPg; MixPage mixPg; GlobalPage globalPg; MiniStrip strip;
     std::unique_ptr<Knob> volKnob;
     HardKickProcessor::ExportOptions expOpts;
-    Component* pages[9] {};
+    Component* pages[8] {};
     MidiKeyboardComponent keys;
     std::unique_ptr<FileChooser> chooser;
     int playing = -1;

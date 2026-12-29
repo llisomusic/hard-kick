@@ -12,6 +12,7 @@ struct TailView : Component, Timer
     explicit TailView(std::shared_ptr<hk::FxUnit> u) : unit(std::move(u)) { startTimerHz(10); }
     ~TailView() override { stopTimer(); }
     void timerCallback() override { if (isShowing()) repaint(); }
+    void paintOverChildren(Graphics& g) override { drawNoSourceBanner(g, getLocalBounds().toFloat(), *unit); }
     struct Curve { const char* name; int idx; float maxAmt; bool pct; Colour c; int kind; };
     static std::vector<Curve> curves()
     {   // orden alfabetico

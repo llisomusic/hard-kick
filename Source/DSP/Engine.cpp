@@ -219,7 +219,8 @@ public:
 
     void release(bool oneShot)
     {
-        if (!oneShot) ampEnv.release();
+        if (oneShot) return;   // one-shot: el kick suena entero aunque la nota (en FL suele ser corta) termine antes; tambien las envolventes de modulacion siguen su curso (antes entraban en Release y cortaban cabeza/ruido/modulaciones)
+        ampEnv.release();
         for (auto& e : menv) e.release();
     }
 

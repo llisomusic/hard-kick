@@ -97,6 +97,19 @@ Opción más fácil: doble clic en `build_windows.bat` (necesita VS 2022 + CMake
 - Probado: motor/FX/estado con test offline. No he podido probarlo dentro de un DAW real.
 
 
+## Novedades v5.8 (interfaz y rutas de FX)
+- **Rutas de FX por fuente corregidas:** en una cadena con efectos que usan fuentes distintas (p. ej. A solo en Osc 1 y B solo en Osc 2), cada efecto procesa SOLO las fuentes que tiene encendidas; antes un efecto posterior también procesaba fuentes que un efecto anterior había mezclado. Test automático de cadena en `Tests/OfflineTest.cpp`.
+- **Un efecto nuevo empieza sin fuentes encendidas** (no hace nada hasta que enciendas OSC 1-3 / NOISE / TRANSIENT / SUB abajo): ahora un aviso naranja sobre su gráfica lo dice.
+- **Wave editor:** ya no hay pestaña WAVE (son 8 pestañas). Clic derecho sobre un oscilador (o su forma de onda) -> *Wave editor…*, *Rename…*, *Reset name*.
+- **Nombres de osciladores en vivo:** al renombrar un oscilador, el nombre cambia al instante en todos los botones de fuente de todos los efectos.
+- **Arrastrar y soltar** sobre la ventana: un `.hkp` carga el preset; un audio (wav/aiff/flac/mp3/ogg) abre un menú: *Transient sample*, *Osc N Sampler* u *Osc N Wavetable*.
+- **FL Studio:** los nombres de nota usan la convención de FL (C5 = MIDI 60). Los presets nuevos tienen KEY TRACK apagado (suenan a su tono de diseño con cualquier nota); actívalo en GLOBAL para transponerlos.
+- **Visuales de efectos rehechos:** cada gráfica tiene título, ejes con unidades, leyenda *before / after* y una frase que explica qué se ve (Distortion: curva + onda + armónicos; Bitcrusher/Decimator: escalones de muestra; Filter: respuesta en dB con punto arrastrable + espectro; Compressor/Gate/Limiter: nivel en el tiempo + ganancia; Compressor muestra solo los parámetros del modo elegido). Layered Distortion tiene su propia disposición por capas y valores por defecto suaves.
+- **One-shot de verdad:** con ONE-SHOT activado (por defecto) la nota solo dispara el kick; ya no corta nada al soltarla. Antes las envolventes ENV 1-3 entraban en *Release* al soltar la nota (en FL las notas suelen ser cortas) y recortaban cabeza, ruido y modulaciones; también hacía que el export y lo que oías no coincidieran. Test automático: nota corta = nota mantenida.
+- **Decimator y Bitcrusher** arrancan con valores que se oyen (6 kHz / 10 bits y 6 bits / downsample 3).
+- **Chroma es ahora un resonador de verdad:** con *Chord* = Root (por defecto) o un acorde, y *Key* (C…B) + *Octave*, suena la nota o el acorde elegido sobre la cola del kick; *Ring* (0,05-4 s) es cuánto dura la resonancia y *Resonate* cuánto se oye. *Free (Hue)* mantiene el modo de color de antes. Presets nuevos: Resonator - Root F / F Major / F# Major Low y Color Kick - High Sus4 (E). Test automático: la resonancia aparece en la nota elegida, cambia con Key, el acorde mayor suma la tercera y Ring alarga la nota.
+- **MASTER:** el osciloscopio tiene dos gráficas (kick completo con envolvente y zoom con rueda del ratón) y el espectro muestra la media de los primeros 0,8 s (la referencia, a la misma sonoridad).
+
 ## Cambio de nombre
 El plugin se llama ahora **GetAKick**. Archivos: `GetAKick.vst3` / `GetAKick.exe`. La carpeta de datos `Documents/HardKick` (presets, wavetables, cadenas de FX, favoritos) se migra sola a `Documents/GetAKick`. El instalador borra el `HardKick.vst3` antiguo. El identificador interno del plugin no cambia, asi que tus proyectos antiguos siguen cargando.
 
@@ -109,6 +122,7 @@ Un efecto más de la lista de FX (**+ ADD FX -> Tail Shaper (evolving tail)**, e
 - **Brightness** (0-12 dB): abre los agudos.
 - **Grain** (0-100 %): ruido solo en los flancos de la onda (flancos sucios).
 - **Mix**, selector de fuentes (OSC 1-3, Noise, Transient, Sub) y envelope de actividad como el resto de efectos.
+- **En los presets:** los de cola larga (Asym Crunch Raw, Euphoric Lead Tail, Euphoric Punch Drop, Hybrid Reverb Raw, Long Tail Harmonic, Modern Raw Mid Scoop, Punch Shaper Raw, Rawstyle Growl Head, Rawstyle Screech Sweep, Uptempo Industrial Clang) y, en versión suave, Frenchcore Crusher y Old School Hardstyle llevan un Tail Shaper justo antes del clipper final. Empieza después de la cabeza (desde ~0,15 s), sube el tono de medios (hasta +18 dB), abre agudos y recupera el nivel de la cola de tu kick de referencia; el clipper final lo recorta al mismo techo que la cabeza. Rawstyle Reference Tail (ya muy cerca de la referencia), Hardcore Gabber Slam, Gated Rawstyle Chop y Clean Tight Punch (kicks cortos o limpios por diseño) no lo llevan. Se puede quitar o editar desde la pestaña FX como cualquier otro efecto.
 - Test automático: con Mix 0 el sonido es idéntico al de sin el efecto, el hueco baja la fundamental, el redondeo redondea y todo al máximo no da NaN (además de los tests genéricos de todos los efectos: ayuda, presets, estado y fuzz).
 
 ## GetAKick para Mac (macOS)
@@ -119,3 +133,4 @@ Versión universal (Apple Silicon M1/M2/M3/M4 e Intel), macOS 10.15 o superior. 
 - Los presets, wavetables y cadenas de FX se guardan en `~/Documents/GetAKick`, igual que en Windows.
 - Si el DAW no lo ve: reescanea plugins (Ableton: *Preferencias → Plug-ins → Rescan*) y, en Logic, *Ajustes → Plug-in Manager → Reset & Rescan Selection*.
 - Los mismos tests offline que en Linux se ejecutan en un Mac (Intel) en cada compilación y la validación `auval` del Audio Unit queda en el artefacto `GetAKick-macOS-logs-…` (informativos).
+- **Compilarlo tú en un Mac:** `./build_mac.sh` (necesita Xcode Command Line Tools y CMake) compila todo y crea `dist/GetAKick-macOS.pkg`.

@@ -5,6 +5,10 @@
 
 namespace hkui
 {
+// Numeracion de octavas para mostrar las notas: 3 = Ableton/Logic (C3 = MIDI 60), 5 = FL Studio (C5 = MIDI 60). El editor la fija segun el host.
+inline int& middleCOctave() { static int v = 3; return v; }
+inline juce::String noteName(int n) { return juce::MidiMessage::getMidiNoteName(n, true, true, middleCOctave()); }
+
 using namespace juce;
 using APVTS = AudioProcessorValueTreeState;
 
@@ -431,6 +435,20 @@ struct Toggle : TextButton
         att = std::make_unique<APVTS::ButtonAttachment>(a, id, *this);
     }
 };
+
+
+// aviso encima del visual de un efecto cuando no tiene ninguna fuente activada (un efecto nuevo empieza asi): no suena nada hasta que se enciendan OSC 1, OSC 2...
+inline void drawNoSourceBanner(juce::Graphics& g, juce::Rectangle<float> area, const hk::FxUnit& u)
+{
+    if (u.srcMask.load() != 0) return;
+    auto b = juce::Rectangle<float>(juce::jmin(area.getWidth() - 20.f, 540.f), 50.f).withCentre(area.getCentre());
+    g.setColour(juce::Colour(0xf0101010)); g.fillRoundedRectangle(b, 8.f);
+    g.setColour(juce::Colour(0xffe76624)); g.drawRoundedRectangle(b, 8.f, 2.f);
+    g.setColour(juce::Colours::white); g.setFont(juce::Font(juce::FontOptions(14.f, juce::Font::bold)));
+    g.drawText("No SOURCES switched on: this effect does nothing yet", b.toNearestInt().removeFromTop(28), juce::Justification::centred);
+    g.setFont(juce::Font(juce::FontOptions(12.f))); g.setColour(juce::Colour(0xffffb38a));
+    g.drawText("Turn on OSC 1, OSC 2... in the row at the bottom of this page", b.toNearestInt().withTrimmedTop(26), juce::Justification::centred);
+}
 
 struct Panel : Component
 {

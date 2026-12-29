@@ -233,7 +233,8 @@ struct SpectrumView : Component, Timer
     static constexpr int kN = 480;   // puntos del espectro suavizado (log 20 Hz - 20 kHz, 1/6 de octava como Voxengo SPAN)
     std::array<float, kN> d1 {}, d2 {}; float slope = 0.f;   // slope: compensacion de inclinacion en dB/oct (0 / 3 / 4.5)
     KickCap cap; float hoverX = -1.f;
-    std::array<float, 4096> rs1 {}, rs2 {}; std::array<float, kN> r1 {}, r2 {}; int refGen = -1; float refGainDb = 0.f;   // curva del kick de referencia (analisis crudo + suavizada)
+    std::array<float, 4096> rs1 {}, rs2 {}; std::array<float, kN> r1 {}, r2 {}; int refGen = -1; float refGainDb = 0.f;
+    std::array<float, 4096> av1 {}, av2 {}, ra1 {}, ra2 {}; std::array<float, kN> da1 {}, da2 {}, rv1 {}, rv2 {};   // espectro MEDIO (ponderado por energia): lo que se rellena; el pico queda como linea fina   // curva del kick de referencia (analisis crudo + suavizada)
 
     explicit SpectrumView(HardKickProcessor& p) : proc(p) { sm.fill(-100.f); sm2.fill(-100.f); rs1.fill(-100.f); rs2.fill(-100.f); startTimerHz(12); }
 
@@ -250,6 +251,22 @@ struct SpectrumView : Component, Timer
             fft.performFrequencyOnlyForwardTransform(buf.data());
             for (size_t i = 0; i < 4096; ++i) out[i] = std::max(out[i], 20.f * std::log10(buf[i] / (8192.f * 0.25f) + 1.0e-6f));
         }
+    }
+    // espectro medio de los primeros ~0,8 s: promedio de potencia de cada fotograma, ponderado por su energia (el cuerpo y el ataque mandan, la cola silenciosa no aplana la curva)
+    void analyseAvg(const std::vector<float>& x, std::array<float, 4096>& out, double srate = -1.0)
+    {
+        out.fill(-100.f); std::array<double, 4096> acc {}; double wsum = 0.0;
+        const int total = (int) std::min<size_t>(x.size(), (size_t) (0.8 * (srate > 0 ? srate : cap.sr)));
+        for (int t0 = 0; t0 < std::max(1, total - 2048); t0 += 2048)
+        {
+            std::fill(buf.begin(), buf.end(), 0.f); double en = 0.0;
+            for (int i = 0; i < 8192 && t0 + i < (int) x.size(); ++i) { buf[(size_t) i] = x[(size_t) (t0 + i)]; if (i < 4096) en += (double) buf[(size_t) i] * buf[(size_t) i]; }
+            if (en < 1.0e-9) continue;
+            window.multiplyWithWindowingTable(buf.data(), 8192); fft.performFrequencyOnlyForwardTransform(buf.data());
+            for (size_t i = 0; i < 4096; ++i) { const double m = buf[i] / (8192.0 * 0.25); acc[i] += en * m * m; }
+            wsum += en;
+        }
+        if (wsum > 0.0) for (size_t i = 0; i < 4096; ++i) out[i] = (float) (10.0 * std::log10(acc[i] / wsum + 1.0e-12));
     }
     float slopeAt(float f) const { return slope * std::log2(std::max(20.f, f) / 1000.f); }
     void smooth(const std::array<float, 4096>& a, std::array<float, kN>& out, double srate = -1.0) const
@@ -270,8 +287,8 @@ struct SpectrumView : Component, Timer
     {
         auto& rk = RefKick::get();
         if (!rk.has()) { refGen = rk.gen; return; }
-        if (reanalyse || rk.gen != refGen) { analysePeak(rk.mid, rs1, rk.sr); analysePeak(rk.side, rs2, rk.sr); refGen = rk.gen; }
-        smooth(rs1, r1, rk.sr); smooth(rs2, r2, rk.sr);
+        if (reanalyse || rk.gen != refGen) { analysePeak(rk.mid, rs1, rk.sr); analysePeak(rk.side, rs2, rk.sr); analyseAvg(rk.mid, ra1, rk.sr); analyseAvg(rk.side, ra2, rk.sr); refGen = rk.gen; }
+        smooth(rs1, r1, rk.sr); smooth(rs2, r2, rk.sr); smooth(ra1, rv1, rk.sr); smooth(ra2, rv2, rk.sr);
         // igualar volumen: RMS de los primeros 350 ms del kick actual frente al de referencia
         const float a = RefKick::rmsFrom(cap.mid, RefKick::onsetOf(cap.mid), cap.sr), b = RefKick::rmsFrom(rk.mid, RefKick::onsetOf(rk.mid), rk.sr);
         refGainDb = (a > 1.0e-5f && b > 1.0e-5f) ? 20.f * std::log10(a / b) : 0.f;
@@ -281,7 +298,7 @@ struct SpectrumView : Component, Timer
         auto& rk = RefKick::get();
         const bool refChanged = rk.gen != refGen;
         if (!cap.refresh(proc)) { if (refChanged) { updateRef(true); repaint(); } return; }
-        analysePeak(cap.mid, sm); analysePeak(cap.side, sm2); smooth(sm, d1); smooth(sm2, d2); updateRef(false);
+        analysePeak(cap.mid, sm); analysePeak(cap.side, sm2); smooth(sm, d1); smooth(sm2, d2); analyseAvg(cap.mid, av1); analyseAvg(cap.side, av2); smooth(av1, da1); smooth(av2, da2); updateRef(false);
         gotSignal = cap.len > 0 && *std::max_element(sm.begin(), sm.end()) > -80.f;
         repaint();
     }
@@ -309,12 +326,12 @@ struct SpectrumView : Component, Timer
         p.lineTo(r.getWidth(), r.getHeight()); p.closeSubPath();
         return p;
     }
-    void mouseDown(const MouseEvent& e) override { if (drawBackground && e.x > getWidth() - 96 && e.y > getHeight() - 20) { slope = slope < 1.f ? 3.f : (slope < 4.f ? 4.5f : 0.f); if (cap.len > 0) { smooth(sm, d1); smooth(sm2, d2); } repaint(); } }
+    void mouseDown(const MouseEvent& e) override { if (drawBackground && e.x > getWidth() - 96 && e.y > getHeight() - 20) { slope = slope < 1.f ? 3.f : (slope < 4.f ? 4.5f : 0.f); if (cap.len > 0) { smooth(sm, d1); smooth(sm2, d2); smooth(av1, da1); smooth(av2, da2); } repaint(); } }
     void mouseMove(const MouseEvent& e) override { hoverX = (float) e.x; repaint(); }
     void mouseExit(const MouseEvent&) override { hoverX = -1.f; repaint(); }
     float dbAt(const std::array<float, kN>& a, float f) const { const float u = jlimit(0.f, (float) (kN - 1), std::log(std::max(20.f, f) / 20.f) / std::log(1000.f) * (float) (kN - 1)); const int i0 = jmin(kN - 2, (int) u); return a[(size_t) i0] + (a[(size_t) i0 + 1] - a[(size_t) i0]) * (u - (float) i0); }
     static String centsOf(float f) { const float n = 69.f + 12.f * std::log2(f / 440.f); const int c = (int) std::lround((n - std::round(n)) * 100.f); return (c >= 0 ? "+" : "") + String(c) + " cents"; }
-    static String noteOf(float f) { const int n = (int) std::lround(69.f + 12.f * std::log2(f / 440.f)); return n >= 0 && n < 128 ? MidiMessage::getMidiNoteName(n, true, true, 3) : String(); }
+    static String noteOf(float f) { const int n = (int) std::lround(69.f + 12.f * std::log2(f / 440.f)); return n >= 0 && n < 128 ? noteName(n) : String(); }
     void paint(Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
@@ -322,44 +339,43 @@ struct SpectrumView : Component, Timer
         if (drawBackground)
         {
             g.setColour(col::panel2); g.fillRoundedRectangle(r, 5.f);
-            g.setFont(Font(FontOptions(9.f)));
-            for (int db = -10; db >= -90; db -= 10)
+            g.setFont(Font(FontOptions(10.f)));
+            for (int db = -20; db >= -80; db -= 20)
             {
                 const float y = jmap((float) db, -90.f, 0.f, r.getHeight(), 2.f);
-                g.setColour(col::line.withAlpha(db % 20 == 0 ? 0.7f : 0.4f)); g.drawHorizontalLine((int) y, 0.f, r.getWidth());
-                if (big && db > -90) { g.setColour(col::dim); g.drawText(String(db), (int) r.getWidth() - 30, (int) y - 11, 26, 10, Justification::right); }
+                g.setColour(col::line.withAlpha(0.6f)); g.drawHorizontalLine((int) y, 0.f, r.getWidth());
+                if (big) { g.setColour(col::dim); g.drawText(String(db) + " dB", (int) r.getWidth() - 44, (int) y - 12, 40, 11, Justification::right); }
             }
-            for (float f : { 20.f, 30.f, 40.f, 50.f, 60.f, 70.f, 80.f, 90.f, 100.f, 200.f, 300.f, 400.f, 500.f, 600.f, 700.f, 800.f, 900.f, 1000.f, 2000.f, 3000.f, 4000.f, 5000.f, 6000.f, 8000.f, 10000.f, 20000.f })
+            for (float f : { 20.f, 50.f, 100.f, 200.f, 500.f, 1000.f, 2000.f, 5000.f, 10000.f, 20000.f })
             {
-                const float x = freqToX(f, r.getWidth()); const bool major = f == 20.f || f == 50.f || f == 100.f || f == 200.f || f == 500.f || f == 1000.f || f == 2000.f || f == 5000.f || f == 10000.f || f == 20000.f;
-                g.setColour(col::line.withAlpha(major ? 0.9f : 0.4f)); g.drawVerticalLine((int) x, 0.f, r.getHeight());
-                if (big && (major || f == 30.f || f == 40.f || f == 60.f || f == 80.f || f == 300.f || f == 3000.f))
-                { g.setColour(col::dim); g.drawText(f >= 1000.f ? String((int) (f / 1000.f)) + "k" : String((int) f), jlimit(0, getWidth() - 32, (int) x - 16), (int) r.getHeight() - 11, 32, 10, Justification::centred); }
+                const float x = freqToX(f, r.getWidth());
+                g.setColour(col::line.withAlpha(0.6f)); g.drawVerticalLine((int) x, 0.f, r.getHeight());
+                if (big) { g.setColour(col::dim); g.drawText(f >= 1000.f ? String((int) (f / 1000.f)) + "k" : String((int) f), jlimit(0, getWidth() - 32, (int) x - 16), (int) r.getHeight() - 12, 32, 11, Justification::centred); }
             }
             if (big) { g.setColour(col::dim); g.setFont(Font(FontOptions(9.f))); g.drawText(slope > 0.f ? "SLOPE " + String(slope, 1) + " dB/oct (click)" : "SLOPE off (click)", getLocalBounds().withTrimmedRight(34).withTrimmedBottom(12).removeFromBottom(14), Justification::bottomRight); }
         }
         if (!gotSignal && drawBackground) { g.setColour(col::dim); g.setFont(Font(FontOptions(13.f))); g.drawText("Press KICK (top bar) or play a note: the spectrum of the whole kick stays here", getLocalBounds(), Justification::centred); }
-        if (mode == 0 && drawBackground) { auto p = makePath(d2, r); g.setColour(msSideColour().withAlpha(0.12f)); g.fillPath(p); }   // "underlay" oscuro: el canal lateral, como la curva secundaria de SPAN
-        if (mode != 1) { auto p = makePath(d1, r); g.setGradientFill(ColourGradient(msMidColour().withAlpha(0.55f), 0.f, 0.f, msMidColour().withAlpha(0.08f), 0.f, r.getHeight(), false)); g.fillPath(p); g.setColour(msMidColour().withAlpha(0.95f)); g.strokePath(p, PathStrokeType(1.5f)); }
-        if (mode != 0) { auto p = makePath(d2, r); g.setGradientFill(ColourGradient(msSideColour().withAlpha(0.5f), 0.f, 0.f, msSideColour().withAlpha(0.08f), 0.f, r.getHeight(), false)); g.fillPath(p); g.setColour(msSideColour().withAlpha(0.95f)); g.strokePath(p, PathStrokeType(1.5f)); }
+        if (mode == 0 && drawBackground) { auto p = makePath(da2, r); g.setColour(msSideColour().withAlpha(0.12f)); g.fillPath(p); }   // "underlay" oscuro: el canal lateral, como la curva secundaria de SPAN
+        if (mode != 1) { auto p = makePath(drawBackground ? da1 : d1, r); if (drawBackground) { g.setColour(msMidColour().withAlpha(0.45f)); g.strokePath(makeLine(d1, r, 0.f), PathStrokeType(0.9f)); } g.setGradientFill(ColourGradient(msMidColour().withAlpha(drawBackground ? 0.40f : 0.55f), 0.f, 0.f, msMidColour().withAlpha(0.08f), 0.f, r.getHeight(), false)); g.fillPath(p); g.setColour(msMidColour().withAlpha(0.95f)); g.strokePath(p, PathStrokeType(1.5f)); }
+        if (mode != 0) { auto p = makePath(drawBackground ? da2 : d2, r); if (drawBackground) { g.setColour(msSideColour().withAlpha(0.45f)); g.strokePath(makeLine(d2, r, 0.f), PathStrokeType(0.9f)); } g.setGradientFill(ColourGradient(msSideColour().withAlpha(drawBackground ? 0.36f : 0.5f), 0.f, 0.f, msSideColour().withAlpha(0.08f), 0.f, r.getHeight(), false)); g.fillPath(p); g.setColour(msSideColour().withAlpha(0.95f)); g.strokePath(p, PathStrokeType(1.5f)); }
         if (drawBackground && RefKick::get().has())
         {   // kick de referencia: linea discontinua blanca (mid) y gris claro (side), con el mismo volumen que el kick actual
             const PathStrokeType dash(1.8f); const float pat[] = { 6.f, 3.f };
             auto stroke = [&](const std::array<float, kN>& a, Colour c) { Path l = makeLine(a, r, refGainDb), d; PathStrokeType(1.8f).createDashedStroke(d, l, pat, 2); g.setColour(c); g.fillPath(d); };
-            if (mode != 1) stroke(r1, Colours::white.withAlpha(0.9f));
-            if (mode != 0) stroke(r2, Colours::lightgrey.withAlpha(0.7f));
-            g.setColour(Colours::white.withAlpha(0.85f)); g.setFont(Font(FontOptions(10.f, Font::bold)));
-            g.drawText("- - -  REF: " + RefKick::get().name + "  (same loudness)", getLocalBounds().withTrimmedRight(8).withTrimmedTop(20).withHeight(14), Justification::centredRight);
+            if (mode != 1) stroke(rv1, Colours::white.withAlpha(0.9f));
+            if (mode != 0) stroke(rv2, Colours::lightgrey.withAlpha(0.7f));
+            g.setColour(Colours::white.withAlpha(0.85f)); g.setFont(Font(FontOptions(10.5f, Font::bold)));
+            g.drawText("- - -  reference kick (average, same loudness)", getLocalBounds().withTrimmedLeft(110).withTrimmedTop(19).withHeight(14), Justification::centredLeft);
         }
         if (mode == 2 && drawBackground)
         {
             g.setFont(Font(FontOptions(11.f, Font::bold)));
-            g.setColour(msMidColour()); g.drawText("MID", 8, 20, 40, 14, Justification::left);
-            g.setColour(msSideColour()); g.drawText("SIDE", 44, 20, 40, 14, Justification::left);
+            g.setColour(msMidColour()); g.drawText("MID", 8, 19, 40, 14, Justification::left);
+            g.setColour(msSideColour()); g.drawText("SIDE", 44, 19, 40, 14, Justification::left);
         }
         if (gotSignal && drawBackground)
         {   // lectura arriba como SPAN: izquierda = pico principal (Hz, nota, cents) o el punto bajo el raton; derecha = nivel
-            const auto& raw = mode == 1 ? sm2 : sm; const auto& dd = mode == 1 ? d2 : d1;
+            const auto& raw = mode == 1 ? sm2 : sm; const auto& dd = mode == 1 ? da2 : da1;
             int pk = 2; for (int i = 2; i < 4094; ++i) if (raw[(size_t) i] > raw[(size_t) pk]) pk = i;
             const float al = raw[(size_t) pk - 1], bl = raw[(size_t) pk], cl = raw[(size_t) pk + 1], den = al - 2.f * bl + cl, off = std::abs(den) > 1e-6f ? 0.5f * (al - cl) / den : 0.f;
             const float pf = ((float) pk + jlimit(-0.5f, 0.5f, off)) * (float) cap.sr / 8192.f;
@@ -372,10 +388,11 @@ struct SpectrumView : Component, Timer
     }
 };
 
-// ------------------------------------------------------------------------ scope ESTATICO: el kick completo congelado, con eje de tiempo (ms) y lectura al pasar el raton
+// ------------------------------------------------------------------------ OSCILOSCOPIO: arriba el kick entero (envolvente), abajo un zoom con la forma de onda real
 struct ScopeView : Component, Timer
 {
-    HardKickProcessor& proc; KickCap cap; float hoverX = -1.f; bool gotSignal = false; int s0 = 0, s1 = 1; int mode = 2;   // mode: 0 = mid, 1 = side, 2 = mid + side
+    HardKickProcessor& proc; KickCap cap; float hoverX = -1.f, hoverY = -1.f; bool gotSignal = false; int s0 = 0, s1 = 1; int mode = 2;   // mode: 0 = mid, 1 = side, 2 = mid + side
+    int zoomMs = 40, zStart = -1, lastGen = -1;   // zona de zoom: duracion (ms) y primera muestra
     explicit ScopeView(HardKickProcessor& p) : proc(p) { startTimerHz(12); }
 
     void timerCallback() override { if (isShowing()) update(); }
@@ -389,74 +406,156 @@ struct ScopeView : Component, Timer
             const int n = (int) cap.mid.size(); s0 = 0; for (int i = 0; i < n; ++i) if (std::abs(cap.mid[(size_t) i]) > 0.01f * pk) { s0 = std::max(0, i - 16); break; }
             int e = n - 1; for (; e > s0; --e) if (std::abs(cap.mid[(size_t) e]) > 0.015f * pk) break;
             s1 = std::min(n, std::max(e + (int) (0.03 * cap.sr), s0 + (int) (0.12 * cap.sr)));
+            if (cap.gen != lastGen || zStart < 0) { zStart = s0; lastGen = cap.gen; }
         }
         repaint();
     }
-    void mouseMove(const MouseEvent& e) override { hoverX = (float) e.x; repaint(); }
-    void mouseExit(const MouseEvent&) override { hoverX = -1.f; repaint(); }
+    // reparto del espacio: arriba el kick entero, abajo el zoom
+    Rectangle<float> topBox() const { auto r = getLocalBounds().toFloat(); return r.withTrimmedBottom(r.getHeight() * 0.40f + 2.f); }
+    Rectangle<float> zoomBox() const { auto r = getLocalBounds().toFloat(); return r.withTop(r.getHeight() * 0.60f + 2.f); }
+    static Rectangle<float> plotOf(Rectangle<float> b) { return b.withTrimmedTop(17.f).withTrimmedBottom(14.f).withTrimmedLeft(30.f).withTrimmedRight(4.f); }
+    int zoomSamples() const { return std::max(16, (int) (cap.sr * zoomMs * 0.001)); }
+    void setZoomFromX(float x)
+    {
+        auto p = plotOf(topBox()); const int len = s1 - s0; if (len <= 0) return;
+        const int centre = s0 + (int) (jlimit(0.f, 1.f, (x - p.getX()) / p.getWidth()) * (float) len);
+        zStart = jlimit(0, std::max(0, (int) cap.mid.size() - zoomSamples()), centre - zoomSamples() / 2);
+    }
+    void mouseMove(const MouseEvent& e) override { hoverX = (float) e.x; hoverY = (float) e.y; if (gotSignal && topBox().contains(e.position)) setZoomFromX((float) e.x); repaint(); }
+    void mouseDown(const MouseEvent& e) override { if (gotSignal && topBox().contains(e.position)) setZoomFromX((float) e.x); repaint(); }
+    void mouseDrag(const MouseEvent& e) override { hoverX = (float) e.x; hoverY = (float) e.y; if (gotSignal && topBox().expanded(0.f, 40.f).contains(e.position)) setZoomFromX((float) e.x); repaint(); }
+    void mouseExit(const MouseEvent&) override { hoverX = hoverY = -1.f; repaint(); }
+    void mouseWheelMove(const MouseEvent&, const MouseWheelDetails& w) override
+    {
+        static const int steps[] = { 5, 10, 20, 40, 80, 160, 320 }; int k = 3; for (int i = 0; i < 7; ++i) if (steps[i] == zoomMs) k = i;
+        k = jlimit(0, 6, k + (w.deltaY > 0 ? -1 : 1)); const int centre = zStart + zoomSamples() / 2; zoomMs = steps[k];
+        zStart = jlimit(0, std::max(0, (int) cap.mid.size() - zoomSamples()), centre - zoomSamples() / 2); repaint();
+    }
+    static void box(Graphics& g, Rectangle<float> b, const String& title)
+    {
+        g.setColour(col::panel2); g.fillRoundedRectangle(b, 5.f);
+        g.setColour(col::text); g.setFont(Font(FontOptions(11.5f, Font::bold))); g.drawText(title, b.toNearestInt().withHeight(17).reduced(8, 0), Justification::centredLeft);
+    }
 
     void paint(Graphics& g) override
     {
         auto r = getLocalBounds().toFloat();
-        g.setColour(col::panel2); g.fillRoundedRectangle(r, 5.f);
-        if (!gotSignal) { g.setColour(col::line); g.drawHorizontalLine((int) r.getCentreY(), 0.f, r.getWidth()); g.setColour(col::dim); g.setFont(Font(FontOptions(13.f))); g.drawText("Press KICK (top bar) or play a note: the whole kick stays here, frozen", getLocalBounds(), Justification::centred); return; }
-        const double sr = cap.sr; const int len = s1 - s0; const float w = r.getWidth(); const bool big = r.getHeight() >= 90.f && w >= 220.f;
-        const double ms = 1000.0 * len / sr;
-        // rejilla de tiempo: paso "bonito" segun la duracion
-        const double steps[] = { 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000 }; double step = 1000; for (double s : steps) if (ms / s <= 10.0) { step = s; break; }
-        g.setFont(Font(FontOptions(9.f)));
-        for (double t = 0; t <= ms + 0.01; t += step)
+        const auto tb = topBox(), zb = zoomBox();
+        box(g, tb, "WHOLE KICK   (move the mouse here to choose the zoom area)"); box(g, zb, "ZOOM   " + String(zoomMs) + " ms   (mouse wheel = zoom in / out)");
+        if (!gotSignal)
         {
-            const float x = (float) (t / ms * w); g.setColour(col::line.withAlpha(0.7f)); g.drawVerticalLine((int) x, 0.f, r.getHeight());
-            if (big) { g.setColour(col::dim); g.drawText(String((int) t) + (t == 0 ? " ms" : ""), (int) x + 2, (int) r.getHeight() - 11, 36, 10, Justification::left); }
+            g.setColour(col::line); g.drawHorizontalLine((int) tb.getCentreY() + 8, 30.f, r.getWidth() - 4); g.drawHorizontalLine((int) zb.getCentreY() + 2, 30.f, r.getWidth() - 4);
+            g.setColour(col::dim); g.setFont(Font(FontOptions(13.f))); g.drawText("Press KICK (top bar) or play a note: the whole kick stays here, frozen", getLocalBounds(), Justification::centred); return;
         }
-        for (float a : { -0.5f, 0.5f }) { g.setColour(col::line.withAlpha(0.5f)); g.drawHorizontalLine((int) (r.getCentreY() - a * r.getHeight() * 0.45f * 2.f * 0.5f * 2.f), 0.f, w); }
-        g.setColour(col::line.brighter(0.2f)); g.drawHorizontalLine((int) r.getCentreY(), 0.f, w);
-        const int W = (int) w;
-        auto build = [&](const std::vector<float>& v)
+        const double sr = cap.sr; const int len = s1 - s0; const double ms = 1000.0 * len / sr;
+        const auto side = [&](const std::vector<float>& v, int i) { return i < (int) v.size() ? v[(size_t) i] : 0.f; };
+        // ---------------- arriba: kick entero
         {
-            Path p;
-            for (int x = 0; x < W; ++x)
+            auto p = plotOf(tb); const float W = p.getWidth(), midY = p.getCentreY(), half = p.getHeight() * 0.5f;
+            g.setFont(Font(FontOptions(10.f)));
+            for (float a : { 1.f, 0.5f, 0.f, -0.5f, -1.f })
             {
-                const size_t a = (size_t) (s0 + (int) ((double) x / W * len)), b = (size_t) jmin((int) v.size(), s0 + (int) ((double) (x + 1) / W * len) + 1);
-                float mn = 0.f, mx = 0.f; for (size_t i = a; i < b; ++i) { mn = jmin(mn, v[i]); mx = jmax(mx, v[i]); }
-                const float y0 = r.getCentreY() - mx * r.getHeight() * 0.45f, y1 = r.getCentreY() - mn * r.getHeight() * 0.45f;
-                p.addRectangle((float) x, y0, 1.f, jmax(1.f, y1 - y0));
+                const float y = midY - a * half * 0.95f; g.setColour(a == 0.f ? col::line.brighter(0.3f) : col::line.withAlpha(0.55f)); g.drawHorizontalLine((int) y, p.getX(), p.getRight());
+                g.setColour(col::dim); g.drawText(a == 0.f ? "0" : String(a, 1), (int) p.getX() - 30, (int) y - 6, 27, 12, Justification::right);
             }
-            return p;
-        };
-        // mid = color 2 de la skin, side = color 1 de la skin (los mismos que el analizador de espectro)
-        if (mode != 1) { g.setColour(msMidColour()); g.fillPath(build(cap.mid)); }
-        if (mode != 0 && cap.side.size() == cap.mid.size()) { g.setColour(msSideColour().withAlpha(mode == 2 ? 0.85f : 1.f)); g.fillPath(build(cap.side)); }
-        auto& rk = RefKick::get();
-        if (rk.has() && gotSignal)
-        {   // forma de onda del kick de referencia: contorno blanco, alineada con el inicio del kick y con el mismo volumen (RMS de los primeros 350 ms)
-            const std::vector<float>& rv = mode == 1 ? rk.side : rk.mid;
-            const int on0 = RefKick::onsetOf(cap.mid), on1 = RefKick::onsetOf(rk.mid);
-            const float a = RefKick::rmsFrom(cap.mid, on0, sr), b = RefKick::rmsFrom(rk.mid, on1, rk.sr), gain = (a > 1.0e-5f && b > 1.0e-5f) ? a / b : 1.f;
-            const double ratio = rk.sr / sr; Path top, bot; bool started = false;
-            for (int x = 0; x < W; ++x)
+            const double steps[] = { 10, 20, 25, 50, 100, 200, 250, 500, 1000 }; double step = 1000; for (double s : steps) if (ms / s <= 8.0) { step = s; break; }
+            for (double t = 0; t <= ms + 0.01; t += step)
             {
-                const double i0 = (double) (s0 + (int) ((double) x / W * len) - on0), i1 = (double) (s0 + (int) ((double) (x + 1) / W * len) - on0 + 1);
-                const int a0 = on1 + (int) std::floor(i0 * ratio), a1 = on1 + (int) std::ceil(i1 * ratio);
-                float mn = 0.f, mx = 0.f; bool any = false;
-                for (int i = jmax(0, a0); i < jmin((int) rv.size(), a1 + 1); ++i) { mn = jmin(mn, rv[(size_t) i]); mx = jmax(mx, rv[(size_t) i]); any = true; }
-                if (!any) continue;
-                const float yt = r.getCentreY() - mx * gain * r.getHeight() * 0.45f, yb = r.getCentreY() - mn * gain * r.getHeight() * 0.45f;
-                if (!started) { started = true; top.startNewSubPath((float) x, yt); bot.startNewSubPath((float) x, yb); } else { top.lineTo((float) x, yt); bot.lineTo((float) x, yb); }
+                const float x = p.getX() + (float) (t / ms) * W; g.setColour(col::line.withAlpha(0.5f)); g.drawVerticalLine((int) x, p.getY(), p.getBottom());
+                g.setColour(col::dim); g.drawText(String((int) t) + (t == 0 ? " ms" : ""), (int) x - 2, (int) p.getBottom() + 1, 40, 12, Justification::left);
             }
-            g.setColour(Colours::white.withAlpha(0.9f)); g.strokePath(top, PathStrokeType(1.3f)); g.strokePath(bot, PathStrokeType(1.3f));
-            g.setFont(Font(FontOptions(10.f, Font::bold)));
-            g.drawText("REF: " + rk.name + "  (white outline)", getLocalBounds().withTrimmedRight(8).withTrimmedTop(16).withHeight(14), Justification::centredRight);
+            const int Wi = (int) W;
+            const int hw = jmax((int) (0.5 * len / jmax(1, Wi)), (int) (0.007 * sr));   // semiventana: al menos 7 ms (un ciclo completo de 70 Hz) para que la envolvente sea lisa
+            auto envPath = [&](const std::vector<float>& v, bool rms)
+            {
+                Path pa;
+                for (int x = 0; x < Wi; ++x)
+                {
+                    const int c = s0 + (int) (((double) x + 0.5) / Wi * len), a = jmax(0, c - hw), b = jmin((int) v.size(), c + hw + 1);
+                    float pk = 0.f; double sq = 0.0; int n = 0; for (int i = a; i < b; ++i) { pk = jmax(pk, std::abs(v[(size_t) i])); sq += (double) v[(size_t) i] * v[(size_t) i]; ++n; }
+                    const float h = rms ? (n > 0 ? (float) std::sqrt(sq / n) * 1.41f : 0.f) : pk;   // RMS x1,41: un seno limpio llega al mismo valor que su pico
+                    const float hh = jlimit(0.f, 1.f, h) * half * 0.95f;
+                    pa.addRectangle(p.getX() + (float) x, midY - hh, 1.f, jmax(1.f, 2.f * hh));
+                }
+                return pa;
+            };
+            Graphics::ScopedSaveState ss(g); g.reduceClipRegion(p.toNearestInt().expanded(0, 2));
+            if (mode != 1) { g.setColour(msMidColour().withAlpha(0.30f)); g.fillPath(envPath(cap.mid, false)); g.setColour(msMidColour()); g.fillPath(envPath(cap.mid, true)); }
+            if (mode != 0 && cap.side.size() == cap.mid.size()) { g.setColour(msSideColour().withAlpha(mode == 2 ? 0.85f : 0.4f)); if (mode == 1) g.fillPath(envPath(cap.side, false)); g.setColour(msSideColour()); g.fillPath(envPath(cap.side, true)); }
+            auto& rk = RefKick::get();
+            if (rk.has())
+            {   // contorno blanco: pico del kick de referencia (alineado con el inicio y con el mismo volumen)
+                const std::vector<float>& rv = mode == 1 ? rk.side : rk.mid;
+                const int on0 = RefKick::onsetOf(cap.mid), on1 = RefKick::onsetOf(rk.mid);
+                const float a = RefKick::rmsFrom(cap.mid, on0, sr), b = RefKick::rmsFrom(rk.mid, on1, rk.sr), gain = (a > 1.0e-5f && b > 1.0e-5f) ? a / b : 1.f;
+                const double ratio = rk.sr / sr; Path top, bot; bool started = false;
+                for (int x = 0; x < Wi; ++x)
+                {
+                    const double i0 = (double) (s0 + (int) ((double) x / Wi * len) - on0), i1 = (double) (s0 + (int) ((double) (x + 1) / Wi * len) - on0 + 1);
+                    const int a0 = on1 + (int) std::floor(i0 * ratio), a1 = on1 + (int) std::ceil(i1 * ratio);
+                    float pk = 0.f; bool any = false; for (int i = jmax(0, a0); i < jmin((int) rv.size(), a1 + 1); ++i) { pk = jmax(pk, std::abs(rv[(size_t) i])); any = true; }
+                    if (!any) continue; const float hh = jlimit(0.f, 1.f, pk * gain) * half * 0.95f;
+                    if (!started) { started = true; top.startNewSubPath(p.getX() + (float) x, midY - hh); bot.startNewSubPath(p.getX() + (float) x, midY + hh); } else { top.lineTo(p.getX() + (float) x, midY - hh); bot.lineTo(p.getX() + (float) x, midY + hh); }
+                }
+                g.setColour(Colours::white.withAlpha(0.9f)); g.strokePath(top, PathStrokeType(1.3f)); g.strokePath(bot, PathStrokeType(1.3f));
+            }
+            // zona de zoom
+            const float zx0 = p.getX() + (float) ((double) (zStart - s0) / len) * W, zx1 = p.getX() + (float) ((double) (zStart + zoomSamples() - s0) / len) * W;
+            g.setColour(Colours::white.withAlpha(0.14f)); g.fillRect(Rectangle<float>(zx0, p.getY(), jmax(2.f, zx1 - zx0), p.getHeight()));
+            g.setColour(Colours::white.withAlpha(0.8f)); g.drawVerticalLine((int) zx0, p.getY(), p.getBottom()); g.drawVerticalLine((int) jmax(zx1, zx0 + 2.f), p.getY(), p.getBottom());
         }
-        g.setFont(Font(FontOptions(11.f, Font::bold))); g.setColour(Colours::white.withAlpha(0.8f));
-        g.drawText(String((int) std::lround(ms)) + " ms", getLocalBounds().withTrimmedRight(8).withHeight(16), Justification::centredRight);
-        if (hoverX >= 0.f)
+        g.setColour(Colours::white.withAlpha(0.75f)); g.setFont(Font(FontOptions(11.f)));
+        g.drawText("filled = average loudness, faint = peaks   |   " + String((int) std::lround(ms)) + " ms", tb.toNearestInt().withTrimmedRight(8).withHeight(17), Justification::centredRight);
+        // ---------------- abajo: zoom, forma de onda real
         {
-            const int idx = jlimit(0, (int) cap.mid.size() - 1, s0 + (int) ((double) hoverX / w * len)); g.setColour(Colours::white.withAlpha(0.35f)); g.drawVerticalLine((int) hoverX, 0.f, r.getHeight());
-            const String t = String(1000.0 * (idx - s0) / sr, 1) + " ms   M " + String(cap.mid[(size_t) idx], 2) + (cap.side.size() == cap.mid.size() ? "   S " + String(cap.side[(size_t) idx], 2) : String());
-            const int tw = (int) g.getCurrentFont().getStringWidthFloat(t) + 10; const int tx = jlimit(2, getWidth() - tw - 2, (int) hoverX + 8);
-            g.setColour(col::deep.withAlpha(0.9f)); g.fillRoundedRectangle((float) tx, 18.f, (float) tw, 16.f, 3.f); g.setColour(Colours::white); g.drawText(t, tx, 18, tw, 16, Justification::centred);
+            auto p = plotOf(zb); const float midY = p.getCentreY(), half = p.getHeight() * 0.5f * 0.95f; const int zn = zoomSamples();
+            for (float a : { 1.f, 0.f, -1.f })
+            { const float y = midY - a * half; g.setColour(a == 0.f ? col::line.brighter(0.3f) : col::line.withAlpha(0.55f)); g.drawHorizontalLine((int) y, p.getX(), p.getRight()); g.setColour(col::dim); g.setFont(Font(FontOptions(10.f))); g.drawText(a == 0.f ? "0" : String(a, 1), (int) p.getX() - 30, (int) y - 6, 27, 12, Justification::right); }
+            const double zms = 1000.0 * zn / sr; const double steps[] = { 1, 2, 5, 10, 20, 50, 100 }; double step = 100; for (double s : steps) if (zms / s <= 8.0) { step = s; break; }
+            for (double t = 0; t <= zms + 0.01; t += step)
+            {
+                const float x = p.getX() + (float) (t / zms) * p.getWidth(); g.setColour(col::line.withAlpha(0.5f)); g.drawVerticalLine((int) x, p.getY(), p.getBottom());
+                g.setColour(col::dim); g.setFont(Font(FontOptions(10.f))); g.drawText(String(1000.0 * (zStart - s0) / sr + t, zms < 10 ? 1 : 0) + (t == 0 ? " ms" : ""), (int) x - 2, (int) p.getBottom() + 1, 52, 12, Justification::left);
+            }
+            auto wave = [&](const std::vector<float>& v)
+            {
+                Path pa; const int Wi = (int) p.getWidth();
+                if (zn <= Wi * 2) { for (int i = 0; i < zn; ++i) { const float x = p.getX() + p.getWidth() * (float) i / (float) (zn - 1), y = midY - jlimit(-1.2f, 1.2f, side(v, zStart + i)) * half; if (i == 0) pa.startNewSubPath(x, y); else pa.lineTo(x, y); } }
+                else for (int x = 0; x < Wi; ++x)
+                {
+                    const int a = zStart + (int) ((double) x / Wi * zn), b = zStart + (int) ((double) (x + 1) / Wi * zn) + 1; float mn = 1.f, mx = -1.f; for (int i = a; i < std::min(b, (int) v.size()); ++i) { mn = jmin(mn, v[(size_t) i]); mx = jmax(mx, v[(size_t) i]); }
+                    if (mn > mx) continue; pa.addRectangle(p.getX() + (float) x, midY - jlimit(-1.2f, 1.2f, mx) * half, 1.f, jmax(1.f, (mx - mn) * half));
+                }
+                return pa;
+            };
+            Graphics::ScopedSaveState ss(g); g.reduceClipRegion(p.toNearestInt().expanded(0, 2));
+            const bool thick = zn <= p.getWidth() * 2;
+            if (mode != 0 && cap.side.size() == cap.mid.size()) { g.setColour(msSideColour()); if (thick) g.strokePath(wave(cap.side), PathStrokeType(1.4f)); else g.fillPath(wave(cap.side)); }
+            if (mode != 1) { g.setColour(msMidColour()); if (thick) g.strokePath(wave(cap.mid), PathStrokeType(2.f, PathStrokeType::curved, PathStrokeType::rounded)); else g.fillPath(wave(cap.mid)); }
+            auto& rk = RefKick::get();
+            if (rk.has() && thick)
+            {
+                const std::vector<float>& rv = mode == 1 ? rk.side : rk.mid; const int on0 = RefKick::onsetOf(cap.mid), on1 = RefKick::onsetOf(rk.mid);
+                const float a = RefKick::rmsFrom(cap.mid, on0, sr), b = RefKick::rmsFrom(rk.mid, on1, rk.sr), gain = (a > 1.0e-5f && b > 1.0e-5f) ? a / b : 1.f; const double ratio = rk.sr / sr;
+                Path pa; bool st = false; for (int i = 0; i < zn; ++i) { const int ri = on1 + (int) std::lround((double) (zStart + i - on0) * ratio); if (ri < 0 || ri >= (int) rv.size()) continue; const float x = p.getX() + p.getWidth() * (float) i / (float) (zn - 1), y = midY - jlimit(-1.2f, 1.2f, rv[(size_t) ri] * gain) * half; if (!st) { pa.startNewSubPath(x, y); st = true; } else pa.lineTo(x, y); }
+                g.setColour(Colours::white.withAlpha(0.85f)); g.strokePath(pa, PathStrokeType(1.2f));
+            }
+        }
+        if (RefKick::get().has()) { g.setFont(Font(FontOptions(10.5f, Font::bold))); g.setColour(Colours::white.withAlpha(0.9f)); g.drawText("REF: " + RefKick::get().name + "  (white line)", zb.toNearestInt().withTrimmedRight(8).withHeight(17), Justification::centredRight); }
+        else { g.setFont(Font(FontOptions(10.5f))); g.setColour(col::dim); g.drawText(mode == 2 ? "colour 1 = mid, colour 2 = side" : (mode == 0 ? "mid" : "side"), zb.toNearestInt().withTrimmedRight(8).withHeight(17), Justification::centredRight); }
+        if (hoverX >= 0.f && hoverY >= 0.f)
+        {
+            const bool inTop = tb.contains(Point<float>(hoverX, hoverY)); auto p = plotOf(inTop ? tb : zb);
+            if (p.getX() <= hoverX && hoverX <= p.getRight())
+            {
+                const double u = (hoverX - p.getX()) / p.getWidth();
+                const int idx = jlimit(0, (int) cap.mid.size() - 1, inTop ? s0 + (int) (u * len) : zStart + (int) (u * zoomSamples()));
+                g.setColour(Colours::white.withAlpha(0.4f)); g.drawVerticalLine((int) hoverX, p.getY(), p.getBottom());
+                const String t = String(1000.0 * (idx - s0) / sr, 1) + " ms   M " + String(cap.mid[(size_t) idx], 2) + (cap.side.size() == cap.mid.size() ? "   S " + String(cap.side[(size_t) idx], 2) : String());
+                g.setFont(Font(FontOptions(11.f, Font::bold))); const int tw = (int) g.getCurrentFont().getStringWidthFloat(t) + 10; const int tx = jlimit(2, getWidth() - tw - 2, (int) hoverX + 8);
+                const int ty = inTop ? 18 : (int) zb.getY() + 18;
+                g.setColour(col::deep.withAlpha(0.92f)); g.fillRoundedRectangle((float) tx, (float) ty, (float) tw, 16.f, 3.f); g.setColour(Colours::white); g.drawText(t, tx, ty, tw, 16, Justification::centred);
+            }
         }
     }
 };
@@ -529,6 +628,7 @@ struct WavePreview : Component, Timer
     }
     void mouseDown(const MouseEvent& e) override
     {
+        if (e.mods.isPopupMenu()) { for (auto* c = getParentComponent(); c != nullptr; c = c->getParentComponent()) if (dynamic_cast<Panel*>(c) != nullptr) { c->mouseDown(e.getEventRelativeTo(c)); return; } }   // clic derecho: menu del oscilador (editor de onda...)
         lastBar = -1.f;
         if (false && canView() && !(e.x < 120 && e.y < 16)) { setHarmAt(e.position, true); return; }
         drag.down();
@@ -541,7 +641,7 @@ struct WavePreview : Component, Timer
     void mouseDoubleClick(const MouseEvent&) override { if (viewMode(osc) == 2 && shared != nullptr) { for (auto& v : shared->harm[osc]) v = 1.f; dirtyHarm = true; repaint(); } }
     void mouseUp(const MouseEvent& e) override
     {
-        if (e.mouseWasDraggedSinceMouseDown() || !canView()) return;
+        if (e.mods.isPopupMenu() || e.mouseWasDraggedSinceMouseDown() || !canView()) return;
         if (viewMode(osc) == 2 && !(e.getMouseDownX() < 120 && e.getMouseDownY() < 16)) return;   // en la vista de armonicos un clic en las barras no cambia de vista
         if (allowToggle) { viewMode(osc) = (viewMode(osc) + 1) % 2; key = -1.f; repaint(); }   // clic = cambia de vista (como Serum)
     }

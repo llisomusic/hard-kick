@@ -127,7 +127,7 @@ std::vector<FxParamInfo> buildInfo(int type)
             v = { F("Rate", 0.05f, 8, 0.6f, 1), F("Detune", 0, 1, 0.45f), F("Unison", 2, 8, 4), F("Hyper Mix", 0, 1, 0.5f),
                   F("Dimension", 0, 1, 0.5f), F("Stereo", 0, 1, 0.8f), F("Mix", 0, 1, 1) }; break;
         case FX_Decim:
-            v = { F("Rate", 500, 48000, 12000, 8000, "Hz"), F("Bits", 1, 16, 16), F("Jitter", 0, 1, 0), F("Mix", 0, 1, 1) }; break;
+            v = { F("Rate", 500, 48000, 6000, 8000, "Hz"), F("Bits", 1, 16, 10), F("Jitter", 0, 1, 0), F("Mix", 0, 1, 1) }; break;
         case FX_MbDist:
             v = { F("Xover Lo", 40, 400, 150, 150, "Hz"), F("Xover Hi", 800, 8000, 2500, 2500, "Hz"),
                   F("Low Drive", 0, 36, 0, -1e9f, "dB"), F("Mid Drive", 0, 36, 12, -1e9f, "dB"), F("High Drive", 0, 36, 6, -1e9f, "dB"),
@@ -143,7 +143,7 @@ std::vector<FxParamInfo> buildInfo(int type)
             v = { C("Type", { "Tube", "Tape", "Transistor", "Diode", "Triode", "Pentode", "Op-Amp", "Transformer", "Tape Hi-Fi", "Overdrive", "Fuzz", "Rectifier", "Sine Fold", "Soft Cubic" }, 0), F("Drive", 0, 36, 9, -1e9f, "dB"), F("Bias", -1, 1, 0),
                   F("Tone", 500, 20000, 20000, 3000, "Hz"), F("Output", -24, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1) }; break;
         case FX_Crush:
-            v = { F("Bits", 1, 16, 8), F("Downsample", 1, 64, 1, 8), F("Dither", 0, 1, 0), F("Drive", 0, 24, 0, -1e9f, "dB"),
+            v = { F("Bits", 1, 16, 6), F("Downsample", 1, 64, 3, 8), F("Dither", 0, 1, 0), F("Drive", 0, 24, 0, -1e9f, "dB"),
                   F("Post LP", 500, 20000, 20000, 3000, "Hz"), F("Mix", 0, 1, 1) }; break;
         case FX_Duck:
             v = { F("Depth", 0, 1, 0.8f), F("Delay", 0, 200, 0, 50, "ms"), F("Attack", 0.5f, 200, 5, 20, "ms"), F("Hold", 0, 500, 20, 60, "ms"),
@@ -151,8 +151,8 @@ std::vector<FxParamInfo> buildInfo(int type)
         case FX_Chroma:
             v = { C("Palette", chromaNames(), 0), F("Hue", 0, 360, 0, -1e9f, "deg"), F("Saturation", 0, 1, 0.7f), F("Luminance", -1, 1, 0),
                   F("Depth", 0, 1, 0.8f), F("Space", 0, 1, 0.2f), F("Resonate", 0, 1, 0.2f), F("Output", -12, 12, 0, -1e9f, "dB"), F("Mix", 0, 1, 1),
-                  C("Chord", { "Free (Hue)", "Root", "Octaves", "Power (5th)", "Major", "Minor", "Sus2", "Sus4", "Major 7", "Minor 7", "Dominant 7", "Diminished", "Augmented", "Minor 9" }, 0),
-                  C("Key", { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0), F("Octave", -1, 4, 1, 1), T("Follow Note", false) }; break;
+                  C("Chord", { "Free (Hue)", "Root", "Octaves", "Power (5th)", "Major", "Minor", "Sus2", "Sus4", "Major 7", "Minor 7", "Dominant 7", "Diminished", "Augmented", "Minor 9" }, 1),
+                  C("Key", { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 0), F("Octave", -1, 4, 1, 1), T("Follow Note", false), F("Ring", 0.05f, 4.f, 0.8f, 0.8f, "s") }; break;
         case FX_Layer:
         {
             // Distorsion por capas (estilo "Logic Dist"): hasta 4 etapas de distorsion en serie o en paralelo, cada una con su tipo, drive, color, tono y nivel
@@ -163,7 +163,7 @@ std::vector<FxParamInfo> buildInfo(int type)
                 const juce::String n = "L" + juce::String(l + 1) + " ";
                 v.push_back(T((n + "On").toRawUTF8(), l < 2));
                 v.push_back(C((n + "Type").toRawUTF8(), tys, l == 0 ? 0 : l == 1 ? 2 : l == 2 ? 1 : 4));
-                v.push_back(F((n + "Drive").toRawUTF8(), 0, 1, 0.5f));
+                v.push_back(F((n + "Drive").toRawUTF8(), 0, 1, l == 0 ? 0.25f : l == 1 ? 0.2f : 0.3f));   // por defecto suave: sin subir el volumen ni llenar de armonicos
                 v.push_back(F((n + "Color").toRawUTF8(), 0, 1, 0.3f));
                 v.push_back(F((n + "Tone").toRawUTF8(), 200, 20000, 20000, 3000, "Hz"));
                 v.push_back(F((n + "Level").toRawUTF8(), -24, 12, 0, -1e9f, "dB"));
@@ -1719,8 +1719,15 @@ public:
                 if (get(12) < 0.5f) root = 65.406f * std::exp2((float) (int) std::lround(get(10)) / 12.f) * std::exp2(std::round(get(11)));
                 else root = 440.f * std::exp2(((float) cx.note - 69.f) / 12.f) * std::exp2(std::round(get(11)) - 1.f);
                 const int nn = ch == 1 ? 1 : 4;
-                for (int c2 = 0; c2 < 2; ++c2) for (int q = 0; q < 4; ++q)
-                    rc[c2][q].c = BiquadCoef::make(6, sr, juce::jlimit(30.f, 16000.f, root * std::exp2((float) iv[ch][q] / 12.f)), 0, 10.0 + res * 40.0);
+                // resonador de verdad: el tiempo de caida (Ring, en segundos hasta -60 dB) fija el Q de cada nota (Q = pi f t60 / ln 1000) y cada una se compensa en ganancia
+                const double ring = juce::jlimit(0.05, 4.0, (double) get(13) > 0.0 ? (double) get(13) : 0.8);
+                for (int q = 0; q < 4; ++q)
+                {
+                    const double fq = juce::jlimit(30.f, 16000.f, root * std::exp2((float) iv[ch][q] / 12.f)), Q = juce::jlimit(4.0, 600.0, 3.14159265 * fq * ring / 6.9078);
+                    const double al = std::sin(6.2831853 * fq / sr) / (2.0 * Q);
+                    rcG[q] = (float) juce::jlimit(1.0, 40.0, 1.0 / std::sqrt(al));
+                    for (int c2 = 0; c2 < 2; ++c2) rc[c2][q].c = BiquadCoef::make(6, sr, fq, 0, Q);
+                }
                 nChord = nn;
             }
             {   // el color de la paleta tambien limita DONDE caen los armonicos nuevos: oscuros = calidos (paso bajo bajo), claros = aire (solo agudos), vivos = presencia
@@ -1750,7 +1757,7 @@ public:
                 exS[c][0] += exA * (exc - exS[c][0]); exS[c][1] += exA * (exS[c][0] - exS[c][1]);
                 exc = exHp ? exc - exS[c][1] : exS[c][1];
                 y += exc * sat * depth * 0.8f;
-                if (chordOn) { float rs = 0.f; for (int q = 0; q < nChord; ++q) rs += rc[c][q].process(y); y += rs * res * (nChord > 1 ? 0.9f : 1.6f); }
+                if (chordOn) { float rs = 0.f; for (int q = 0; q < nChord; ++q) rs += rc[c][q].process(y) * rcG[q]; y += res * 1.5f * fastTanh(rs * (nChord > 1 ? 0.3f : 0.5f)); }   // fastTanh: el anillo nunca revienta aunque lo excite un golpe fuerte
                 else y += (flt[c][3].process(y) + 0.6f * flt[c][4].process(y)) * res * 1.6f;
                 // espacio: primeras reflexiones
                 const int wpi = (wp + i) % len; dl[c][(size_t) wpi] = y;
@@ -1764,7 +1771,7 @@ public:
         wp = (wp + n) % len;
     }
 private:
-    double sr = 44100.0; std::vector<float> dl[2]; int wp = 0, cnt = 0; Biquad flt[2][5]; Biquad rc[2][4]; float hpS[2] {}, lpS[2] {}, exS[2][2] {}, hpA = 0.1f, lpA = 0.3f, exA = 0.2f; bool exHp = false, chordOn = false; int nChord = 4;
+    double sr = 44100.0; std::vector<float> dl[2]; int wp = 0, cnt = 0; Biquad flt[2][5]; Biquad rc[2][4]; float rcG[4] { 1.f, 1.f, 1.f, 1.f }; float hpS[2] {}, lpS[2] {}, exS[2][2] {}, hpA = 0.1f, lpA = 0.3f, exA = 0.2f; bool exHp = false, chordOn = false; int nChord = 4;
 };
 
 std::shared_ptr<FxUnit> makeOttUnit() { return std::make_shared<OttUnit>(FX_OTT); }
@@ -1927,9 +1934,10 @@ const std::vector<PresetDef>& presetDefs(int type)
         { "Subtle Warmth", "0:0 1:0.7 3:1 4:4 5:0.25 6:0.3 7:20000 10:0 17:0 24:0" },
         { "Bit Layer on Top", "0:1 3:1 4:0 5:0.4 7:20000 10:1 11:5 12:0.55 13:0.4 14:20000 15:-8 17:0 24:0" } };
     static const std::vector<PresetDef> wid { { "Mono Bass, Wide Top", "1:0 2:1.3" }, { "Subtle", "2:1.15" }, { "Super Wide", "2:1.8" }, { "Wide Mids", "0:500 2:1.5" } };
-    static const std::vector<PresetDef> chr { { "Bright Air", "0:13 2:0.3 3:0.5 4:0.7 5:0.3" }, { "Dark Warmth", "0:1 2:0.5 3:-0.3 4:0.7" }, { "Kick Colour - Orange", "0:29 2:0.6 4:0.7 6:0.2" },
-        { "Kick Colour - Violet", "0:31 2:0.6 4:0.7 6:0.35 5:0.3" }, { "Rawstyle Edge", "0:26 2:0.9 4:0.8 6:0.3" }, { "Resonant Ring", "0:25 6:0.8 4:0.8" }, { "Chord - Minor Colour", "0:17 6:0.7 9:5 4:0.8" }, { "Chord - Follow Note Power", "0:29 6:0.7 9:3 12:1 11:2 4:0.8" }, { "Soft Glow", "0:22 2:0.3 4:0.5 5:0.3" },
-        { "Subtle Presence", "0:10 2:0.25 4:0.4" }, { "Wide Space", "0:9 5:0.8 4:0.7" } };
+    static const std::vector<PresetDef> chr { { "Bright Air", "0:13 9:0 2:0.3 3:0.5 4:0.7 5:0.3" }, { "Dark Warmth", "0:1 9:0 2:0.5 3:-0.3 4:0.7" }, { "Kick Colour - Orange", "0:29 9:0 2:0.6 4:0.7 6:0.2" },
+        { "Kick Colour - Violet", "0:31 9:0 2:0.6 4:0.7 6:0.35 5:0.3" }, { "Rawstyle Edge", "0:26 9:0 2:0.9 4:0.8 6:0.3" }, { "Resonant Ring", "0:25 9:0 6:0.8 4:0.8" }, { "Chord - Minor Colour", "0:17 6:0.7 9:5 4:0.8" }, { "Chord - Follow Note Power", "0:29 6:0.7 9:3 12:1 11:2 4:0.8" }, { "Soft Glow", "0:22 9:0 2:0.3 4:0.5 5:0.3" },
+        { "Subtle Presence", "0:10 9:0 2:0.25 4:0.4" }, { "Wide Space", "0:9 9:0 5:0.8 4:0.7" },
+        { "Resonator - Root F", "9:1 10:5 11:1 13:0.8 6:0.4 4:0.8" }, { "Resonator - F Major", "9:4 10:5 11:1 13:1.2 6:0.4 4:0.8" }, { "Resonator - F# Major Low", "9:4 10:6 11:0 13:1.5 6:0.35 4:0.8" }, { "Color Kick - High Sus4 (E)", "9:7 10:4 11:4 13:0.6 6:0.6 4:0.8" } };
     switch (type)
     {
         case FX_Chroma: return chr;
@@ -1970,6 +1978,7 @@ void FxChain::publish(std::shared_ptr<Vec> v)
         current = nv;
     }
     ++revision;
+    ensureShadows();
 }
 
 void FxChain::prepare(double s, int mb)
@@ -1978,17 +1987,88 @@ void FxChain::prepare(double s, int mb)
     for (auto& d : envDry) d.assign((size_t) mb, 0.f);
     for (auto& d : mixDry) d.assign((size_t) mb, 0.f);
     for (auto& u : snapshot()) u->prepare(s, mb);
-    const juce::SpinLock::ScopedLockType l(lock);
-    cached = current;
+    { const juce::SpinLock::ScopedLockType l(lock); cached = current; shCur = nullptr; shCached = nullptr; }
+    ensureShadows();   // las copias se vuelven a crear con la nueva frecuencia de muestreo
 }
 
-void FxChain::reset() { for (auto& u : snapshot()) { u->reset(); u->quietRun = 0; } }
+void FxChain::reset()
+{
+    for (auto& u : snapshot()) { u->reset(); u->quietRun = 0; }
+    std::shared_ptr<const ShadowTable> t; { const juce::SpinLock::ScopedLockType l(lock); t = shCur; }
+    if (t != nullptr) for (auto& en : t->e) for (auto& sh : en.inst) { sh->reset(); sh->quietRun = 0; }
+}
+
+uint64_t FxChain::quickSig(const Vec& v)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (auto& u : v) { h ^= (uint64_t) (uintptr_t) u.get() * 0x9E3779B97F4A7C15ull + (uint64_t) (u->bypass.load(std::memory_order_relaxed) ? 1 : 0) + ((uint64_t) (u->srcMask.load(std::memory_order_relaxed) & 63) << 1); h *= 1099511628211ull; h ^= h >> 29; }
+    return h;
+}
+
+uint64_t FxChain::fullSig(const Vec& v) const
+{
+    uint64_t h = quickSig(v);
+    for (auto& u : v) { h ^= (uint64_t) u->extra.hashCode64() + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2); }
+    return h;
+}
+
+// Plan de ruteo: para cada efecto activo, los flujos (0 = "resto", 1..6 = Osc1, Osc2, Osc3, Noise, Transient, Sub) que procesa se reparten en copias.
+// Dos flujos comparten copia solo si TODOS los efectos posteriores los tratan igual (los dos dentro o los dos fuera de sus fuentes): asi fusionarlos es exacto.
+void FxChain::ensureShadows()
+{
+    const juce::ScopedLock sl(shBuild);
+    const auto v = snapshot();
+    const uint64_t full = fullSig(v), quick = quickSig(v);
+    std::shared_ptr<const ShadowTable> old;
+    { const juce::SpinLock::ScopedLockType l(lock); old = shCur; }
+    if (old != nullptr && old->full == full) return;
+
+    const int N = (int) v.size();
+    std::vector<int> act; std::vector<int> mask((size_t) N);
+    for (int i = 0; i < N; ++i) { mask[(size_t) i] = v[(size_t) i]->srcMask.load() & 63; if (!v[(size_t) i]->bypass.load()) act.push_back(i); }
+    auto mem = [&](int s, int i) { return s == 0 || ((mask[(size_t) i] >> (s - 1)) & 1); };
+
+    auto t = std::make_shared<ShadowTable>(); t->quick = quick; t->full = full; t->e.resize((size_t) N);
+    for (size_t a = 0; a < act.size(); ++a)
+    {
+        const int i = act[a];
+        std::vector<std::pair<std::string, uint8_t>> classes;
+        for (int s = 0; s < 7; ++s)
+        {
+            if (!mem(s, i)) continue;
+            std::string key; key.reserve(act.size() - a);
+            for (size_t b = a + 1; b < act.size(); ++b) key.push_back(mem(s, act[b]) ? '1' : '0');
+            bool found = false;
+            for (auto& c : classes) if (c.first == key) { c.second = (uint8_t) (c.second | (1 << s)); found = true; break; }
+            if (!found) classes.push_back({ key, (uint8_t) (1 << s) });
+        }
+        auto& en = t->e[(size_t) i];
+        for (auto& c : classes) en.cls.push_back(c.second);
+        // copias sombra: se reutilizan las que ya existian (conservan su estado) y se crean las que falten
+        const FxUnit* owner = v[(size_t) i].get();
+        en.owner = owner; en.extraHash = (uint64_t) owner->extra.hashCode64();
+        const ShadowEntry* prev = nullptr;
+        if (old != nullptr) for (auto& oe : old->e) if (oe.owner == owner && oe.extraHash == en.extraHash) { prev = &oe; break; }
+        for (size_t c = 1; c < en.cls.size(); ++c)
+        {
+            if (prev != nullptr && c - 1 < prev->inst.size()) { en.inst.push_back(prev->inst[c - 1]); continue; }
+            auto sh = FxUnit::create(owner->type);
+            sh->extra = owner->extra; sh->restoreExtra(); sh->prepare(sr, maxBlock);
+            en.inst.push_back(sh);
+        }
+    }
+    {
+        const juce::SpinLock::ScopedLockType l(lock);
+        shGrave.push_back(shCur); shCur = t;
+    }
+    while (shGrave.size() > 4) shGrave.erase(shGrave.begin());
+}
 
 int FxChain::splitMask()
 {
     {
         const juce::SpinLock::ScopedTryLockType l(lock);
-        if (l.isLocked()) cached = current;
+        if (l.isLocked()) { cached = current; shCached = shCur; }
     }
     int m = 0;
     if (cached != nullptr)
@@ -2019,32 +2099,33 @@ void FxChain::applyAutomation(FxUnit* u)
     }
 }
 
-void FxChain::runUnit(FxUnit* u, float* L, float* R, int c, int offset, const FxContext& cx)
+void FxChain::runUnit(FxUnit* inst, FxUnit* u, float* L, float* R, int c, int offset, const FxContext& cx)
 {
     // ahorro de CPU: si la entrada lleva 10 s en silencio absoluto y el efecto ya no emite nada, no se procesa hasta que vuelva la señal
     float pin = 0.f; for (int i = 0; i < c; ++i) pin = std::max(pin, std::max(std::abs(L[i]), std::abs(R[i])));
     const bool silentIn = pin < 1.0e-7f;
-    if (silentIn && u->quietRun > (int) (10.0 * sr)) return;
+    if (silentIn && inst->quietRun > (int) (10.0 * sr)) return;
     // Mix generico (EQ y Utility no tienen un mix propio en su DSP): mezcla seco/efecto aqui
     const int mi = u->type == FX_EQ ? kEqMixIdx : u->type == FX_Util ? kUtilMixIdx : -1;
     const float mx = mi >= 0 ? juce::jlimit(0.f, 1.f, u->get(mi)) : 1.f;
     if (mx < 0.9995f && (int) mixDry[0].size() >= c)
     {
         std::copy(L, L + c, mixDry[0].begin()); std::copy(R, R + c, mixDry[1].begin());
-        runUnitInner(u, L, R, c, offset, cx);
+        runUnitInner(inst, u, L, R, c, offset, cx);
         for (int i = 0; i < c; ++i) { L[i] = mixDry[0][(size_t) i] + (L[i] - mixDry[0][(size_t) i]) * mx; R[i] = mixDry[1][(size_t) i] + (R[i] - mixDry[1][(size_t) i]) * mx; }
     }
-    else runUnitInner(u, L, R, c, offset, cx);
-    if (silentIn) { float po = 0.f; for (int i = 0; i < c; ++i) po = std::max(po, std::max(std::abs(L[i]), std::abs(R[i]))); u->quietRun = po < 1.0e-7f ? u->quietRun + c : 0; }
-    else u->quietRun = 0;
+    else runUnitInner(inst, u, L, R, c, offset, cx);
+    if (silentIn) { float po = 0.f; for (int i = 0; i < c; ++i) po = std::max(po, std::max(std::abs(L[i]), std::abs(R[i]))); inst->quietRun = po < 1.0e-7f ? inst->quietRun + c : 0; }
+    else inst->quietRun = 0;
 }
 
-void FxChain::runUnitInner(FxUnit* u, float* L, float* R, int c, int offset, const FxContext& cx)
+void FxChain::runUnitInner(FxUnit* inst, FxUnit* u, float* L, float* R, int c, int offset, const FxContext& cx)
 {
+    if (inst != u) for (int i = 0; i < kFxParams; ++i) inst->p[i].store(u->p[i].load(std::memory_order_relaxed), std::memory_order_relaxed);   // la copia usa los mismos parametros
     if (u->envOn.load(std::memory_order_relaxed) && (int) envDry[0].size() >= c)
     {
         std::copy(L, L + c, envDry[0].begin()); std::copy(R, R + c, envDry[1].begin());
-        u->process(L, R, c, cx);
+        inst->process(L, R, c, cx);
         const double spanS = std::max(0.01, (double) u->envTime.load() * 0.001);
         for (int i = 0; i < c; ++i)
         {
@@ -2053,7 +2134,7 @@ void FxChain::runUnitInner(FxUnit* u, float* L, float* R, int c, int offset, con
             R[i] = envDry[1][(size_t) i] + (R[i] - envDry[1][(size_t) i]) * m;
         }
     }
-    else u->process(L, R, c, cx);
+    else inst->process(L, R, c, cx);
 }
 
 // stems (opcional): flujo 0 = resto, 1..6 = fuente separada. Cada efecto procesa solo los flujos de su mascara "Sources";
@@ -2062,7 +2143,7 @@ void FxChain::process(float* L, float* R, int n, const FxContext& cx, float* con
 {
     {
         const juce::SpinLock::ScopedTryLockType l(lock);
-        if (l.isLocked()) cached = current;
+        if (l.isLocked()) { cached = current; shCached = shCur; }
     }
     if (cached == nullptr) return;
     int done = 0;
@@ -2075,29 +2156,41 @@ void FxChain::process(float* L, float* R, int n, const FxContext& cx, float* con
             {
                 if (u->bypass.load(std::memory_order_relaxed)) continue;
                 applyAutomation(u.get());
-                runUnit(u.get(), L + done, R + done, c, done, cx);
+                runUnit(u.get(), u.get(), L + done, R + done, c, done, cx);
             }
         }
         else
         {
             int grp[7]; for (int k = 0; k < 7; ++k) grp[k] = k;
+            const ShadowTable* tb = (!legacyRouting.load(std::memory_order_relaxed) && shCached != nullptr && shCached->quick == quickSig(*cached) && shCached->e.size() == cached->size()) ? shCached.get() : nullptr;
+            size_t ui = 0;
             for (auto& u : *cached)
             {
+                const ShadowEntry* se = tb != nullptr ? &tb->e[ui] : nullptr; ++ui;
                 if (u->bypass.load(std::memory_order_relaxed)) continue;
                 applyAutomation(u.get());
                 const int m = u->srcMask.load(std::memory_order_relaxed);
-                int target = grp[0];
-                for (int s = 0; s < 6; ++s)
+                const size_t nCls = se != nullptr && !se->cls.empty() ? se->cls.size() : 1;
+                for (size_t k = 0; k < nCls; ++k)
                 {
-                    if (!((m >> s) & 1)) continue;
-                    const int g = grp[s + 1];
-                    if (g == target) continue;
-                    const int keep = std::min(g, target), gone = std::max(g, target);
-                    for (int i = 0; i < c; ++i) { stL[keep][done + i] += stL[gone][done + i]; stR[keep][done + i] += stR[gone][done + i]; stL[gone][done + i] = 0.f; stR[gone][done + i] = 0.f; }
-                    for (int k = 0; k < 7; ++k) if (grp[k] == gone) grp[k] = keep;
-                    target = keep;
+                    const bool planned = se != nullptr && !se->cls.empty();
+                    const int cm = planned ? (int) se->cls[k] : (1 | ((m & 63) << 1));   // sin plan valido (cambio reciente): una sola copia con todas las fuentes marcadas
+                    int target = -1;
+                    for (int s = 0; s < 7; ++s)
+                    {
+                        if (!((cm >> s) & 1)) continue;
+                        const int g = grp[s];
+                        if (target < 0) { target = g; continue; }
+                        if (g == target) continue;
+                        const int keep = std::min(g, target), gone = std::max(g, target);
+                        for (int i = 0; i < c; ++i) { stL[keep][done + i] += stL[gone][done + i]; stR[keep][done + i] += stR[gone][done + i]; stL[gone][done + i] = 0.f; stR[gone][done + i] = 0.f; }
+                        for (int q = 0; q < 7; ++q) if (grp[q] == gone) grp[q] = keep;
+                        target = keep;
+                    }
+                    if (target < 0) continue;
+                    FxUnit* inst = k == 0 ? u.get() : se->inst[k - 1].get();
+                    runUnit(inst, u.get(), stL[target] + done, stR[target] + done, c, done, cx);
                 }
-                runUnit(u.get(), stL[target] + done, stR[target] + done, c, done, cx);
             }
             for (int i = 0; i < c; ++i) { L[done + i] = 0.f; R[done + i] = 0.f; }
             bool used[7] {};

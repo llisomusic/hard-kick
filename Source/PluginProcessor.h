@@ -23,6 +23,15 @@ namespace hk
     }
 }
 
+// vigila cambios de fuentes / bypass hechos desde la interfaz y prepara las copias de los efectos para el ruteo por fuentes
+struct ShadowTimer : juce::Timer
+{
+    hk::FxChain* chain = nullptr;
+    void start(hk::FxChain* c) { chain = c; startTimer(120); }
+    ~ShadowTimer() override { stopTimer(); }
+    void timerCallback() override { if (chain != nullptr) chain->ensureShadows(); }
+};
+
 class HardKickProcessor : public juce::AudioProcessor
 {
 public:
@@ -52,6 +61,7 @@ public:
     void setStateInformation(const void*, int) override;
 
     // ---- API para UI / tests
+    void audibleOsc(int o);   // sube el nivel del oscilador o (0..2) a 0,7 si estaba casi en 0 (Osc 2 y 3 arrancan en 0: un audio soltado encima no se oiria)
     bool loadSample(int slot, const juce::File& f);
     void clearSample(int slot);
     bool loadWavetable(int slot, const juce::File& f);
@@ -91,6 +101,10 @@ public:
         bool valid = false; float seconds = 0.f, peakDb = -100.f, lufsI = -100.f, lufsM = -100.f, f0 = 0.f, cents = 0.f; juce::String note;
     };
     // nombres personalizados de los osciladores (vacio = "OSC n"); se guardan con el preset
+    // nota que se oye de verdad (para los efectos que siguen la nota: Tail Shaper, Chroma): con KEY TRACK apagado el kick suena siempre en la nota fija
+    int effNote(int n) const { return apvts.getRawParameterValue("g_keytrack")->load() > 0.5f ? n : (int) apvts.getRawParameterValue("g_root")->load(); }
+    void debugFillCapture();   // solo para capturas de pantalla: rellena el osciloscopio / espectro con un kick renderizado
+    std::function<void(int)> openWaveEditor;   // lo pone el editor: abre el editor de onda (armonicos / dibujar / importar) del oscilador i
     juce::String oscName[3];
     juce::ChangeBroadcaster namesChanged;
     juce::String oscLabel(int i) const { return oscName[i].isEmpty() ? "OSC " + juce::String(i + 1) : oscName[i]; }
@@ -144,6 +158,7 @@ public:
     hk::Shared shared;
     hk::Engine engine;
     hk::FxChain fx;
+    ShadowTimer shadowTimer;   // declarado despues de fx: se destruye antes
     std::atomic<float> fxEff[8] {};     // valor efectivo de FX Auto 1..8 = parametro del DAW + modulacion
     std::vector<float> stemBuf[2][7];   // flujos por fuente (ruteo por efecto)
     int stemCap = 0;
