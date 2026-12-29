@@ -110,3 +110,13 @@ Un efecto más de la lista de FX (**+ ADD FX -> Tail Shaper (evolving tail)**, e
 - **Grain** (0-100 %): ruido solo en los flancos de la onda (flancos sucios).
 - **Mix**, selector de fuentes (OSC 1-3, Noise, Transient, Sub) y envelope de actividad como el resto de efectos.
 - Test automático: con Mix 0 el sonido es idéntico al de sin el efecto, el hueco baja la fundamental, el redondeo redondea y todo al máximo no da NaN (además de los tests genéricos de todos los efectos: ayuda, presets, estado y fuzz).
+
+## GetAKick para Mac (macOS)
+Versión universal (Apple Silicon M1/M2/M3/M4 e Intel), macOS 10.15 o superior. La compila GitHub Actions (`.github/workflows/build-macos.yml`) y la descargas del artefacto **GetAKick-macOS**:
+- `GetAKick-macOS.pkg`: instalador. Permite elegir qué instalar: **VST3** (`/Library/Audio/Plug-Ins/VST3`, para Ableton Live, FL Studio, Cubase, Reaper, Bitwig...), **Audio Unit** (`/Library/Audio/Plug-Ins/Components`, para Logic Pro, GarageBand, MainStage) y la **app independiente** (`/Applications/GetAKick.app`).
+- `GetAKick-macOS-bundles.zip`: los mismos tres paquetes sueltos, por si prefieres copiarlos a mano.
+- `auval.log`: resultado de la validación del Audio Unit (informativa).
+- **Firma:** están firmados solo "ad-hoc" (sin cuenta de desarrollador de Apple, ni notarización). Al abrir el `.pkg` macOS puede avisar de que no puede verificar al desarrollador: clic derecho sobre el `.pkg` → **Abrir**, o *Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente*. Si macOS bloquea el plugin al cargarlo, quita la cuarentena: `xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/GetAKick.vst3` (y lo mismo con el `.component` y la `.app`). Con un certificado Developer ID se podría firmar y notarizar para que no salga ningún aviso.
+- Los presets, wavetables y cadenas de FX se guardan en `~/Documents/GetAKick`, igual que en Windows.
+- Si el DAW no lo ve: reescanea plugins (Ableton: *Preferencias → Plug-ins → Rescan*) y, en Logic, *Ajustes → Plug-in Manager → Reset & Rescan Selection*.
+- Los mismos tests offline que en Linux se ejecutan en un Mac de Apple Silicon en cada compilación (artefacto `GetAKick-macOS-test-log`).

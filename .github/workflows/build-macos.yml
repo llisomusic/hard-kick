@@ -1,0 +1,68 @@
+name: Build GetAKick (macOS)
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+jobs:
+  build:
+    # Apple Silicon; el binario sale universal (arm64 + x86_64), asi que sirve en Macs Intel y M1/M2/M3/M4
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (universal, macOS 10.15+)
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
+      - name: Build VST3 + Audio Unit + Standalone
+        run: cmake --build build --config Release --target HardKick_VST3 HardKick_AU HardKick_Standalone --parallel 4
+      - name: Sign (ad-hoc) and check architectures
+        run: |
+          A=build/HardKick_artefacts/Release
+          for b in "$A/VST3/GetAKick.vst3" "$A/AU/GetAKick.component" "$A/Standalone/GetAKick.app"; do
+            codesign --force --deep --sign - "$b"
+            codesign --verify --deep --strict "$b"
+          done
+          for f in "$A/VST3/GetAKick.vst3/Contents/MacOS/GetAKick" "$A/AU/GetAKick.component/Contents/MacOS/GetAKick" "$A/Standalone/GetAKick.app/Contents/MacOS/GetAKick"; do
+            echo "$f: $(lipo -archs "$f")"
+          done
+      - name: Validate the Audio Unit (auval, informative)
+        continue-on-error: true
+        timeout-minutes: 5
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          ditto build/HardKick_artefacts/Release/AU/GetAKick.component ~/Library/Audio/Plug-Ins/Components/GetAKick.component
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 3
+          auval -v aumu Hk01 Hkdv 2>&1 | tee auval.log
+      - name: Build installer (.pkg) and zip of the bundles
+        run: |
+          mkdir out stage
+          installer/macos/make_pkg.sh build/HardKick_artefacts/Release out 5.0
+          A=build/HardKick_artefacts/Release
+          ditto "$A/VST3/GetAKick.vst3" stage/GetAKick.vst3
+          ditto "$A/AU/GetAKick.component" stage/GetAKick.component
+          ditto "$A/Standalone/GetAKick.app" stage/GetAKick.app
+          ditto -c -k --keepParent stage out/GetAKick-macOS-bundles.zip
+          cp auval.log out/ 2>/dev/null || true
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GetAKick-macOS
+          path: out
+  test:
+    # Los mismos tests offline que en Linux, ahora con clang + libc++ en Apple Silicon
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+      - name: Build offline test
+        run: cmake --build build --config Release --target HardKickTest --parallel 4
+      - name: Run offline test
+        run: |
+          set -o pipefail
+          ./build/HardKickTest_artefacts/Release/HardKickTest 2>&1 | tee test.log
+          grep -q "TODO OK" test.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: GetAKick-macOS-test-log
+          path: test.log

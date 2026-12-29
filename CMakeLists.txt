@@ -1,4 +1,9 @@
 cmake_minimum_required(VERSION 3.22)
+# macOS: binario universal (Apple Silicon + Intel) y macOS 10.15 como minimo (hay que fijarlo antes de project())
+if(APPLE)
+  set(CMAKE_OSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Version minima de macOS")
+  set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Arquitecturas de macOS")
+endif()
 project(HardKick VERSION 0.1.0)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,6 +28,12 @@ set(HK_CORE_SOURCES
   Source/FX/FxChain.cpp
   Source/PluginProcessor.cpp)
 
+# Formatos: VST3 + Standalone en todas partes; en macOS ademas Audio Unit (Logic, GarageBand, Ableton...)
+set(HK_FORMATS VST3 Standalone)
+if(APPLE)
+  set(HK_FORMATS VST3 AU Standalone)
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/PluginEditor.cpp")
   set(HK_UI_SOURCES
     Source/UI/PluginEditor.cpp)
@@ -36,7 +47,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/PluginEditor.cpp")
     NEEDS_MIDI_INPUT TRUE
     EDITOR_WANTS_KEYBOARD_FOCUS FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE
-    FORMATS VST3 Standalone
+    FORMATS ${HK_FORMATS}
     PRODUCT_NAME "GetAKick")
 
   target_sources(HardKick PRIVATE ${HK_CORE_SOURCES} ${HK_UI_SOURCES})
