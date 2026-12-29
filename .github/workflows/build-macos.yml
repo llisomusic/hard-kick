@@ -5,8 +5,8 @@ on:
     branches: [ main, master ]
 jobs:
   build:
-    # Apple Silicon; el binario sale universal (arm64 + x86_64), asi que sirve en Macs Intel y M1/M2/M3/M4
-    runs-on: macos-latest
+    # Runner Intel (los de Apple Silicon tardan demasiado en conseguirse); el binario sale universal igualmente (arm64 + x86_64): sirve en Macs Intel y M1/M2/M3/M4
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Configure (universal, macOS 10.15+)
@@ -48,12 +48,12 @@ jobs:
           name: GetAKick-macOS
           path: out
   test:
-    # Los mismos tests offline que en Linux, ahora con clang + libc++ en Apple Silicon
-    runs-on: macos-latest
+    # Los mismos tests offline que en Linux, ahora con clang + libc++ en macOS
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=$(uname -m)
       - name: Build offline test
         run: cmake --build build --config Release --target HardKickTest --parallel 4
       - name: Run offline test

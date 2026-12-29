@@ -119,4 +119,4 @@ Versión universal (Apple Silicon M1/M2/M3/M4 e Intel), macOS 10.15 o superior. 
 - **Firma:** están firmados solo "ad-hoc" (sin cuenta de desarrollador de Apple, ni notarización). Al abrir el `.pkg` macOS puede avisar de que no puede verificar al desarrollador: clic derecho sobre el `.pkg` → **Abrir**, o *Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente*. Si macOS bloquea el plugin al cargarlo, quita la cuarentena: `xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/GetAKick.vst3` (y lo mismo con el `.component` y la `.app`). Con un certificado Developer ID se podría firmar y notarizar para que no salga ningún aviso.
 - Los presets, wavetables y cadenas de FX se guardan en `~/Documents/GetAKick`, igual que en Windows.
 - Si el DAW no lo ve: reescanea plugins (Ableton: *Preferencias → Plug-ins → Rescan*) y, en Logic, *Ajustes → Plug-in Manager → Reset & Rescan Selection*.
-- Los mismos tests offline que en Linux se ejecutan en un Mac de Apple Silicon en cada compilación (artefacto `GetAKick-macOS-test-log`).
+- Los mismos tests offline que en Linux se ejecutan en un Mac (Intel) en cada compilación (artefacto `GetAKick-macOS-test-log`).
