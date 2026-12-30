@@ -532,7 +532,7 @@ int main()
         }
         {   // los presets de cola larga (reverb de varios segundos, como los kicks de referencia) siguen sonando a 1,3 s: solo se exige que la cola no se dispare; el resto debe haberse apagado
             const juce::String pn = HardKickProcessor::factoryPresetNames()[i];
-            const bool longTail = pn.containsIgnoreCase("Long") || pn.containsIgnoreCase("Reverb Tail");
+            const bool longTail = pn.containsIgnoreCase("Long") || pn.containsIgnoreCase("Reverb Tail") || pn.containsIgnoreCase("Chord Tail") || pn.containsIgnoreCase("Raw Classic");   // Raw Classic: su referencia mantiene el nivel hasta ~1,5 s y se corta ahi
             if (longTail) CHECK(e1 < e0 * 2.0, "preset %d: la cola larga crece en vez de decaer (E1 %.2f, E0 %.2f)", i, e1, e0);
             else CHECK(e1 < e0 * 0.05, "preset %d: la cola no decae", i);
         }
@@ -2135,9 +2135,9 @@ int main()
     {   // presets v5.9 (modelados sobre kicks de referencia): finitos, sin pasar de 0 dBFS, graves en mono, medios/agudos anchos, colas largas o cortadas con puerta segun el preset
         HardKickProcessor q; q.prepareToPlay(sr, 256);
         const auto names = HardKickProcessor::factoryPresetNames();
-        CHECK(names.size() == 13, "debe haber 13 presets publicos (Init + 12), hay %d", names.size());
+        CHECK(names.size() == 14, "debe haber 14 presets publicos (Init + 13), hay %d", names.size());
         for (int a = 0; a < names.size(); ++a) for (int b = a + 1; b < names.size(); ++b) CHECK(names[a] != names[b], "nombre de preset repetido: %s", names[a].toRawUTF8());
-        const std::set<int> gated { 3, 4, 6, 8, 9, 11, 12 }, reverbTail { 1, 2, 5, 10 };
+        const std::set<int> gated { 3, 4, 6, 8, 9, 11, 12 }, reverbTail { 1, 5, 10, 13 };
         for (int i = 1; i < names.size(); ++i)
         {
             q.applyFactoryPreset(i); q.doReset(); std::vector<float> R;
@@ -2176,7 +2176,7 @@ int main()
             }
             return y;
         };
-        for (int preset : { 50, 53, 60 })
+        for (int preset : { 50, 53, 60, 62 })
         {
             const auto held = render(preset, true, -1.0), shortNote = render(preset, true, 0.03), shortNoOne = render(preset, false, 0.03);
             double e = 0, d = 0, dn = 0; for (size_t i = 0; i < held.size(); ++i) { e += (double) held[i] * held[i]; d += std::pow((double) held[i] - shortNote[i], 2.0); dn += std::pow((double) held[i] - shortNoOne[i], 2.0); }
@@ -2198,7 +2198,7 @@ int main()
                 else if (k == 4 && v.size() > 2) { q.fx.remove(r.nextInt((int) v.size())); q.fx.ensureShadows(); }
                 else if (k == 5 && v.size() > 2) { q.fx.move(r.nextInt((int) v.size()), r.nextInt((int) v.size())); q.fx.ensureShadows(); }
                 else if (k == 6 && !v.empty()) { v[(size_t) r.nextInt((int) v.size())]->bypass.store(r.nextBool()); q.fx.ensureShadows(); }
-                else if (k == 7 && (it++ % 6) == 0) { q.applyInternalPreset(50 + r.nextInt(12)); }
+                else if (k == 7 && (it++ % 6) == 0) { q.applyInternalPreset(50 + r.nextInt(13)); }
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
         });
