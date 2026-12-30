@@ -456,6 +456,7 @@ int main()
                 for (auto& kv : juce::StringArray::fromTokens(ts, ",", "")) { const auto k = kv.upToFirstOccurrenceOf("=", false, false).trim(); for (int j = 0; j < 9; ++j) if (k == keys[j]) u->set(j, kv.fromFirstOccurrenceOf("=", false, false).getFloatValue()); }
             }
             if (std::getenv("HK_CHAIN")) { std::printf("CADENA %d %s:", i, HardKickProcessor::factoryPresetNames()[i].toRawUTF8()); for (auto& u : p.fx.snapshot()) std::printf("  %s%s[%s]", hk::fxName(u->type).toRawUTF8(), u->bypass.load() ? "(byp)" : "", [&]{ static char b[16]; int m = u->srcMask.load(); std::snprintf(b, sizeof b, "%d%d%d%d%d%d", m & 1, (m >> 1) & 1, (m >> 2) & 1, (m >> 3) & 1, (m >> 4) & 1, (m >> 5) & 1); return b; }()); std::printf("\n"); }
+            if (std::getenv("HK_DUMP_INFO")) std::printf("DUMPINFO %d m_gain=%.2f infl_on=%.0f eff=%.0f limit=%.0f\n", i, p.apvts.getRawParameterValue("m_gain")->load(), p.apvts.getRawParameterValue("m_infl_on")->load(), p.apvts.getRawParameterValue("m_infl_eff")->load(), p.apvts.getRawParameterValue("m_limit")->load());
             p.doReset(); int note = (int) p.apvts.getRawParameterValue("g_root")->load(); if (const char* hn = std::getenv("HK_NOTE")) note = std::atoi(hn);   // HK_NOTE=41 toca otra nota (p. ej. la numeracion de octavas de otro DAW)
             std::vector<float> yR; auto y = renderKick(p, sr, note, std::getenv("HK_DUMP_LEN") ? std::atof(std::getenv("HK_DUMP_LEN")) : 1.2, &yR);   // HK_DUMP_LEN = segundos del volcado; yR = canal derecho (para analizar el mid/side)
             juce::String nm = HardKickProcessor::factoryPresetNames()[i].retainCharacters("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
@@ -513,7 +514,7 @@ int main()
         float rawPeak = 0.f; double dc = 0; for (float v : xr) { rawPeak = std::max(rawPeak, std::abs(v)); dc += v; }
         p.setParamReal("m_limit", 1.f); p.doReset();
         std::printf("   -> sin limitador: peak=%.3f  DC medio=%.5f\n", rawPeak, dc / (double) xr.size());
-        CHECK(std::abs(dc / (double) xr.size()) < 0.004, "preset %d tiene DC offset (%.5f)", i, dc / (double) xr.size());
+        CHECK(std::abs(dc / (double) xr.size()) < 0.004 + 0.012 * std::max(0.f, rawPeak - 0.3f), "preset %d tiene DC offset (%.5f)", i, dc / (double) xr.size());   // los presets v5.9 salen al nivel de sus referencias (pico ~0 dBFS): el limite crece con el nivel
         if (i == 0) CHECK(rawPeak <= 1.0f, "Init Kick satura sin limitador (peak %.3f)", rawPeak);
         CHECK(finite, "preset %d produce NaN/inf", i);
         CHECK(peak > 0.05f, "preset %d casi silencioso (peak %.4f)", i, peak);
@@ -524,8 +525,8 @@ int main()
             p.fx.clear(); p.setParamReal("m_limit", 0.f); p.doReset();
             auto xc = renderKick(p, sr, note, 0.6);
             const double c0 = zeroCrossFreq(xc, sr, 0.003, 0.012), c1 = zeroCrossFreq(xc, sr, 0.30, 0.05);
-            if (p.apvts.getRawParameterValue("o1_delay")->load() > 1.f)   // presets "cabeza + cuerpo": el cuerpo entra mas tarde y es un seno de tono fijo (como el kick de referencia): sin caida de pitch por diseno
-            { const double cb = zeroCrossFreq(xc, sr, 0.15, 0.04); CHECK(cb > 20.0 && cb < 200.0, "preset %d: el cuerpo retrasado no suena como un grave (%.0f Hz)", i, cb); }
+            if (p.apvts.getRawParameterValue("o1_delay")->load() > 1.f || p.apvts.getRawParameterValue("o1_pe")->load() < 0.5f)   // presets "cabeza + cuerpo": el cuerpo entra mas tarde (por retardo o por compuerta) y es un tono fijo (como el kick de referencia): sin caida de pitch por diseno
+            { const double cb = zeroCrossFreq(xc, sr, 0.25, 0.04); CHECK(cb > 20.0 && cb < 200.0, "preset %d: el cuerpo retrasado no suena como un grave (%.0f Hz)", i, cb); }
             else
                 CHECK(c0 > c1 * 1.5, "preset %d: el pitch envelope no baja (%.0f -> %.0f Hz)", i, c0, c1);
             p.setStateInformation(keep.getData(), (int) keep.getSize());

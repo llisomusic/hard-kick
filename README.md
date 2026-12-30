@@ -59,6 +59,10 @@ Los 13 presets: *Chord Tail (F Major)* (cola larga con acorde de Fa mayor, model
 - **Automatización de volumen en las colas largas** (como se hace a mano): un Utility a -60 dB con su curva de actividad baja el volumen poco a poco siguiendo la caída del kick de referencia (antes la cola era una meseta plana que se cortaba de golpe).
 - **Colas largas**: un Reverb de Size 1.0 llega a 7-8 s; para colas aún más largas junta Reverb + Convolver y automatiza sus volúmenes.
 - Los graves se pasan a mono con *Util → Mono Below*, y la anchura de medios/agudos sale de unison desafinado en los Osc 1/2, el ruido ancho y un Hyper suave.
+- **Punch con barrido de tono** (corrección de la prueba 4): las referencias tienen en los primeros 110-150 ms un barrido continuo de ~300 Hz a ~95 Hz más un tono de 600-800 Hz, y justo al acabar entra el cuerpo cuadrado de golpe. El Sub hace el barrido con la envolvente de tono global, el cuerpo (Osc 1) entra por compuerta (Env 3) y no por retardo, así puede entrar pasados los 100 ms.
+- **Reverb que sube al final**: la reverb entra baja mientras suena el punch y sube hacia la cola (curva de actividad del efecto), en vez de sonar igual todo el rato.
+- **Crunch que florece**: un clip duro en paralelo (techo -3 dB) cuyo nivel sube tras el punch (en las referencias los agudos de 1-8 kHz bajan al entrar el cuerpo y vuelven a subir ~10 dB hacia los 0,5 s) y, en las colas largas, una campana de EQ que ondula 2-5 dB (movimiento de la banda 1-6 kHz).
+- **Volumen**: cada preset sale al RMS de los primeros 350 ms de su referencia (-2 a -5 dBFS, pico a 0 dBFS) con el **Inflator** del master activado (45 %), como se hace a mano al terminar el kick.
 
 ## Presets (v0.4, historico: estos 16 presets ya no están en la lista)
 Los 16 presets de fábrica siguen la receta del kick de referencia (medida con análisis offline de su WAV):
